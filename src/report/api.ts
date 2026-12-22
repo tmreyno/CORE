@@ -104,6 +104,7 @@ export interface ProjectDbReportEvidence {
   hashAlgorithmSummaries: ReportHashAlgorithmSummary[];
   verificationResultSummaries: ReportVerificationResultSummary[];
   artifacts: DbNormalizedArtifact[];
+  systemIdentityArtifacts?: DbNormalizedArtifact[];
   artifactSummaries: ReportArtifactSummary[];
   artifactCategories: ReportArtifactCategorySummary[];
   artifactEvidenceSummaries: ReportArtifactEvidenceSummary[];
@@ -409,7 +410,15 @@ export function buildProjectDbEvidenceAppendices(
     );
   }
 
-  const systemIdentityContent = buildSystemIdentityReportMarkdown(evidence.artifacts);
+  const identityRecords = (evidence.systemIdentityArtifacts ?? evidence.artifacts)
+    .filter((record) => record.category === "systeminfo");
+  const identityTotal = evidence.artifactCategories.find((row) => row.category === "systeminfo")?.count ?? 0;
+  const systemIdentityContent = [
+    identityTotal > identityRecords.length
+      ? `Partial identity report. Showing ${identityRecords.length} of ${identityTotal} identity artifacts. ${identityTotal - identityRecords.length} omitted due to the report limit.`
+      : "",
+    buildSystemIdentityReportMarkdown(identityRecords),
+  ].filter(Boolean).join("\n\n");
   if (systemIdentityContent) {
     appendices.push(
       makeAppendix(
@@ -531,6 +540,14 @@ function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
 
 function buildArtifactAppendix(evidence: ProjectDbReportEvidence): string {
   const lines: string[] = [];
+
+  const total = evidence.artifactCategories.reduce((sum, row) => sum + row.count, 0);
+  if (total > evidence.artifactSummaries.length) {
+    lines.push(
+      `Artifact details include ${evidence.artifactSummaries.length} of ${total} records. ${total - evidence.artifactSummaries.length} omitted due to the report limit. Category counts cover all records.`,
+      "",
+    );
+  }
 
   if (evidence.artifactCategories.length > 0) {
     lines.push("### Artifact Categories");

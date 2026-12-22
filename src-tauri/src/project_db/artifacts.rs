@@ -77,7 +77,7 @@ impl ProjectDatabase {
             "SELECT id, evidence_file_id, source_id, source_ref_json, name, extension, size,
                     mime_type, type_description, category, confidence, is_text, content_preview,
                     metadata_json, extracted_at, extractor
-             FROM artifacts ORDER BY extracted_at DESC, name LIMIT ?1",
+             FROM artifacts ORDER BY extracted_at DESC, name, id LIMIT ?1",
         )?;
 
         let rows = stmt.query_map(params![limit], row_to_artifact)?;
@@ -113,7 +113,7 @@ impl ProjectDatabase {
             "SELECT id, evidence_file_id, source_id, source_ref_json, name, extension, size,
                     mime_type, type_description, category, confidence, is_text, content_preview,
                     metadata_json, extracted_at, extractor
-             FROM artifacts WHERE category = ?1 ORDER BY extracted_at DESC LIMIT ?2",
+             FROM artifacts WHERE category = ?1 ORDER BY extracted_at DESC, name, id LIMIT ?2",
         )?;
 
         let rows = stmt.query_map(params![category, limit], row_to_artifact)?;

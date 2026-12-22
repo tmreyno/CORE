@@ -397,49 +397,90 @@ describe("buildProjectDbEvidenceAppendices", () => {
     expect(appendices[3].content).toContain("0x0-0x10");
   });
 
+  function identityArtifact(): ProjectDbReportEvidence["artifacts"][number] {
+    return {
+      id: "system-artifact-1",
+      evidenceFileId: "/case/disk.E01",
+      sourceId: "e01:/case/disk.E01:/Windows/System32/config/SOFTWARE",
+      sourceRefJson: JSON.stringify({
+        kind: "vfsEntry",
+        containerPath: "/case/disk.E01",
+        entryPath: "/Windows/System32/config/SOFTWARE",
+        containerType: "e01",
+      }),
+      name: "SOFTWARE",
+      extension: null,
+      size: 65536,
+      mimeType: null,
+      typeDescription: "Windows Registry Hive",
+      category: "systeminfo",
+      confidence: "high",
+      isText: false,
+      contentPreview: null,
+      metadataJson: JSON.stringify({
+        "system.manufacturer": "Dell Inc.",
+        "system.model": "Precision 5680",
+        "system.serialNumber": "ABC1234",
+        "system.activeComputerName": "DESKTOP-CASE01",
+        "system.osName": "Windows 11 Pro",
+        "system.localUsers": "terry; admin",
+        "system.driveLetters": "C:",
+      }),
+      extractedAt: "2026-07-06T10:00:00Z",
+      extractor: "test-system-identity",
+    };
+  }
+
   it("adds a dedicated system identity appendix when extracted records are available", () => {
     const evidence = makeEvidence();
-    evidence.artifacts = [
-      {
-        id: "system-artifact-1",
-        evidenceFileId: "/case/disk.E01",
-        sourceId: "e01:/case/disk.E01:/Windows/System32/config/SOFTWARE",
-        sourceRefJson: JSON.stringify({
-          kind: "vfsEntry",
-          containerPath: "/case/disk.E01",
-          entryPath: "/Windows/System32/config/SOFTWARE",
-          containerType: "e01",
-        }),
-        name: "SOFTWARE",
-        extension: null,
-        size: 65536,
-        mimeType: null,
-        typeDescription: "Windows Registry Hive",
-        category: "systeminfo",
-        confidence: "high",
-        isText: false,
-        contentPreview: null,
-        metadataJson: JSON.stringify({
-          "system.manufacturer": "Dell Inc.",
-          "system.model": "Precision 5680",
-          "system.serialNumber": "ABC1234",
-          "system.activeComputerName": "DESKTOP-CASE01",
-          "system.osName": "Windows 11 Pro",
-          "system.localUsers": "terry; admin",
-          "system.driveLetters": "C:",
-        }),
-        extractedAt: "2026-07-06T10:00:00Z",
-        extractor: "test-system-identity",
-      },
-    ];
+    evidence.artifacts = [identityArtifact()];
 
     const appendices = buildProjectDbEvidenceAppendices(evidence);
 
     expect(appendices).toHaveLength(5);
     expect(appendices[2].title).toBe("System Identity Summary");
     expect(appendices[2].content).toContain("System identity extraction found 1 artifact");
+    expect(appendices[2].content).toContain("## Evidence: /case/disk.E01");
+    expect(appendices[2].content).toContain("### Source: e01:/case/disk.E01:/Windows/System32/config/SOFTWARE");
     expect(appendices[2].content).toContain("| Serial Number | ABC1234 | 1 |");
     expect(appendices[2].content).toContain("| Active Computer Name | DESKTOP-CASE01 | 1 |");
+  });
+
+  it("uses the dedicated identity sample without duplicating records in the general sample", () => {
+    const evidence = makeEvidence();
+    const recent = identityArtifact();
+    evidence.artifacts = [recent];
+    evidence.systemIdentityArtifacts = [
+      recent,
+      {
+        ...recent,
+        id: "older",
+        sourceId: "/case/disk.E01:/etc/os-release",
+        metadataJson: JSON.stringify({ "system.osName": "Older OS" }),
+      },
+    ];
+    evidence.artifactCategories = [
+      { category: "text", count: 9999 },
+      { category: "systeminfo", count: 2 },
+    ];
+    const appendices = buildProjectDbEvidenceAppendices(evidence);
+    const identity = appendices.find((item) => item.title === "System Identity Summary")!.content;
+    expect(identity).toContain("Older OS");
+    expect(identity).toContain("found 2 artifact(s)");
+    expect(identity).not.toContain("Partial identity report");
+    expect(appendices[1].content).toContain("of 10001 records");
+    expect(appendices[1].content).toContain("omitted due to the report limit");
+  });
+
+  it("discloses omissions even if the independent identity sample is also limited", () => {
+    const evidence = makeEvidence();
+    evidence.systemIdentityArtifacts = [identityArtifact()];
+    evidence.artifactCategories = [{ category: "systeminfo", count: 10001 }];
+    const appendices = buildProjectDbEvidenceAppendices(evidence);
+    const identity = appendices.find((item) => item.title === "System Identity Summary")!.content;
+    expect(identity).toContain("Showing 1 of 10001 identity artifacts");
+    expect(identity).toContain("10000 omitted due to the report limit");
+    expect(identity).toContain("ABC1234");
   });
 
   it("returns no appendices for empty project DB evidence", () => {

@@ -203,6 +203,9 @@ pub struct ProjectDbReportEvidence {
     pub hash_algorithm_summaries: Vec<ReportHashAlgorithmSummary>,
     pub verification_result_summaries: Vec<ReportVerificationResultSummary>,
     pub artifacts: Vec<DbNormalizedArtifact>,
+    /// Replaces the general detail sample for identity reporting when it misses sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_identity_artifacts: Option<Vec<DbNormalizedArtifact>>,
     pub artifact_summaries: Vec<ReportArtifactSummary>,
     pub artifact_categories: Vec<ReportArtifactCategorySummary>,
     pub artifact_evidence_summaries: Vec<ReportArtifactEvidenceSummary>,
@@ -461,6 +464,35 @@ fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectD
     let mut evidence_items = Vec::with_capacity(files.len());
     let mut hash_records = Vec::new();
     let artifacts = db.list_artifacts(Some(MAX_REPORT_DB_DETAIL_ROWS))?;
+    let artifact_categories = if artifacts.len() < MAX_REPORT_DB_DETAIL_ROWS as usize {
+        artifact_category_summaries(&artifacts)
+    } else {
+        db.summarize_artifacts_by_category()?
+            .into_iter()
+            .map(|row| ReportArtifactCategorySummary {
+                category: row.category,
+                count: row.count as usize,
+            })
+            .collect()
+    };
+    let identity_count = artifact_categories
+        .iter()
+        .find(|row| row.category == "systeminfo")
+        .map_or(0, |row| row.count);
+    // When identity records already fill the detail budget, reuse the existing
+    // sample. The category total still tells the appendix how many were omitted.
+    let sampled_identities = artifacts
+        .iter()
+        .filter(|row| row.category == "systeminfo")
+        .count();
+    let system_identity_artifacts =
+        if sampled_identities < identity_count.min(MAX_REPORT_DB_DETAIL_ROWS as usize) {
+            let records =
+                db.list_artifacts_by_category("systeminfo", Some(MAX_REPORT_DB_DETAIL_ROWS))?;
+            Some(bounded_report_artifacts(&records))
+        } else {
+            None
+        };
     let source_analyses = db.list_source_analyses(Some(MAX_REPORT_DB_DETAIL_ROWS))?;
     let annotations = db.get_all_annotations_limited(Some(MAX_REPORT_DB_DETAIL_ROWS))?;
     let hash_algorithm_summaries = db
@@ -509,7 +541,8 @@ fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectD
 
     Ok(ProjectDbReportEvidence {
         artifact_summaries: artifact_summaries_from_project_db(&artifacts),
-        artifact_categories: artifact_category_summaries(&artifacts),
+        artifact_categories,
+        system_identity_artifacts,
         artifact_evidence_summaries,
         artifact_extractor_summaries,
         evidence_items,
@@ -1970,6 +2003,63 @@ mod tests {
             analyzed_at: "2026-02-16T10:04:00Z".to_string(),
             analyzer: "core-source-analysis".to_string(),
         }
+    }
+
+    fn insert_report_artifacts(db: &ProjectDatabase, category: &str, count: i64) {
+        db.conn
+            .lock()
+            .execute(
+                "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < ?1)
+             INSERT INTO artifacts (id, source_id, source_ref_json, name, size, type_description,
+                category, confidence, extracted_at, extractor)
+             SELECT 'item-' || n, 'file-' || n, '{}', 'file', 1, 'Text', ?2, 'high',
+                '2026-03-01T00:00:00Z', 'test' FROM seq",
+                rusqlite::params![count, category],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn report_keeps_identity_records_older_than_the_general_detail_limit() {
+        let dir = TempDir::new().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("large.ffxdb")).unwrap();
+        let mut identity = make_artifact("old", "systeminfo", "SYSTEM");
+        identity.evidence_file_id = None;
+        db.upsert_artifact(&identity).unwrap();
+        assert!(project_db_report_evidence(&db)
+            .unwrap()
+            .system_identity_artifacts
+            .is_none());
+
+        insert_report_artifacts(&db, "text", MAX_REPORT_DB_DETAIL_ROWS);
+        let report = project_db_report_evidence(&db).unwrap();
+        assert_eq!(report.artifacts.len(), MAX_REPORT_DB_DETAIL_ROWS as usize);
+        assert!(report.artifacts.iter().all(|row| row.category == "text"));
+        let identities = report.system_identity_artifacts.unwrap();
+        assert_eq!(identities.len(), 1);
+        assert_eq!(identities[0].id, "old");
+        assert_eq!(
+            report
+                .artifact_categories
+                .iter()
+                .map(|row| row.count)
+                .sum::<usize>(),
+            MAX_REPORT_DB_DETAIL_ROWS as usize + 1
+        );
+    }
+
+    #[test]
+    fn report_counts_identity_overflow_without_returning_a_duplicate_sample() {
+        let dir = TempDir::new().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("identity.ffxdb")).unwrap();
+        insert_report_artifacts(&db, "systeminfo", MAX_REPORT_DB_DETAIL_ROWS + 1);
+        let report = project_db_report_evidence(&db).unwrap();
+        assert_eq!(report.artifacts.len(), MAX_REPORT_DB_DETAIL_ROWS as usize);
+        assert!(report.system_identity_artifacts.is_none());
+        assert_eq!(
+            report.artifact_categories[0].count,
+            MAX_REPORT_DB_DETAIL_ROWS as usize + 1
+        );
     }
 
     #[test]
