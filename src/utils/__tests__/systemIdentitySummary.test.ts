@@ -84,6 +84,57 @@ describe("system identity summary", () => {
     expect(artifactMatchesEvidence(artifact(), "/case/other.E01")).toBe(false);
   });
 
+  it("matches exact structured paths and never searches arbitrary source text", () => {
+    const path = "/case/disk.E01";
+    const legacy = { evidenceFileId: null, sourceId: "legacy" };
+    const nested = artifact({
+      ...legacy,
+      sourceRefJson: JSON.stringify({
+        kind: "nestedContainerEntry", container_path: path, nested_container_path: "/inner.ad1",
+      }),
+    });
+    expect(artifactMatchesEvidence(nested, path)).toBe(true);
+    expect(artifactMatchesEvidence(nested, "/inner.ad1")).toBe(true);
+    expect(artifactMatchesEvidence(artifact({
+      ...legacy, sourceRefJson: JSON.stringify({ kind: "localFile", path }),
+    }), path)).toBe(true);
+    expect(artifactMatchesEvidence(artifact({
+      ...legacy, sourceRefJson: "bad JSON " + path,
+    }), path)).toBe(false);
+    expect(artifactMatchesEvidence(artifact({
+      evidenceFileId: null, sourceId: path + ":/etc/hosts", sourceRefJson: "{}",
+    }), path)).toBe(false);
+  });
+
+  it("keeps each device and source separate even for identically named files", () => {
+    const records = [
+      ["/case/a.E01", "/one/SYSTEM", "serial-A"],
+      ["/case/b.E01", "/one/SYSTEM", "serial-B"],
+      ["/case/a.E01", "/two/SYSTEM", "serial-C"],
+    ].map(([path, entry, serial]) => artifact({
+      id: serial,
+      evidenceFileId: null,
+      sourceId: path + ":" + entry,
+      sourceRefJson: JSON.stringify({ kind: "vfsEntry", container_path: path, entry_path: entry }),
+      name: "SYSTEM",
+      metadataJson: JSON.stringify({ "system.serialNumber": serial }),
+    }));
+    const markdown = buildSystemIdentityReportMarkdown(records);
+    const sections = markdown.split("## Evidence: ");
+    expect(sections).toHaveLength(3);
+    const [, a, b] = sections;
+    expect(a).toMatch(/^\/case\/a\.E01/);
+    expect(a).not.toContain("serial-B");
+    expect(a.split("Source: ")[1]).toContain("/one/SYSTEM");
+    expect(a.split("Source: ")[1]).toContain("| Serial Number | serial-A |");
+    expect(a.split("Source: ")[1]).not.toContain("serial-C");
+    expect(a.split("Source: ")[2]).toContain("/two/SYSTEM");
+    expect(a.split("Source: ")[2]).toContain("| Serial Number | serial-C |");
+    expect(b).toContain("/case/b.E01");
+    expect(b).toContain("| Serial Number | serial-B |");
+    expect(b).not.toMatch(/serial-[AC]/);
+  });
+
   it("groups extracted device, OS, user, storage, and network facts", () => {
     const summary = buildSystemIdentitySummary([artifact()]);
 

@@ -104,6 +104,69 @@ describe("SystemIdentitySummaryPanel desktop mode", () => {
     dispose();
   });
 
+  it("excludes a similarly named container from the legacy category fallback", async () => {
+    const otherPath = activeFile.path + ".backup";
+    mockInvoke.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      artifact({
+        evidenceFileId: null,
+        sourceId: otherPath + ":/etc/os-release",
+        sourceRefJson: JSON.stringify({ kind: "vfsEntry", container_path: otherPath }),
+      }),
+    ]);
+    const { container, dispose } = renderComponent(() => (
+      <ToastProvider>
+        <SystemIdentitySummaryPanel activeFile={() => activeFile} hasProject={() => true} />
+      </ToastProvider>
+    ));
+    await tick();
+    try {
+      expect(container.textContent).toContain("No system identity artifacts found");
+      expect(container.textContent).not.toContain("Windows 11 Pro");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("only allows copying the current evidence after its identity loads", async () => {
+    const secondPath = "/evidence/second.E01";
+    const [file, setFile] = createSignal(activeFile);
+    let finishLoad!: (records: DbNormalizedArtifact[]) => void;
+    const pending = new Promise<DbNormalizedArtifact[]>((resolve) => { finishLoad = resolve; });
+    mockInvoke.mockResolvedValueOnce([artifact()]).mockReturnValueOnce(pending);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { container, dispose } = renderComponent(() => (
+      <ToastProvider>
+        <SystemIdentitySummaryPanel activeFile={file} hasProject={() => true} />
+      </ToastProvider>
+    ));
+    const copyButton = () => container.querySelector<HTMLButtonElement>('button[title="Copy system identity"]');
+    try {
+      await tick();
+      expect(copyButton()).not.toBeNull();
+      setFile({ ...activeFile, path: secondPath });
+      expect(container.textContent).toContain("Loading system identity");
+      copyButton()?.click();
+      expect(writeText).not.toHaveBeenCalled();
+      expect(copyButton()).toBeNull();
+
+      finishLoad([artifact({
+        evidenceFileId: secondPath,
+        sourceId: secondPath + ":/etc/os-release",
+        sourceRefJson: JSON.stringify({ kind: "vfsEntry", container_path: secondPath }),
+        metadataJson: JSON.stringify({ "system.osName": "Second OS" }),
+      })]);
+      await tick();
+      copyButton()?.click();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Second OS"));
+      expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining("Windows 11 Pro"));
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("ignores stale artifact results after selected evidence changes", async () => {
     const secondFile: DiscoveredFile = {
       ...activeFile,
