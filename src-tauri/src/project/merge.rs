@@ -999,11 +999,7 @@ fn find_common_parent(paths: &[&str]) -> Option<String> {
     for path in &paths[1..] {
         let p = Path::new(path).parent().unwrap_or(Path::new(path));
         while !p.starts_with(&common) {
-            if let Some(parent) = common.parent() {
-                common = parent.to_path_buf();
-            } else {
-                return None;
-            }
+            common = common.parent()?.to_path_buf();
         }
     }
 

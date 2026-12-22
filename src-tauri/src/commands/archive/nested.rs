@@ -1037,7 +1037,7 @@ pub async fn nested_container_clear_cache() -> Result<usize, String> {
         let count = cache.len();
 
         // Delete temp files
-        for (_key, path) in cache.iter() {
+        for path in cache.values() {
             if let Err(e) = std::fs::remove_file(path) {
                 warn!("Failed to remove temp file {}: {}", path, e);
             }

@@ -219,12 +219,9 @@ fn detect_portable_mode() -> Option<PortableConfig> {
             // Not on removable, but marker forces portable mode
             exe_dir.to_string_lossy().into_owned()
         });
-    } else if let Some(mount) = is_on_removable_media(&exe_dir) {
-        detection_reason = format!("executable on removable volume {}", mount);
-        volume_mount_point = mount;
     } else {
-        // Not portable
-        return None;
+        volume_mount_point = is_on_removable_media(&exe_dir)?;
+        detection_reason = format!("executable on removable volume {}", volume_mount_point);
     }
 
     let data_dir = exe_dir.join(PORTABLE_DATA_DIR);

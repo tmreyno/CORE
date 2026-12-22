@@ -78,18 +78,13 @@ pub(crate) fn extract_doc_text_from_bytes(data: &[u8]) -> DocumentResult<Vec<Off
         if let Ok(mut comp) = ::cfb::CompoundFile::open(Cursor::new(data)) {
             if comp.is_stream(stream_name) {
                 if let Ok(mut stream) = comp.open_stream(stream_name) {
-                    match read_cfb_text_stream(&mut stream, stream_name) {
-                        Ok(data) => {
-                            // Extract printable text runs from binary data
-                            let text = extract_printable_text(&data);
-                            if !text.is_empty() {
-                                if !all_text.is_empty() {
-                                    all_text.push('\n');
-                                }
-                                all_text.push_str(&text);
-                            }
+                    let data = read_cfb_text_stream(&mut stream, stream_name)?;
+                    let text = extract_printable_text(&data);
+                    if !text.is_empty() {
+                        if !all_text.is_empty() {
+                            all_text.push('\n');
                         }
-                        Err(err) => return Err(err),
+                        all_text.push_str(&text);
                     }
                 }
             }
@@ -210,8 +205,8 @@ fn extract_utf16le_text(data: &[u8]) -> String {
     let mut result = Vec::new();
     let mut current_run = String::new();
 
-    for chunk in data.chunks_exact(2) {
-        let code_unit = u16::from_le_bytes([chunk[0], chunk[1]]);
+    for &chunk in data.as_chunks::<2>().0 {
+        let code_unit = u16::from_le_bytes(chunk);
         if let Some(ch) = char::from_u32(code_unit as u32) {
             if ch.is_alphanumeric() || ch.is_whitespace() || ch.is_ascii_punctuation() {
                 current_run.push(ch);
