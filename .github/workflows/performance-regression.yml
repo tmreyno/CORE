@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline_name:
-        description: 'Baseline name to compare against'
+        description: 'Latest main baseline (main) or a full published commit SHA'
         required: false
         default: 'main'
 
@@ -22,6 +22,11 @@ env:
 
 permissions:
   contents: read
+
+# Serialize main comparisons through deployment so writers see the latest baseline.
+concurrency:
+  group: performance-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   benchmark:
@@ -78,108 +83,126 @@ jobs:
         with:
           name: benchmark-results-${{ matrix.os }}
           path: src-tauri/benchmark-results.txt
-
-      - name: Store benchmark result
-        uses: benchmark-action/github-action-benchmark@v1
-        if: github.ref == 'refs/heads/main' && hashFiles('src-tauri/benchmark-results.txt') != ''
-        continue-on-error: true
-        with:
-          tool: 'cargo'
-          output-file-path: src-tauri/benchmark-results.txt
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          auto-push: true
-          alert-threshold: '150%'
-          comment-on-alert: true
-          fail-on-alert: false
-          alert-comment-cc-users: '@tmreyno'
+          if-no-files-found: error
 
   regression-test:
     name: Regression Testing
     runs-on: ubuntu-latest
     needs: benchmark
-
+    outputs:
+      history-sha: ${{ steps.history.outputs.commit }}
     steps:
-      - name: Checkout code
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/benchmarks
+          persist-credentials: false
+
+      - name: Test comparison and baseline handling
+        run: python3 -B -m unittest discover -s .github/benchmarks -v
+
+      - name: Read published main history
+        id: history
         uses: actions/checkout@v6
-
-      - name: Checkout core-shared
-        uses: ./.github/actions/checkout-core-shared
         with:
-          token: ${{ secrets.CORE_SHARED_TOKEN }}
+          ref: gh-pages
+          path: history
+          persist-credentials: false
 
-      - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/download-artifact@v8
         with:
-          toolchain: stable
-          cache-workspaces: ". -> target"
+          pattern: benchmark-results-*
+          path: results
 
-      - name: Install system dependencies (Linux)
-        if: runner.os == 'Linux'
+      - name: Compare Ubuntu and macOS with their own baselines
+        env:
+          BASELINE: ${{ inputs.baseline_name || 'main' }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libarchive-dev pkg-config
+          python3 .github/benchmarks/report.py
+          tee -a "$GITHUB_STEP_SUMMARY" < regression-output.txt
 
-      - name: Cache cargo build
-        uses: actions/cache@v5
-        with:
-          path: target
-          key: ${{ runner.os }}-cargo-regression-${{ hashFiles('Cargo.lock') }}
-
-      - name: Run regression tests
-        working-directory: src-tauri
-        run: |
-          bash ../scripts/run-hash-benchmarks.sh regression-output.txt
-          echo "## Hash benchmark results" >> "$GITHUB_STEP_SUMMARY"
-          cat regression-output.txt >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload regression results
+      - name: Upload comparison report
         uses: actions/upload-artifact@v7
         with:
           name: regression-results
-          path: src-tauri/regression-output.txt
+          path: regression-output.txt
+          if-no-files-found: error
+
+      - name: Save main measurements and dashboard
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-baseline-${{ github.sha }}
+          path: baseline/
+          if-no-files-found: error
+          retention-days: 90
 
   baseline-update:
     name: Update Performance Baseline
     runs-on: ubuntu-latest
-    needs: [benchmark, regression-test]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-
+    needs: regression-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Checkout core-shared
-        uses: ./.github/actions/checkout-core-shared
+      - uses: actions/checkout@v6
         with:
-          token: ${{ secrets.CORE_SHARED_TOKEN }}
-
-      - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
-          cache-workspaces: ". -> target"
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libarchive-dev pkg-config
-
-      - name: Record new baseline
-        working-directory: src-tauri
-        run: |
-          mkdir -p baselines
-          bash ../scripts/run-hash-benchmarks.sh "baselines/baseline-$GITHUB_SHA.txt"
-
-      - name: Upload baseline
-        uses: actions/upload-artifact@v7
+          ref: gh-pages
+      - uses: actions/download-artifact@v8
         with:
           name: performance-baseline-${{ github.sha }}
-          path: src-tauri/baselines/
-          retention-days: 90
+          path: ${{ runner.temp }}/baseline
 
-      - name: Generate summary
+      - name: Publish both series to gh-pages in one commit
+        env:
+          HISTORY_SHA: ${{ needs.regression-test.outputs.history-sha }}
         run: |
-          echo "## Baseline Updated" >> $GITHUB_STEP_SUMMARY
-          echo "✅ Performance baseline recorded for commit \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Baseline will be used for future regression detection." >> $GITHUB_STEP_SUMMARY
+          if [[ "$(git rev-parse HEAD)" != "$HISTORY_SHA" ]]; then
+            echo "::error::Benchmark history changed after comparison. Rerun this workflow."
+            exit 1
+          fi
+          cp "$RUNNER_TEMP"/baseline/{README.md,site/index.html,site/history.json} .
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md index.html history.json
+          git commit -m "Record benchmarks for $GITHUB_SHA"
+          git push origin HEAD:refs/heads/gh-pages
+
+      - name: Package only the public chart and timings
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/baseline/site
+
+  deploy:
+    name: Deploy benchmark dashboard
+    needs: baseline-update
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+      - name: Check the live dashboard and published commit
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for attempt in {1..12}; do
+            site="${PAGE_URL%/}"
+            if curl -fsSL --max-time 15 "$site/?run=$GITHUB_RUN_ID" -o index.html &&
+               grep -q 'id="chart"' index.html &&
+               curl -fsSL --max-time 15 "$site/history.json?run=$GITHUB_RUN_ID" -o history.json &&
+               jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '
+                 .[-1] | .sha == $sha and .run_id == $run and
+                 (.results["ubuntu-latest"] | length == 25) and
+                 (.results["macos-latest"] | length == 25)' history.json; then
+              echo "Verified 50 measurements for $GITHUB_SHA on $PAGE_URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The public dashboard did not serve the new benchmark history"
+          exit 1
