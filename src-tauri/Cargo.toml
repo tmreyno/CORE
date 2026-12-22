@@ -204,3 +204,4 @@ libc = "0.2"  # POSIX statvfs for disk space checks (unix only)
 
 [[bench]]
 name = "hash_benchmarks"
+harness = false
