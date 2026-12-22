@@ -146,6 +146,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
+      - name: Install core-shared dependencies
+        working-directory: ../core-shared
+        run: npm ci
+
       - name: Install dependencies
         run: npm ci
 
@@ -334,6 +338,10 @@ jobs:
           key: ${{ runner.os }}-cargo-build-app-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-build-app-
+
+      - name: Install core-shared dependencies
+        working-directory: ../core-shared
+        run: npm ci
 
       - name: Install npm dependencies
         run: npm ci
