@@ -54,6 +54,7 @@ export function SystemIdentitySummaryPanel(props: SystemIdentitySummaryPanelProp
       return;
     }
 
+    setRecords([]);
     setLoading(true);
     setError(null);
     try {
@@ -103,7 +104,7 @@ export function SystemIdentitySummaryPanel(props: SystemIdentitySummaryPanelProp
   const hasData = createMemo(() => summary().recordCount > 0 && summary().groups.length > 0);
 
   const copySummary = async () => {
-    if (!hasData()) return;
+    if (loading() || !hasData()) return;
     try {
       await navigator.clipboard.writeText(formatSystemIdentitySummaryForClipboard(summary()));
       toast.success("System Identity Copied", "Extracted device and user information copied.");
@@ -118,7 +119,7 @@ export function SystemIdentitySummaryPanel(props: SystemIdentitySummaryPanelProp
       <div class="flex items-center gap-1 border-b border-border bg-bg-secondary px-3 py-2">
         <HiOutlineComputerDesktop class="w-4 h-4 text-accent shrink-0" />
         <span class="text-xs font-medium text-txt flex-1">System Identity</span>
-        <Show when={hasData()}>
+        <Show when={!loading() && hasData()}>
           <button class="icon-btn-sm" title="Copy system identity" onClick={copySummary}>
             <HiOutlineClipboardDocument class="w-3.5 h-3.5" />
           </button>

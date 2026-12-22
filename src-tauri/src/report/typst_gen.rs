@@ -665,7 +665,7 @@ impl TypstGenerator {
                     s.push_str(&format!(
                         "  [{}], [```{}```],\n",
                         hash.algorithm.as_str(),
-                        &hash.value,
+                        hash.value,
                     ));
                 }
                 s.push_str(")\n\n");

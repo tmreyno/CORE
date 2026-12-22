@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import type { DbNormalizedArtifact, EvidenceSourceRef } from "../api/commands";
+import type { DbNormalizedArtifact } from "../api/commands";
 
 export interface SystemIdentityField {
   key: string;
@@ -237,18 +237,32 @@ export function artifactMatchesEvidence(
 ): boolean {
   if (!evidencePath) return false;
   if (record.evidenceFileId === evidencePath) return true;
-  if (record.sourceId.includes(evidencePath)) return true;
+  return sourceEvidencePaths(record.sourceRefJson).includes(evidencePath);
+}
 
-  const sourceRef = parseSourceRef(record.sourceRefJson);
-  if (!sourceRef) {
-    return record.sourceRefJson.includes(evidencePath);
+// Rust persists snake_case fields inside the tagged source reference.
+// Only use explicit paths, since display IDs can also contain unrelated entry paths.
+function sourceEvidencePaths(json: string): string[] {
+  try {
+    const ref = JSON.parse(json);
+    const paths: unknown[] = [];
+    switch (ref?.kind) {
+      case "localFile":
+        paths.push(ref.path);
+        break;
+      case "containerEntry":
+      case "vfsEntry":
+      case "nestedContainerEntry":
+        paths.push(ref.containerPath ?? ref.container_path);
+        if (ref.kind === "nestedContainerEntry") {
+          paths.push(ref.nestedContainerPath ?? ref.nested_container_path);
+        }
+        break;
+    }
+    return paths.filter((path): path is string => typeof path === "string" && path.length > 0);
+  } catch {
+    return [];
   }
-
-  if (sourceRef.kind === "localFile") return sourceRef.path === evidencePath;
-  if (sourceRef.kind === "nestedContainerEntry") {
-    return sourceRef.containerPath === evidencePath || sourceRef.nestedContainerPath === evidencePath;
-  }
-  return sourceRef.containerPath === evidencePath;
 }
 
 export function buildSystemIdentitySummary(
@@ -386,22 +400,45 @@ export function formatSystemIdentitySummaryForClipboard(summary: SystemIdentityS
 }
 
 export function buildSystemIdentityReportMarkdown(records: DbNormalizedArtifact[]): string {
-  const summary = buildSystemIdentitySummary(records);
-  if (summary.recordCount === 0 || summary.groups.length === 0) return "";
+  const byEvidence = new Map<string, Map<string, DbNormalizedArtifact[]>>();
+  let recordCount = 0;
+  let sourceCount = 0;
+  for (const record of records) {
+    if (record.category !== "systeminfo") continue;
+    const evidence = sourceEvidencePaths(record.sourceRefJson)[0] || record.evidenceFileId || "Unknown evidence";
+    const source = record.sourceId || record.id;
+    const sources = byEvidence.get(evidence) ?? new Map<string, DbNormalizedArtifact[]>();
+    const artifacts = sources.get(source);
+    if (artifacts) {
+      artifacts.push(record);
+    } else {
+      sources.set(source, [record]);
+      sourceCount++;
+    }
+    byEvidence.set(evidence, sources);
+    recordCount++;
+  }
+  if (!recordCount) return "";
 
-  const lines: string[] = [
-    `System identity extraction found ${summary.recordCount} artifact(s) from ${summary.sourceCount} source file(s).`,
+  const lines = [
+    `System identity extraction found ${recordCount} artifact(s) from ${sourceCount} source file(s).`,
     "",
   ];
 
-  for (const group of summary.groups) {
-    lines.push(`### ${group.title}`, "");
-    lines.push("| Field | Value | Sources |");
-    lines.push("| --- | --- | ---: |");
-    for (const field of group.fields) {
-      lines.push(`| ${field.label} | ${escapeMarkdownTable(field.value)} | ${field.sourceCount} |`);
+  for (const [evidence, sources] of byEvidence) {
+    lines.push(`## Evidence: ${escapeMarkdownTable(evidence)}`, "");
+    for (const [source, artifacts] of sources) {
+      lines.push(`### Source: ${escapeMarkdownTable(source)}`, "");
+      for (const group of buildSystemIdentitySummary(artifacts).groups) {
+        lines.push(`#### ${group.title}`, "");
+        lines.push("| Field | Value | Sources |");
+        lines.push("| --- | --- | ---: |");
+        for (const field of group.fields) {
+          lines.push(`| ${field.label} | ${escapeMarkdownTable(field.value)} | ${field.sourceCount} |`);
+        }
+        lines.push("");
+      }
     }
-    lines.push("");
   }
 
   return lines.join("\n").trim();
@@ -424,16 +461,6 @@ function buildSourceFields(records: DbNormalizedArtifact[]): SystemIdentityField
       sourceCount: new Set([...names.values()].flatMap((sources) => [...sources])).size,
     },
   ];
-}
-
-function parseSourceRef(sourceRefJson: string): EvidenceSourceRef | null {
-  try {
-    const parsed = JSON.parse(sourceRefJson) as EvidenceSourceRef;
-    if (!parsed || typeof parsed !== "object" || !("kind" in parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 function sourceTail(sourceId: string): string {

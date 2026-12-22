@@ -415,11 +415,7 @@ pub fn detect_format_by_extension(path: &str) -> Option<&'static ContainerFormat
     let lower = path.to_lowercase();
 
     // Extract extension
-    let ext = if let Some(dot_pos) = lower.rfind('.') {
-        &lower[dot_pos + 1..]
-    } else {
-        return None;
-    };
+    let (_, ext) = lower.rsplit_once('.')?;
 
     // Search all formats
     for format in ALL_FORMATS {

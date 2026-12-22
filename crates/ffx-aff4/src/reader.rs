@@ -927,8 +927,8 @@ fn required_decompressed_chunk_slice<'a>(
 
 /// Parse bevy index data into entries.
 fn parse_bevy_index(data: &[u8]) -> Aff4Result<Vec<BevyIndexEntry>> {
-    let mut chunks = data.chunks_exact(BEVY_INDEX_ENTRY_SIZE);
-    if !chunks.remainder().is_empty() {
+    let (chunks, trailing) = data.as_chunks::<BEVY_INDEX_ENTRY_SIZE>();
+    if !trailing.is_empty() {
         return Err(Aff4Error::InvalidBevyIndex {
             offset: data.len() as u64,
             reason: format!(
@@ -939,18 +939,7 @@ fn parse_bevy_index(data: &[u8]) -> Aff4Result<Vec<BevyIndexEntry>> {
         });
     }
 
-    let mut entries = Vec::with_capacity(data.len() / BEVY_INDEX_ENTRY_SIZE);
-    for (index, chunk) in chunks.by_ref().enumerate() {
-        let start = (index * BEVY_INDEX_ENTRY_SIZE) as u64;
-        let chunk: [u8; BEVY_INDEX_ENTRY_SIZE] =
-            chunk.try_into().map_err(|_| Aff4Error::InvalidBevyIndex {
-                offset: start,
-                reason: format!("index entry at byte {} has invalid length", start),
-            })?;
-        entries.push(BevyIndexEntry::from_bytes(&chunk));
-    }
-
-    Ok(entries)
+    Ok(chunks.iter().map(BevyIndexEntry::from_bytes).collect())
 }
 
 #[cfg(test)]

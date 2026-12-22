@@ -4443,9 +4443,11 @@ fn filetime_to_rfc3339(filetime: u64) -> Option<String> {
 
 fn registry_header_path(header: &[u8]) -> Option<String> {
     let bytes = header.get(0x30..header.len().min(0x230))?;
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = pairs
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
         .take_while(|unit| *unit != 0)
         .collect();
     if units.is_empty() {

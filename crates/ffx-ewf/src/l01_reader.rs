@@ -499,15 +499,12 @@ fn decode_utf16le(data: &[u8]) -> Result<String, ContainerError> {
         start = 2;
     }
 
-    let remaining = &data[start..];
-    if !remaining.len().is_multiple_of(2) {
+    let (pairs, trailing) = data[start..].as_chunks::<2>();
+    if !trailing.is_empty() {
         warn!("UTF-16LE data has odd length, truncating last byte");
     }
 
-    let code_units: Vec<u16> = remaining
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    let code_units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
 
     String::from_utf16(&code_units)
         .map_err(|e| ContainerError::ParseError(format!("Failed to decode UTF-16LE: {}", e)))

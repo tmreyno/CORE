@@ -163,11 +163,7 @@ pub fn contains_traversal_pattern(filename: &str) -> bool {
 
     // Check for URL-encoded traversal
     let lower = filename.to_lowercase();
-    if lower.contains("%2e%2e") || lower.contains("%2f") || lower.contains("%5c") {
-        return true;
-    }
-
-    false
+    lower.contains("%2e%2e") || lower.contains("%2f") || lower.contains("%5c")
 }
 
 /// Sanitize a filename by removing dangerous characters.

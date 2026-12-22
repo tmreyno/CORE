@@ -1,0 +1,23 @@
+name: Checkout core-shared
+description: Place CORE's private Rust and npm dependencies beside the workspace.
+inputs:
+  token:
+    description: Read-only access to tmreyno/core-shared
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v6
+      with:
+        repository: tmreyno/core-shared
+        ref: main
+        path: core-shared
+        token: ${{ inputs.token }}
+        persist-credentials: false
+
+    # Checkout requires a path inside the workspace. Move it out before scans.
+    - name: Place core-shared beside CORE
+      shell: bash
+      run: |
+        mv core-shared ../core-shared
+        test -f ../core-shared/crates/core-types/Cargo.toml

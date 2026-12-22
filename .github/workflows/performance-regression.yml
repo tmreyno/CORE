@@ -36,11 +36,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      - name: Checkout core-shared
+        uses: ./.github/actions/checkout-core-shared
+        with:
+          token: ${{ secrets.CORE_SHARED_TOKEN }}
+
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: "src-tauri -> src-tauri/target"
+          cache-workspaces: ". -> target"
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -58,7 +63,7 @@ jobs:
       - name: Cache cargo build
         uses: actions/cache@v5
         with:
-          path: src-tauri/target
+          path: target
           key: ${{ runner.os }}-cargo-bench-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-bench-
@@ -66,35 +71,7 @@ jobs:
       - name: Run benchmarks
         working-directory: src-tauri
         run: |
-          # Run benchmarks and capture output for github-action-benchmark
-          cargo bench --bench hash_benchmarks 2>&1 | tee benchmark-full.txt
-          # Extract Criterion timing lines and convert to bencher format
-          # Criterion 0.5 outputs: "test_name  time: [low est high]"
-          python3 -c "
-          import re, sys
-          with open('benchmark-full.txt') as f:
-              lines = f.readlines()
-          current_name = None
-          for line in lines:
-              # Match benchmark group/name lines
-              m = re.match(r'^(\S+.*\S)\s+time:\s+\[.*?([\d.]+)\s+(ns|µs|ms|s)\b', line)
-              if m:
-                  name = m.group(1).strip()
-                  val = float(m.group(2))
-                  unit = m.group(3)
-                  # Convert to ns
-                  if unit == 'µs': val *= 1000
-                  elif unit == 'ms': val *= 1_000_000
-                  elif unit == 's': val *= 1_000_000_000
-                  print(f'test {name} ... bench: {int(val)} ns/iter (+/- 0)')
-          " > benchmark-results.txt || true
-          if [ -s benchmark-results.txt ]; then
-            echo "Benchmark results captured:"
-            cat benchmark-results.txt
-          else
-            echo "No benchmark results captured, creating placeholder"
-            echo "test placeholder ... bench: 0 ns/iter (+/- 0)" > benchmark-results.txt
-          fi
+          bash ../scripts/run-hash-benchmarks.sh benchmark-results.txt
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v7
@@ -125,11 +102,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      - name: Checkout core-shared
+        uses: ./.github/actions/checkout-core-shared
+        with:
+          token: ${{ secrets.CORE_SHARED_TOKEN }}
+
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: "src-tauri -> src-tauri/target"
+          cache-workspaces: ". -> target"
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
@@ -140,93 +122,21 @@ jobs:
       - name: Cache cargo build
         uses: actions/cache@v5
         with:
-          path: src-tauri/target
+          path: target
           key: ${{ runner.os }}-cargo-regression-${{ hashFiles('Cargo.lock') }}
-
-      - name: Download baseline (if exists)
-        continue-on-error: true
-        run: |
-          mkdir -p src-tauri/baselines
-          echo "Downloading baseline from previous runs..."
-          # This would download from artifact storage or S3
 
       - name: Run regression tests
         working-directory: src-tauri
         run: |
-          cargo bench --bench hash_benchmarks 2>&1 | tee benchmark-full.txt
-          python3 -c "
-          import re
-          with open('benchmark-full.txt') as f:
-              lines = f.readlines()
-          for line in lines:
-              m = re.match(r'^(\S+.*\S)\s+time:\s+\[.*?([\d.]+)\s+(ns|µs|ms|s)\b', line)
-              if m:
-                  name = m.group(1).strip()
-                  val = float(m.group(2))
-                  unit = m.group(3)
-                  if unit == 'µs': val *= 1000
-                  elif unit == 'ms': val *= 1_000_000
-                  elif unit == 's': val *= 1_000_000_000
-                  print(f'test {name} ... bench: {int(val)} ns/iter (+/- 0)')
-          " > regression-output.txt || true
-
-      - name: Parse regression results
-        id: parse_results
-        run: |
-          if [ -s src-tauri/regression-output.txt ]; then
-            echo "regression_detected=false" >> $GITHUB_OUTPUT
-            echo "## ✅ Benchmark Results Collected" >> $GITHUB_STEP_SUMMARY
-            cat src-tauri/regression-output.txt >> $GITHUB_STEP_SUMMARY
-          else
-            echo "regression_detected=false" >> $GITHUB_OUTPUT
-            echo "## ⚠️ No Benchmark Output" >> $GITHUB_STEP_SUMMARY
-          fi
-
-      - name: Comment on PR
-        if: github.event_name == 'pull_request' && steps.parse_results.outputs.regression_detected == 'true'
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const fs = require('fs');
-            const output = fs.readFileSync('src-tauri/regression-output.txt', 'utf8');
-            const regressions = output.match(/REGRESSION.*/g) || [];
-            
-            const comment = `## ⚠️ Performance Regression Detected
-            
-            The following performance regressions were detected:
-            
-            ${regressions.map(r => `- ${r}`).join('\n')}
-            
-            Please review the performance impact before merging.
-            
-            <details>
-            <summary>Full Regression Report</summary>
-            
-            \`\`\`
-            ${output}
-            \`\`\`
-            </details>
-            `;
-            
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: comment
-            });
+          bash ../scripts/run-hash-benchmarks.sh regression-output.txt
+          echo "## Hash benchmark results" >> "$GITHUB_STEP_SUMMARY"
+          cat regression-output.txt >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload regression results
         uses: actions/upload-artifact@v7
         with:
           name: regression-results
           path: src-tauri/regression-output.txt
-
-      - name: Fail if regression detected (strict mode)
-        if: github.event_name == 'pull_request' && steps.parse_results.outputs.regression_detected == 'true'
-        run: |
-          echo "Performance regression detected. Review required."
-          # Uncomment to fail the build on regression:
-          # exit 1
 
   baseline-update:
     name: Update Performance Baseline
@@ -238,11 +148,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      - name: Checkout core-shared
+        uses: ./.github/actions/checkout-core-shared
+        with:
+          token: ${{ secrets.CORE_SHARED_TOKEN }}
+
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: "src-tauri -> src-tauri/target"
+          cache-workspaces: ". -> target"
 
       - name: Install system dependencies
         run: |
@@ -253,35 +168,13 @@ jobs:
         working-directory: src-tauri
         run: |
           mkdir -p baselines
-          cargo bench --bench hash_benchmarks 2>&1 | tee benchmark-full.txt
-          python3 -c "
-          import re
-          with open('benchmark-full.txt') as f:
-              lines = f.readlines()
-          for line in lines:
-              m = re.match(r'^(\S+.*\S)\s+time:\s+\[.*?([\d.]+)\s+(ns|µs|ms|s)\b', line)
-              if m:
-                  name = m.group(1).strip()
-                  val = float(m.group(2))
-                  unit = m.group(3)
-                  if unit == 'µs': val *= 1000
-                  elif unit == 'ms': val *= 1_000_000
-                  elif unit == 's': val *= 1_000_000_000
-                  print(f'test {name} ... bench: {int(val)} ns/iter (+/- 0)')
-          " > baselines/baseline-${{ github.sha }}.txt || true
-          echo "Baseline recorded for commit ${{ github.sha }}"
-
-      - name: Store baseline
-        run: |
-          mkdir -p baselines
-          cp src-tauri/baselines/*.txt baselines/ || true
-          echo "Baseline stored for future comparisons"
+          bash ../scripts/run-hash-benchmarks.sh "baselines/baseline-$GITHUB_SHA.txt"
 
       - name: Upload baseline
         uses: actions/upload-artifact@v7
         with:
           name: performance-baseline-${{ github.sha }}
-          path: baselines/
+          path: src-tauri/baselines/
           retention-days: 90
 
       - name: Generate summary

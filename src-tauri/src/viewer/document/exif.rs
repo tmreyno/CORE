@@ -110,11 +110,11 @@ impl GpsCoordinates {
             lat_deg,
             lat_min,
             lat_sec,
-            &self.latitude_ref,
+            self.latitude_ref,
             lon_deg,
             lon_min,
             lon_sec,
-            &self.longitude_ref
+            self.longitude_ref
         )
     }
 }

@@ -631,6 +631,9 @@ fn generate_bindings() {
         .header("wrapper.h")
         .clang_arg(format!("-I{}", libarchive_include.display()))
         // Types to generate
+        // libarchive only passes FILE pointers. Keep libc's private bitfields
+        // opaque so bindgen does not generate transmute-based accessors.
+        .opaque_type("_IO_FILE")
         .allowlist_type("archive.*")
         .allowlist_type("archive_entry.*")
         // Functions to generate

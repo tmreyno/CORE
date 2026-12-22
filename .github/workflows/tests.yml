@@ -1,6 +1,7 @@
 name: Tests
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, develop ]
   pull_request:
@@ -28,29 +29,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Checkout core-shared (local dependency)
-        uses: actions/checkout@v6
+      - name: Checkout core-shared
+        uses: ./.github/actions/checkout-core-shared
         with:
-          repository: tmreyno/core-shared
-          ref: main
-          path: core-shared
           token: ${{ secrets.CORE_SHARED_TOKEN }}
-
-      - name: "Symlink core-shared for Rust path deps (Unix)"
-        if: runner.os != 'Windows'
-        run: ln -s $GITHUB_WORKSPACE/core-shared ../core-shared
-
-      - name: "Symlink core-shared for Rust path deps (Windows)"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: New-Item -ItemType Junction -Path "$env:GITHUB_WORKSPACE\..\core-shared" -Target "$env:GITHUB_WORKSPACE\core-shared"
 
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: ${{ matrix.rust }}
           components: rustfmt, clippy
-          cache-workspaces: "src-tauri -> src-tauri/target"
+          cache-workspaces: ". -> target"
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -113,30 +102,27 @@ jobs:
 
       - name: Run clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
       - name: Build
         working-directory: src-tauri
-        run: cargo build --verbose
+        run: cargo build --locked --verbose
 
       - name: Run unit tests
         working-directory: src-tauri
-        run: cargo test --lib --verbose
+        run: cargo test --locked --lib --verbose
 
       - name: Run integration tests
         working-directory: src-tauri
         shell: bash
         run: |
-          # Run integration test targets if they exist (tests/ directory may be empty)
-          if cargo test --test '*' --no-run 2>/dev/null; then
-            cargo test --test '*' -- --test-threads=1
+          if compgen -G 'tests/*.rs' > /dev/null || compgen -G 'tests/*/main.rs' > /dev/null; then
+            cargo test --locked --test '*' -- --test-threads=1
           else
-            echo "No integration test targets found, skipping"
+            echo "No integration test targets found"
           fi
-        continue-on-error: true
 
       - name: Generate test summary
-        if: always()
         run: |
           echo "## Test Results" >> $GITHUB_STEP_SUMMARY
           echo "✅ Backend tests completed on ${{ matrix.os }}" >> $GITHUB_STEP_SUMMARY
@@ -149,22 +135,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Checkout core-shared (local dependency)
-        uses: actions/checkout@v6
+      - name: Checkout core-shared
+        uses: ./.github/actions/checkout-core-shared
         with:
-          repository: tmreyno/core-shared
-          ref: main
-          path: core-shared
           token: ${{ secrets.CORE_SHARED_TOKEN }}
-
-      - name: "Symlink core-shared for file: deps"
-        run: ln -s $GITHUB_WORKSPACE/core-shared ../core-shared
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
+
+      - name: Install core-shared dependencies
+        working-directory: ../core-shared
+        run: npm ci
 
       - name: Install dependencies
         run: npm ci
@@ -173,7 +157,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Run linter
-        run: npm run lint || echo "Linter not configured"
+        run: npm run lint --if-present
 
       - name: Run frontend tests
         run: npx vitest run
@@ -193,7 +177,6 @@ jobs:
           if-no-files-found: warn
 
       - name: Generate test summary
-        if: always()
         run: |
           echo "## Frontend Test Results" >> $GITHUB_STEP_SUMMARY
           echo "✅ TypeScript type check passed" >> $GITHUB_STEP_SUMMARY
@@ -212,28 +195,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Checkout core-shared (local dependency)
-        uses: actions/checkout@v6
+      - name: Checkout core-shared
+        uses: ./.github/actions/checkout-core-shared
         with:
-          repository: tmreyno/core-shared
-          ref: main
-          path: core-shared
           token: ${{ secrets.CORE_SHARED_TOKEN }}
-
-      - name: "Symlink core-shared for file: deps (Unix)"
-        if: runner.os != 'Windows'
-        run: ln -s $GITHUB_WORKSPACE/core-shared ../core-shared
-
-      - name: "Symlink core-shared for file: deps (Windows)"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: New-Item -ItemType Junction -Path "$env:GITHUB_WORKSPACE\..\core-shared" -Target "$env:GITHUB_WORKSPACE\core-shared"
 
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: "src-tauri -> src-tauri/target"
+          cache-workspaces: ". -> target"
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -363,10 +334,14 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            src-tauri/target
+            target
           key: ${{ runner.os }}-cargo-build-app-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-build-app-
+
+      - name: Install core-shared dependencies
+        working-directory: ../core-shared
+        run: npm ci
 
       - name: Install npm dependencies
         run: npm ci
@@ -382,7 +357,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: core-ffx-macos
-          path: src-tauri/target/release/bundle/dmg/*.dmg
+          path: target/release/bundle/dmg/*.dmg
           if-no-files-found: warn
 
       - name: Upload artifacts (Linux)
@@ -390,7 +365,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: core-ffx-linux
-          path: src-tauri/target/release/bundle/appimage/*.AppImage
+          path: target/release/bundle/appimage/*.AppImage
           if-no-files-found: warn
 
       - name: Upload artifacts (Windows)
@@ -398,11 +373,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: core-ffx-windows
-          path: src-tauri/target/release/bundle/msi/*.msi
+          path: target/release/bundle/msi/*.msi
           if-no-files-found: warn
 
       - name: Generate build summary
-        if: always()
         run: |
           echo "## Build Results" >> $GITHUB_STEP_SUMMARY
           echo "✅ Build completed on ${{ matrix.os }}" >> $GITHUB_STEP_SUMMARY
@@ -414,23 +388,17 @@ jobs:
     if: always()
 
     steps:
-      - name: Generate overall summary
+      - name: Report required job results
+        shell: bash
+        env:
+          BACKEND: ${{ needs.test-backend.result }}
+          FRONTEND: ${{ needs.test-frontend.result }}
+          BUILD: ${{ needs.build.result }}
         run: |
-          echo "# CORE-FFX Test Suite Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Backend (Rust)" >> $GITHUB_STEP_SUMMARY
-          echo "- Unit tests + integration tests across 3 platforms" >> $GITHUB_STEP_SUMMARY
-          echo "- Clippy lint checks (deny warnings)" >> $GITHUB_STEP_SUMMARY
-          echo "- Formatting checks (cargo fmt)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Frontend (TypeScript/SolidJS)" >> $GITHUB_STEP_SUMMARY
-          echo "- TypeScript type check (tsc --noEmit)" >> $GITHUB_STEP_SUMMARY
-          echo "- Vitest unit tests with coverage" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## Phase Coverage" >> $GITHUB_STEP_SUMMARY
-          echo "- Phase 3, 6, 9, 10: Integration tests" >> $GITHUB_STEP_SUMMARY
-          echo "- Phase 11: Error Recovery (10 tests)" >> $GITHUB_STEP_SUMMARY
-          echo "- Phase 13: Observability (11 tests)" >> $GITHUB_STEP_SUMMARY
-          echo "- Phase 14: CPU Profiling (10 tests)" >> $GITHUB_STEP_SUMMARY
-          echo "- Phase 15: Memory Profiling (10 tests)" >> $GITHUB_STEP_SUMMARY
-          echo "- Phase 16: Regression Testing (12 tests)" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## CORE test results"
+            echo "- Rust tests and Clippy — $BACKEND"
+            echo "- TypeScript and Vitest — $FRONTEND"
+            echo "- Application builds — $BUILD"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$BACKEND" == success && "$FRONTEND" == success && "$BUILD" == success ]]
