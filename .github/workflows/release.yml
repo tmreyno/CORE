@@ -127,13 +127,13 @@ jobs:
         with:
           toolchain: stable
           target: aarch64-apple-darwin
-          cache-workspaces: ". -> target"
+          cache: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: 'npm'
+          package-manager-cache: false
 
       - name: Install system dependencies (libarchive, build tools)
         run: |
@@ -425,13 +425,13 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: ". -> target"
+          cache: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: 'npm'
+          package-manager-cache: false
 
       - name: Install system dependencies
         run: |
@@ -615,26 +615,19 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: ". -> target"
+          cache: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: 'npm'
+          package-manager-cache: false
 
       - name: Install LLVM (for bindgen/libclang)
         uses: KyleMayes/install-llvm-action@v2
         with:
           version: '17'
           directory: 'C:\LLVM'
-
-      - name: Cache vcpkg packages
-        uses: actions/cache@v5
-        with:
-          path: C:\vcpkg\installed
-          key: vcpkg-win-x64-static-compress-libs-v2
-          restore-keys: vcpkg-win-x64-static-compress-
 
       - name: Check for pre-built native libraries
         id: prebuilt

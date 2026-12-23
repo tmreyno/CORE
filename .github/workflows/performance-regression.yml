@@ -5,9 +5,6 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
-  schedule:
-    # Run nightly at 2 AM UTC
-    - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
       baseline_name:
@@ -25,8 +22,8 @@ permissions:
 
 # Serialize main comparisons through deployment so writers see the latest baseline.
 concurrency:
-  group: performance-${{ github.event_name == 'push' && 'main' || github.run_id }}
-  cancel-in-progress: false
+  group: performance-${{ github.event_name == 'push' && 'main' || format('{0}-{1}', github.event_name, github.event.pull_request.number || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   benchmark:
@@ -50,7 +47,7 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: ". -> target"
+          cache: false
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -65,14 +62,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libarchive-dev pkg-config
 
-      - name: Cache cargo build
-        uses: actions/cache@v5
-        with:
-          path: target
-          key: ${{ runner.os }}-cargo-bench-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-bench-
-
       - name: Run benchmarks
         working-directory: src-tauri
         run: |
@@ -84,6 +73,7 @@ jobs:
           name: benchmark-results-${{ matrix.os }}
           path: src-tauri/benchmark-results.txt
           if-no-files-found: error
+          retention-days: 1
 
   regression-test:
     name: Regression Testing
@@ -126,6 +116,7 @@ jobs:
           name: regression-results
           path: regression-output.txt
           if-no-files-found: error
+          retention-days: 1
 
       - name: Save main measurements and dashboard
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -134,7 +125,7 @@ jobs:
           name: performance-baseline-${{ github.sha }}
           path: baseline/
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 1
 
   baseline-update:
     name: Update Performance Baseline
@@ -171,6 +162,7 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: ${{ runner.temp }}/baseline/site
+          retention-days: 1
 
   deploy:
     name: Deploy benchmark dashboard

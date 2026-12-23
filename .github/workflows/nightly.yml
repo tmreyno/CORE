@@ -96,6 +96,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Checkout core-shared (local dependency)
         if: steps.check.outputs.skipped != 'true' && github.event.inputs.dry_run != 'true'
@@ -115,6 +116,7 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
 
       - name: Bump version
         if: steps.check.outputs.skipped != 'true'
@@ -174,8 +176,9 @@ jobs:
           sed -i "0,/^version = \".*\"/s/^version = \".*\"/version = \"${NEW_VERSION}\"/" src-tauri/Cargo.toml
           echo "✅ src-tauri/Cargo.toml → ${NEW_VERSION}"
 
-          # ── Refresh Cargo.lock package metadata ──
-          cargo metadata --format-version=1 --no-deps > /dev/null
+          # Update the workspace version without upgrading locked dependencies.
+          cargo update --workspace
+          grep -A1 '^name = "core-ffx"$' Cargo.lock | grep -Fx "version = \"${NEW_VERSION}\""
           echo "✅ Cargo.lock → ${NEW_VERSION}"
 
           # ── Update README.md version badge ──
