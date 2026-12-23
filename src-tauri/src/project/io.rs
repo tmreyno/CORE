@@ -10,7 +10,7 @@ use super::migration::{make_paths_absolute, make_paths_relative, migrate_project
 use super::types::{ProjectLoadResult, ProjectSaveResult};
 use super::{FFXProject, PROJECT_EXTENSION, PROJECT_VERSION};
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
@@ -71,6 +71,55 @@ pub fn check_project_exists(root_path: &str) -> Option<String> {
     project_exists(root_path).map(|p| p.to_string_lossy().to_string())
 }
 
+/// Stage a complete replacement on the destination filesystem. Dropping the
+/// temporary file on any error leaves the last saved project intact.
+pub(super) fn replace_project_file(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let permissions = match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Project destination must be a regular file",
+                ));
+            }
+            if metadata.permissions().readonly() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Project file is read-only",
+                ));
+            }
+            // Rename alone can replace a file even when this user cannot write it.
+            fs::OpenOptions::new().write(true).open(path)?;
+            Some(metadata.permissions())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    write(staged.as_file_mut())?;
+    staged.flush()?;
+    if let Some(permissions) = permissions {
+        staged.as_file().set_permissions(permissions)?;
+    }
+    staged.as_file().sync_all()?;
+    staged.persist(path).map_err(|err| err.error)?;
+
+    // The replacement is already visible. A directory sync failure cannot
+    // restore the previous file, so don't report an uncommitted save.
+    #[cfg(unix)]
+    if let Err(err) = fs::File::open(dir).and_then(|d| d.sync_all()) {
+        warn!("Could not sync project directory after save: {err}");
+    }
+    Ok(())
+}
+
 /// Save a project to the specified path
 /// Paths are converted to relative for portability across computers.
 pub fn save_project(project: &FFXProject, path: Option<&str>) -> ProjectSaveResult {
@@ -88,37 +137,44 @@ pub fn save_project(project: &FFXProject, path: Option<&str>) -> ProjectSaveResu
     let mut portable_project = project.clone();
     make_paths_relative(&mut portable_project, project_dir);
 
-    // Serialize to pretty JSON
-    match serde_json::to_string_pretty(&portable_project) {
-        Ok(json) => match fs::write(&save_path, &json) {
-            Ok(_) => {
-                info!(
-                    "Project saved successfully with portable paths: {} bytes",
-                    json.len()
-                );
-                ProjectSaveResult {
-                    success: true,
-                    path: Some(save_path.to_string_lossy().to_string()),
-                    error: None,
-                }
-            }
-            Err(e) => {
-                warn!("Failed to write project file: {}", e);
-                ProjectSaveResult {
-                    success: false,
-                    path: None,
-                    error: Some(format!("Failed to write file: {}", e)),
-                }
-            }
-        },
+    let json = match serde_json::to_vec_pretty(&portable_project) {
+        Ok(json) => json,
         Err(e) => {
             warn!("Failed to serialize project: {}", e);
-            ProjectSaveResult {
+            return ProjectSaveResult {
                 success: false,
                 path: None,
                 error: Some(format!("Failed to serialize: {}", e)),
-            }
+            };
         }
+    };
+    if json.len() as u64 > PROJECT_FILE_READ_MAX_BYTES {
+        return ProjectSaveResult {
+            success: false,
+            path: None,
+            error: Some(format!(
+                "Project file is too large: {} bytes > {} bytes",
+                json.len(),
+                PROJECT_FILE_READ_MAX_BYTES
+            )),
+        };
+    }
+    if let Err(e) = replace_project_file(&save_path, |file| file.write_all(&json)) {
+        warn!("Failed to write project file: {}", e);
+        return ProjectSaveResult {
+            success: false,
+            path: None,
+            error: Some(format!("Failed to write file: {}", e)),
+        };
+    }
+    info!(
+        "Project saved successfully with portable paths: {} bytes",
+        json.len()
+    );
+    ProjectSaveResult {
+        success: true,
+        path: Some(save_path.to_string_lossy().to_string()),
+        error: None,
     }
 }
 

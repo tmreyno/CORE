@@ -672,6 +672,8 @@ export function createProjectIO(
     return proj;
   };
 
+  let saveInProgress = false;
+
   /**
    * Save current project state
    */
@@ -680,7 +682,13 @@ export function createProjectIO(
     customPath?: string
   ): Promise<ProjectSaveResult> => {
     log.debug(`saveProject called with customPath=${customPath}, rootPath=${options.rootPath}`);
+    if (saveInProgress) {
+      return { success: false, error: "A project save is already in progress." };
+    }
+    saveInProgress = true;
+    const sourcePath = signals.projectPath();
     try {
+      logger.flushActivity();
       setters.setLoading(true);
 
       // Build project from current state
@@ -797,20 +805,37 @@ export function createProjectIO(
         log.debug(`saveProject: User selected save path: ${savePath}`);
       }
 
-      // Save via Tauri
+      // A new filename also changes the companion DB. Drain outstanding
+      // writes before the backend takes the snapshot and switches this window.
+      const copying = sourcePath && sourcePath !== savePath;
+      if (copying) {
+        const pending = await dbSync.flushPendingWrites();
+        if (pending.timedOut) {
+          throw new Error("Database writes are still pending. Retry Save As when they finish.");
+        }
+        proj.db_path = getBasename(savePath).replace(/\.cffx$/i, ".ffxdb");
+      }
+      if (signals.projectPath() !== sourcePath) {
+        throw new Error("The active project changed while saving. Retry with the current project.");
+      }
+
       log.debug(`saveProject: Invoking project_save for ${savePath}`);
       const result = await invoke<ProjectSaveResult>("project_save", {
         project: proj,
         path: savePath,
+        ...(copying ? { sourcePath } : {}),
       });
 
       log.debug(`saveProject: Result success=${result.success}, path=${result.path}`);
       if (result.success) {
-        setters.setProject(proj);
-        setters.setProjectPath(result.path || savePath);
-        setters.setModified(false);
-        setters.setError(null);
-        setters.setLastAutoSave(new Date());
+        const savedPath = result.path || savePath;
+        batch(() => {
+          setters.setProject(proj);
+          setters.setProjectPath(savedPath);
+          setters.setModified(false);
+          setters.setError(null);
+          setters.setLastAutoSave(new Date());
+        });
         log.debug("saveProject: State updated, modified=false");
 
         // Log the save
@@ -843,6 +868,7 @@ export function createProjectIO(
       setters.setError(errorMsg);
       return { success: false, error: errorMsg };
     } finally {
+      saveInProgress = false;
       setters.setLoading(false);
     }
   };

@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod project_tests {
     use super::super::*;
+    use std::fs;
 
     #[test]
     fn test_project_new() {
@@ -171,6 +172,105 @@ mod project_tests {
         };
         assert!(result.success);
         assert!(result.path.is_some());
+    }
+
+    #[test]
+    fn save_project_replaces_an_existing_file_and_preserves_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("case.cffx");
+        let target = path.to_str().unwrap();
+        let mut project = FFXProject::new("/test/case");
+        assert!(save_project(&project, Some(target)).success);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        }
+
+        project.description = Some("Updated case".into());
+        let result = save_project(&project, Some(target));
+        assert!(result.success, "{:?}", result.error);
+        assert_eq!(result.path.as_deref(), Some(target));
+        assert_eq!(
+            load_project(target).project.unwrap().description,
+            project.description
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o640
+            );
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn oversized_serialized_project_preserves_the_last_readable_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("case.cffx");
+        let target = path.to_str().unwrap();
+        let mut project = FFXProject::new("/test/case");
+        assert!(save_project(&project, Some(target)).success);
+        let original = fs::read(&path).unwrap();
+
+        // Each NUL becomes six bytes of JSON, exceeding the limit only after escaping.
+        project.description = Some("\0".repeat(PROJECT_FILE_READ_MAX_BYTES as usize / 6 + 1));
+        let result = save_project(&project, Some(target));
+        assert!(!result.success);
+        assert!(result.error.unwrap().contains("too large"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(load_project(target).success);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn failed_partial_write_preserves_the_original_and_removes_staging_file() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("case.cffx");
+        fs::write(&path, b"last complete save").unwrap();
+
+        let err = super::super::io::replace_project_file(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("simulated write failure"))
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "simulated write failure");
+        assert_eq!(fs::read(&path).unwrap(), b"last complete save");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn save_project_cannot_replace_a_read_only_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("case.cffx");
+        fs::write(&path, b"protected").unwrap();
+        let original_permissions = fs::metadata(&path).unwrap().permissions();
+        let mut protected = original_permissions.clone();
+        protected.set_readonly(true);
+        fs::set_permissions(&path, protected).unwrap();
+
+        let result = save_project(&FFXProject::new("/test/case"), path.to_str());
+        fs::set_permissions(&path, original_permissions).unwrap();
+        assert!(!result.success);
+        assert_eq!(fs::read(&path).unwrap(), b"protected");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_project_preserves_a_symlink_and_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("original.cffx");
+        let link = dir.path().join("alias.cffx");
+        fs::write(&target, b"original").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let result = save_project(&FFXProject::new("/test/case"), link.to_str());
+        assert!(!result.success);
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert_eq!(fs::read(&target).unwrap(), b"original");
     }
 
     #[test]

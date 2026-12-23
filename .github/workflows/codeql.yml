@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '0 6 * * 1' # Weekly Monday 6am UTC
 
+# Superseded PR commits can stop. Push, manual and scheduled runs stay independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   security-events: write
@@ -33,7 +38,7 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          cache-workspaces: ". -> target"
+          cache: false
 
       - name: Install system dependencies
         run: |
@@ -72,6 +77,8 @@ jobs:
           languages: rust
           build-mode: none
           queries: security-extended
+          dependency-caching: false
+          trap-caching: false
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
@@ -93,6 +100,8 @@ jobs:
           languages: javascript-typescript
           build-mode: none
           queries: security-extended
+          dependency-caching: false
+          trap-caching: false
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
@@ -114,6 +123,8 @@ jobs:
           languages: c-cpp
           build-mode: none
           queries: security-extended
+          dependency-caching: false
+          trap-caching: false
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4

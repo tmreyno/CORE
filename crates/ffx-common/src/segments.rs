@@ -21,172 +21,79 @@ use ffx_errors::ContainerError;
 // Numbered Segment Discovery (.001, .002, etc.)
 // =============================================================================
 
-/// Discover numbered segments (.001, .002, etc.) starting from any segment
-///
-/// Returns (paths, sizes) sorted by segment number
+fn numbered_segment_parts(filename: &str) -> Option<(&str, usize)> {
+    let (base, ext) = filename.rsplit_once('.')?;
+    // The width is a minimum: after .999 the next volume is .1000.
+    if ext.len() < 3
+        || (ext.len() > 3 && ext.starts_with('0'))
+        || !ext.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((base, ext.parse().ok()?))
+}
+
+/// Discover a contiguous set of numbered segments starting from any member.
+/// Non-numbered files are read individually without enumerating the directory.
 pub fn discover_numbered_segments(path: &str) -> Result<(Vec<PathBuf>, Vec<u64>), String> {
-    debug!(path, "Discovering numbered segments");
-    let path_obj = Path::new(path);
-    let parent = path_obj.parent().unwrap_or(Path::new("."));
-    let filename = path_obj
+    let path = Path::new(path);
+    let filename = path
         .file_name()
         .ok_or("Invalid filename")?
         .to_string_lossy();
+    let single_file = || {
+        let size = fs::metadata(path)
+            .map_err(|e| format!("Failed to get file size: {e}"))?
+            .len();
+        Ok((vec![path.to_path_buf()], vec![size]))
+    };
+    let Some((base, requested)) = numbered_segment_parts(&filename) else {
+        return single_file();
+    };
 
-    let lower = filename.to_lowercase();
-
-    // Check if this is a numbered segment (.001, .002, etc.)
-    if let Some(ext_start) = lower.rfind('.') {
-        let ext = &lower[ext_start + 1..];
-        if ext.len() == 3 && ext.chars().all(|c| c.is_ascii_digit()) {
-            // Multi-segment numbered format
-            let base = &filename[..filename.len() - 4]; // Remove .XXX
-            trace!(base, "Detected numbered segment format");
-            return discover_numbered_segments_by_base(parent, base);
-        }
-    }
-
-    // Single file or other format - just use the one file
-    let size = fs::metadata(path)
-        .map_err(|e| format!("Failed to get file size: {}", e))?
-        .len();
-
-    debug!(path, size, "Single file (non-segmented)");
-    Ok((vec![path_obj.to_path_buf()], vec![size]))
-}
-
-/// Discover numbered segments by base name
-fn discover_numbered_segments_by_base(
-    dir: &Path,
-    base: &str,
-) -> Result<(Vec<PathBuf>, Vec<u64>), String> {
-    trace!(?dir, base, "Discovering segments by base name");
-    // First try direct path construction
-    let result = discover_numbered_segments_direct(dir, base);
-    if let Ok((segs, _)) = &result {
-        if !segs.is_empty() {
-            debug!(segment_count = segs.len(), "Found segments via direct path");
-            return result;
-        }
-    }
-
-    // Fall back to directory scan for case-insensitive matching
-    trace!("Falling back to directory scan for case-insensitive matching");
-    discover_numbered_segments_scan(dir, base)
-}
-
-/// Try to find segments by constructing paths directly
-fn discover_numbered_segments_direct(
-    dir: &Path,
-    base: &str,
-) -> Result<(Vec<PathBuf>, Vec<u64>), String> {
-    let mut segments = Vec::new();
-    let mut sizes = Vec::new();
-    let mut found_any = false;
-    let mut consecutive_missing = 0;
-
-    for num in 1..=999 {
-        let segment_name = format!("{}.{:03}", base, num);
-        let segment_path = dir.join(&segment_name);
-
-        // Try original case first
-        if segment_path.exists() {
-            let size = fs::metadata(&segment_path)
-                .map_err(|e| format!("Failed to get segment size: {}", e))?
-                .len();
-            segments.push(segment_path);
-            sizes.push(size);
-            found_any = true;
-            consecutive_missing = 0;
-            continue;
-        }
-
-        // Try lowercase
-        let segment_name_lower = segment_name.to_lowercase();
-        let segment_path_lower = dir.join(&segment_name_lower);
-        if segment_path_lower.exists() {
-            let size = fs::metadata(&segment_path_lower)
-                .map_err(|e| format!("Failed to get segment size: {}", e))?
-                .len();
-            segments.push(segment_path_lower);
-            sizes.push(size);
-            found_any = true;
-            consecutive_missing = 0;
-            continue;
-        }
-
-        // Try uppercase
-        let segment_name_upper = segment_name.to_uppercase();
-        let segment_path_upper = dir.join(&segment_name_upper);
-        if segment_path_upper.exists() {
-            let size = fs::metadata(&segment_path_upper)
-                .map_err(|e| format!("Failed to get segment size: {}", e))?
-                .len();
-            segments.push(segment_path_upper);
-            sizes.push(size);
-            found_any = true;
-            consecutive_missing = 0;
-            continue;
-        }
-
-        // Segment not found
-        consecutive_missing += 1;
-
-        // If we've found segments before and now have a gap, stop
-        if found_any {
-            break; // End of sequence
-        } else if consecutive_missing > 10 {
-            // Haven't found any and checked first 10 numbers - give up
-            break;
-        }
-    }
-
-    Ok((segments, sizes))
-}
-
-/// Scan directory to find segments with case-insensitive matching
-fn discover_numbered_segments_scan(
-    dir: &Path,
-    base: &str,
-) -> Result<(Vec<PathBuf>, Vec<u64>), String> {
+    // An absent number may be a gap rather than the end of the image. Examine
+    // the whole directory once, including parts whose basename differs in case.
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let base_lower = base.to_lowercase();
-    let mut found_segments: Vec<(u32, PathBuf, u64)> = Vec::new();
-
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let filename = entry.file_name().to_string_lossy().to_string();
-            let filename_lower = filename.to_lowercase();
-
-            // Check if filename matches our pattern (base.XXX where XXX is numeric)
-            if let Some(dot_pos) = filename_lower.rfind('.') {
-                let file_base = &filename_lower[..dot_pos];
-                let ext = &filename_lower[dot_pos + 1..];
-
-                if file_base == base_lower
-                    && ext.len() == 3
-                    && ext.chars().all(|c| c.is_ascii_digit())
-                {
-                    if let Ok(num) = ext.parse::<u32>() {
-                        if let Ok(meta) = entry.metadata() {
-                            found_segments.push((num, entry.path(), meta.len()));
-                        }
-                    }
-                }
-            }
+    let mut parts = std::collections::BTreeMap::new();
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("Failed to list segments in {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to read segment directory: {e}"))?;
+        let filename = entry.file_name();
+        let Some((stem, number)) = filename.to_str().and_then(numbered_segment_parts) else {
+            continue;
+        };
+        if stem.to_lowercase() == base_lower && parts.insert(number, entry.path()).is_some() {
+            return Err(format!("Ambiguous segment: {base}.{number:03}"));
         }
     }
 
-    if found_segments.is_empty() {
-        return Err("No segments found".to_string());
+    // Only gaps inside a known range can be inferred. Some images start at
+    // .000, others at .001, and a standalone file can have any numeric suffix.
+    if !parts.contains_key(&requested) {
+        return Err(format!("Missing segment: {base}.{requested:03}"));
     }
-
-    // Sort by segment number
-    found_segments.sort_by_key(|(num, _, _)| *num);
-
-    let segments: Vec<PathBuf> = found_segments.iter().map(|(_, p, _)| p.clone()).collect();
-    let sizes: Vec<u64> = found_segments.iter().map(|(_, _, s)| *s).collect();
-
-    Ok((segments, sizes))
+    let first = parts.keys().next().copied().unwrap_or(requested);
+    if first > 999 {
+        // Without a three-digit set, keep ordinary names like report.2024 separate.
+        return single_file();
+    }
+    let mut paths = Vec::with_capacity(parts.len());
+    let mut sizes = Vec::with_capacity(parts.len());
+    for (expected, (number, part)) in (first..).zip(parts) {
+        if number != expected {
+            return Err(format!("Missing segment: {base}.{expected:03}"));
+        }
+        let metadata = fs::metadata(&part)
+            .map_err(|e| format!("Failed to read segment {}: {e}", part.display()))?;
+        paths.push(part);
+        sizes.push(metadata.len());
+    }
+    Ok((paths, sizes))
 }
 
 // =============================================================================
@@ -441,14 +348,7 @@ pub fn is_l01_segment(filename: &str) -> bool {
 
 /// Check if filename is a numbered segment (.001, .002, etc.)
 pub fn is_numbered_segment(filename: &str) -> bool {
-    let lower = filename.to_lowercase();
-    if let Some(ext_start) = lower.rfind('.') {
-        let ext = &lower[ext_start + 1..];
-        if ext.len() == 3 && ext.chars().all(|c| c.is_ascii_digit()) {
-            return true;
-        }
-    }
-    false
+    numbered_segment_parts(filename).is_some()
 }
 
 /// Check if file is part of a segmented series (E01, L01, AD1, or numbered)
@@ -578,6 +478,78 @@ pub fn extract_segment_number(name: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_segments_reject_gaps_even_when_later_parts_have_different_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("disk.001");
+        let last = dir.path().join("DiSk.099");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&last, b"later").unwrap();
+        for path in [&first, &last] {
+            let err = discover_numbered_segments(path.to_str().unwrap()).unwrap_err();
+            assert!(err.contains(".002"), "{err}");
+        }
+    }
+
+    #[test]
+    fn numbered_segments_reject_missing_requested_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let second = dir.path().join("disk.002");
+        fs::write(&second, b"second").unwrap();
+        let first = dir.path().join("disk.001");
+        let err = discover_numbered_segments(first.to_str().unwrap()).unwrap_err();
+        assert!(err.contains(".001"), "{err}");
+    }
+
+    #[test]
+    fn numbered_segments_allow_standalone_and_contiguous_sets_across_numbering_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        for extensions in [
+            &["042"][..],
+            &["000", "001", "002"],
+            &["998", "999", "1000"],
+        ] {
+            let paths: Vec<_> = extensions
+                .iter()
+                .map(|ext| {
+                    let path = dir.path().join(format!("image-{}.{ext}", extensions[0]));
+                    fs::write(&path, b"x").unwrap();
+                    path
+                })
+                .collect();
+            for path in &paths {
+                let (found, sizes) = discover_numbered_segments(path.to_str().unwrap()).unwrap();
+                assert_eq!(found, paths);
+                assert_eq!(sizes, vec![1; paths.len()]);
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_year_extensions_do_not_create_a_numbered_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("report.2024");
+        fs::write(&report, b"one").unwrap();
+        fs::write(dir.path().join("report.2025"), b"two").unwrap();
+        let (found, sizes) = discover_numbered_segments(report.to_str().unwrap()).unwrap();
+        assert_eq!(found, vec![report]);
+        assert_eq!(sizes, vec![3]);
+    }
+
+    #[test]
+    fn numbered_segments_sort_mixed_case_parts_and_ignore_unrelated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("my.disk.001");
+        let second = dir.path().join("My.DiSk.002");
+        fs::write(&second, b"bb").unwrap();
+        fs::write(&first, b"a").unwrap();
+        fs::write(dir.path().join("another.disk.005"), b"unrelated").unwrap();
+        fs::write(dir.path().join("my.disk.003.txt"), b"notes").unwrap();
+        let (paths, sizes) = discover_numbered_segments(second.to_str().unwrap()).unwrap();
+        assert_eq!(paths, vec![first, second]);
+        assert_eq!(sizes, vec![1, 2]);
+    }
 
     #[test]
     fn test_is_numbered_segment() {

@@ -190,7 +190,7 @@ jobs:
         with:
           name: prebuilt-libarchive-macos-arm64
           path: patches/libarchive2-sys/prebuilt/macos-arm64/
-          retention-days: 90
+          retention-days: 1
 
       - name: Upload pre-built sevenzip-ffi (macOS)
         if: ${{ inputs.build_sevenzip }}
@@ -198,7 +198,7 @@ jobs:
         with:
           name: prebuilt-sevenzip-ffi-macos-arm64
           path: sevenzip-ffi/prebuilt/macos-arm64/
-          retention-days: 90
+          retention-days: 1
 
       - name: Upload pre-built libewf (macOS)
         if: ${{ inputs.build_libewf }}
@@ -206,7 +206,7 @@ jobs:
         with:
           name: prebuilt-libewf-macos-arm64
           path: libewf-ffi/prebuilt/macos-arm64/
-          retention-days: 90
+          retention-days: 1
 
   # ═══════════════════════════════════════════════════════════════════════════
   # Linux x64 Pre-build
@@ -354,7 +354,7 @@ jobs:
         with:
           name: prebuilt-libarchive-linux-x64
           path: patches/libarchive2-sys/prebuilt/linux-x64/
-          retention-days: 90
+          retention-days: 1
 
       - name: Upload pre-built sevenzip-ffi (Linux)
         if: ${{ inputs.build_sevenzip }}
@@ -362,7 +362,7 @@ jobs:
         with:
           name: prebuilt-sevenzip-ffi-linux-x64
           path: sevenzip-ffi/prebuilt/linux-x64/
-          retention-days: 90
+          retention-days: 1
 
       - name: Upload pre-built libewf (Linux)
         if: ${{ inputs.build_libewf }}
@@ -370,7 +370,7 @@ jobs:
         with:
           name: prebuilt-libewf-linux-x64
           path: libewf-ffi/prebuilt/linux-x64/
-          retention-days: 90
+          retention-days: 1
 
   # ═══════════════════════════════════════════════════════════════════════════
   # Windows x64 MSVC Pre-build
@@ -679,7 +679,7 @@ jobs:
         with:
           name: prebuilt-libarchive-windows-x64-msvc
           path: patches/libarchive2-sys/prebuilt/windows-x64-msvc/
-          retention-days: 90
+          retention-days: 1
 
       - name: Upload pre-built sevenzip-ffi
         if: ${{ inputs.build_sevenzip }}
@@ -687,7 +687,7 @@ jobs:
         with:
           name: prebuilt-sevenzip-ffi-windows-x64
           path: sevenzip-ffi/prebuilt/windows-x64-msvc/
-          retention-days: 90
+          retention-days: 1
 
       - name: Upload pre-built libewf
         if: ${{ inputs.build_libewf }}
@@ -695,7 +695,7 @@ jobs:
         with:
           name: prebuilt-libewf-windows-x64-msvc
           path: libewf-ffi/prebuilt/windows-x64-msvc/
-          retention-days: 90
+          retention-days: 1
 
   # ═══════════════════════════════════════════════════════════════════════════
   # Create PR with all pre-built libraries
