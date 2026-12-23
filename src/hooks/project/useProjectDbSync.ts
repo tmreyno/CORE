@@ -61,9 +61,9 @@ const log = logger.scope("DbSync");
 
 const pendingInvokes = new Set<Promise<unknown>>();
 
-function trackPendingInvoke<T>(promise: Promise<T>): void {
+function trackPendingInvoke<T>(promise: Promise<T>): Promise<T> {
   pendingInvokes.add(promise);
-  promise.finally(() => {
+  return promise.finally(() => {
     pendingInvokes.delete(promise);
   });
 }
@@ -94,7 +94,7 @@ async function asyncInvoke<T>(cmd: string, args: Record<string, unknown>): Promi
     return undefined;
   }
 
-  return invoke<T>(cmd, args);
+  return trackPendingInvoke(invoke<T>(cmd, args));
 }
 
 async function flushPendingWrites(timeoutMs = 5_000): Promise<{
@@ -287,7 +287,7 @@ async function upsertEvidenceFile(file: DbEvidenceFile): Promise<void> {
 async function batchUpsertEvidenceFiles(files: DbEvidenceFile[]): Promise<number> {
   if (files.length === 0) return 0;
   try {
-    return await invoke<number>("project_db_batch_upsert_evidence_files", { files });
+    return await trackPendingInvoke(invoke<number>("project_db_batch_upsert_evidence_files", { files }));
   } catch (err) {
     log.warn("batch_upsert_evidence_files failed:", err);
     return 0;

@@ -674,11 +674,21 @@ fn batch_hash_cache_scope(container_type: &str) -> String {
     }
 }
 
-fn batch_hash_cache_scope_for_path(container_type: &str, path: &str) -> String {
+fn batch_hash_cache_scope_for_path(container_type: &str, path: &str) -> Option<String> {
+    // A numbered path can gain, lose or replace companions without changing
+    // its own metadata. Always discover and read the complete set, including
+    // when the first request saw just one part.
+    if crate::common::segments::is_numbered_segment(path) {
+        return None;
+    }
+
     let base_scope = batch_hash_cache_scope(container_type);
     if is_ad1_type(container_type) {
         if let Ok(segment_paths) = ad1::get_segment_paths(path) {
-            return segmented_batch_hash_cache_scope(&base_scope, &segment_paths);
+            return Some(segmented_batch_hash_cache_scope(
+                &base_scope,
+                &segment_paths,
+            ));
         }
     } else if is_ewf_type(container_type) {
         let lower_path = path.to_ascii_lowercase();
@@ -688,11 +698,14 @@ fn batch_hash_cache_scope_for_path(container_type: &str, path: &str) -> String {
             crate::common::segments::discover_e01_segments(path)
         };
         if let Ok(segment_paths) = segments {
-            return segmented_batch_hash_cache_scope(&base_scope, &segment_paths);
+            return Some(segmented_batch_hash_cache_scope(
+                &base_scope,
+                &segment_paths,
+            ));
         }
     }
 
-    base_scope
+    Some(base_scope)
 }
 
 fn segmented_batch_hash_cache_scope(
@@ -724,6 +737,63 @@ fn segmented_batch_hash_cache_scope(
     }
 
     format!("{base_scope}:segments-{:#016x}", fingerprint.finish())
+}
+
+fn hash_batch_file(
+    container_type: &str,
+    path: &str,
+    algorithm: &str,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<String, String> {
+    let scope = batch_hash_cache_scope_for_path(container_type, path);
+    if let Some(cached) = scope
+        .as_deref()
+        .and_then(|key| hash_cache::get_cached_hash_scoped(path, algorithm, key))
+    {
+        debug!(path, algorithm, "Cache hit");
+        progress(1, 1);
+        return Ok(cached);
+    }
+
+    let hash = if is_ewf_type(container_type) {
+        // libewf handles media boundaries natively. Use the Rust parser if
+        // libewf is unavailable or does not support the requested algorithm.
+        let native = libewf_ffi::is_available()
+            .then(|| libewf_verify_with_progress(path, algorithm, &mut progress));
+        match native {
+            Some(Ok(hash)) => hash,
+            other => {
+                if let Some(Err(error)) = other {
+                    debug!(%error, "libewf verify failed, falling back to pure-Rust parser");
+                }
+                ewf::verify_with_progress(path, algorithm, &mut progress)
+                    .map_err(|e| e.to_string())?
+            }
+        }
+    } else if is_ad1_type(container_type) {
+        ad1::hash_segments_with_progress(path, algorithm, &mut progress)
+            .map_err(|e| e.to_string())?
+    } else if is_aff4_type(container_type) {
+        aff4_verify_with_progress(path, algorithm, &mut progress)?
+    } else {
+        info!(
+            path,
+            container_type,
+            "[HASH-DIAG] Routing to raw::verify_with_progress (archive/raw/unknown)"
+        );
+        let result = raw::verify_with_progress(path, algorithm, &mut progress);
+        info!(
+            path,
+            success = result.is_ok(),
+            "[HASH-DIAG] raw::verify_with_progress returned"
+        );
+        result.map_err(|e| e.to_string())?
+    };
+
+    if let Some(key) = scope {
+        hash_cache::cache_hash_scoped(path, algorithm, &key, hash.clone());
+    }
+    Ok(hash)
 }
 
 fn hash_algorithm_worker_name(algorithm: HashAlgorithm) -> &'static str {
@@ -1490,26 +1560,11 @@ pub async fn batch_hash(
 
                 info!(container_type = %container_for_hash, algorithm = %algo_for_hash, path = %path_for_hash, "[HASH-DIAG] About to start hashing");
                 let _hash_start = std::time::Instant::now();
-                let cache_scope =
-                    batch_hash_cache_scope_for_path(&container_for_hash, &path_for_hash);
-
-                // Check cache first - this can skip expensive recomputation
-                let cached_hash = hash_cache::get_cached_hash_scoped(
+                let result = hash_batch_file(
+                    &container_for_hash,
                     &path_for_hash,
                     &algo_for_hash,
-                    &cache_scope,
-                );
-
-                // Hash based on container type (or use cached result)
-                let result: Result<String, String> = if let Some(hash) = cached_hash {
-                    debug!(path = %path_for_hash, algorithm = %algo_for_hash, "Cache hit");
-                    // Signal 100% progress immediately for cached results
-                    progress_total.store(1, std::sync::atomic::Ordering::Relaxed);
-                    progress_current.store(1, std::sync::atomic::Ordering::Relaxed);
-                    Ok(hash)
-                } else {
-                    // Shared progress callback — all hash functions use the same pattern
-                    let mut progress_cb = |current: u64, total: u64| {
+                    |current, total| {
                         progress_total.store(
                             progress_counter_value(total),
                             std::sync::atomic::Ordering::Relaxed,
@@ -1518,71 +1573,8 @@ pub async fn batch_hash(
                             progress_counter_value(current),
                             std::sync::atomic::Ordering::Relaxed,
                         );
-                    };
-
-                    // Route to the appropriate hash function (3 paths:
-                    //   EWF → libewf-ffi (C library) with pure-Rust fallback
-                    //   AD1 → ad1::hash_segments_with_progress
-                    //   Everything else → raw::verify_with_progress)
-                    if is_ewf_type(&container_for_hash) {
-                        // Try the battle-tested libewf C library first — it handles
-                        // multi-segment, decompression, and media boundaries natively.
-                        // Fall back to the pure-Rust parser if libewf is unavailable
-                        // (stub build) or if the algorithm is not supported by libewf
-                        // (only MD5/SHA-1/SHA-256).
-                        if libewf_ffi::is_available() {
-                            let libewf_result = libewf_verify_with_progress(
-                                &path_for_hash,
-                                &algo_for_hash,
-                                &mut progress_cb,
-                            );
-                            match libewf_result {
-                                Ok(hash) => Ok(hash),
-                                Err(e) => {
-                                    debug!(
-                                        error = %e,
-                                        "libewf verify failed, falling back to pure-Rust parser"
-                                    );
-                                    ewf::verify_with_progress(
-                                        &path_for_hash,
-                                        &algo_for_hash,
-                                        &mut progress_cb,
-                                    )
-                                    .map_err(|e| e.to_string())
-                                }
-                            }
-                        } else {
-                            ewf::verify_with_progress(
-                                &path_for_hash,
-                                &algo_for_hash,
-                                &mut progress_cb,
-                            )
-                            .map_err(|e| e.to_string())
-                        }
-                    } else if is_ad1_type(&container_for_hash) {
-                        ad1::hash_segments_with_progress(&path_for_hash, &algo_for_hash, &mut progress_cb)
-                            .map_err(|e| e.to_string())
-                    } else if is_aff4_type(&container_for_hash) {
-                        aff4_verify_with_progress(&path_for_hash, &algo_for_hash, &mut progress_cb)
-                    } else {
-                        // Raw, UFED, archives, unknown — hash file bytes directly
-                        info!(path = %path_for_hash, container_type = %container_for_hash, "[HASH-DIAG] Routing to raw::verify_with_progress (archive/raw/unknown)");
-                        let raw_result = raw::verify_with_progress(&path_for_hash, &algo_for_hash, &mut progress_cb)
-                            .map_err(|e| e.to_string());
-                        info!(path = %path_for_hash, success = raw_result.is_ok(), "[HASH-DIAG] raw::verify_with_progress returned");
-                        raw_result
-                    }
-                };
-
-                // Cache successful hash results for future lookups
-                if let Ok(ref hash) = result {
-                    hash_cache::cache_hash_scoped(
-                        &path_for_hash,
-                        &algo_for_hash,
-                        &cache_scope,
-                        hash.clone(),
-                    );
-                }
+                    },
+                );
 
                 // Stop progress thread
                 done_flag.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1901,6 +1893,53 @@ mod tests {
     }
 
     #[test]
+    fn numbered_batch_paths_bypass_both_cache_lookup_and_storage() {
+        for (kind, path) in [
+            ("raw", "disk.000"),
+            ("RAW", "disk.001"),
+            ("disk", "disk.002"),
+            ("archive", "case.7z.001"),
+            ("raw", "disk.1000"),
+        ] {
+            assert_eq!(batch_hash_cache_scope_for_path(kind, path), None, "{path}");
+        }
+        assert_eq!(
+            batch_hash_cache_scope_for_path("raw", "disk.dd").as_deref(),
+            Some("raw-file:raw")
+        );
+    }
+
+    #[test]
+    fn batch_hash_rechecks_changed_or_missing_raw_companions() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("disk.001");
+        let middle = dir.path().join("disk.002");
+        let whole = dir.path().join("reference.dd");
+        std::fs::write(&first, b"abc").unwrap();
+        std::fs::write(&middle, b"def").unwrap();
+        std::fs::write(dir.path().join("disk.003"), b"ghi").unwrap();
+        let path = first.to_str().unwrap();
+        let verify = || hash_batch_file("raw", path, "sha256", |_, _| {});
+        let original = verify().unwrap();
+        let scope = batch_hash_cache_scope("raw");
+        assert!(hash_cache::get_cached_hash_scoped(path, "sha256", &scope).is_none());
+
+        // A legacy cache entry still matches the unchanged first segment.
+        hash_cache::cache_hash_scoped(path, "sha256", &scope, original.clone());
+        std::fs::write(&middle, b"xyz").unwrap();
+        std::fs::write(&whole, b"abcxyzghi").unwrap();
+        let updated = verify().unwrap();
+        assert_ne!(updated, original);
+        assert_eq!(
+            updated,
+            raw::verify(whole.to_str().unwrap(), "sha256").unwrap()
+        );
+
+        std::fs::remove_file(&middle).unwrap();
+        assert!(verify().unwrap_err().contains("disk.002"));
+    }
+
+    #[test]
     fn segmented_batch_hash_cache_scope_changes_when_companion_segment_changes() {
         let temp_dir = tempfile::TempDir::new().unwrap();
         let first = temp_dir.path().join("case.ad1");
@@ -1928,7 +1967,10 @@ mod tests {
         std::fs::write(&second, b"segment two changed").unwrap();
         let after = batch_hash_cache_scope_for_path("E01", first.to_str().unwrap());
 
-        assert!(before.starts_with("decoded-ewf:segments-"));
+        assert!(before
+            .as_ref()
+            .unwrap()
+            .starts_with("decoded-ewf:segments-"));
         assert_ne!(before, after);
     }
 
@@ -1944,7 +1986,10 @@ mod tests {
         std::fs::write(&second, b"segment two changed").unwrap();
         let after = batch_hash_cache_scope_for_path("L01", first.to_str().unwrap());
 
-        assert!(before.starts_with("decoded-ewf:segments-"));
+        assert!(before
+            .as_ref()
+            .unwrap()
+            .starts_with("decoded-ewf:segments-"));
         assert_ne!(before, after);
     }
 
@@ -1960,7 +2005,10 @@ mod tests {
         std::fs::write(&second, b"segment two changed").unwrap();
         let after = batch_hash_cache_scope_for_path("Lx01", first.to_str().unwrap());
 
-        assert!(before.starts_with("decoded-ewf:segments-"));
+        assert!(before
+            .as_ref()
+            .unwrap()
+            .starts_with("decoded-ewf:segments-"));
         assert_ne!(before, after);
     }
 

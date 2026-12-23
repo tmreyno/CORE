@@ -427,21 +427,26 @@ where
 
     // For BLAKE3, use its built-in parallel hashing with memory-mapped I/O
     if algorithm_lower == "blake3" {
-        return verify_blake3_optimized(path, total_size, progress_callback);
+        return verify_blake3_optimized(&handle.segments, total_size, progress_callback);
     }
 
     // For XXH3, use memory-mapped I/O for maximum speed
     if algorithm_lower == "xxh3" {
-        return verify_xxh3_optimized(path, total_size, progress_callback);
+        return verify_xxh3_optimized(&handle.segments, total_size, progress_callback);
     }
 
     // For other algorithms, use pipelined I/O -> hashing
-    verify_pipelined(path, &algorithm_lower, total_size, progress_callback)
+    verify_pipelined(
+        handle.segments,
+        &algorithm_lower,
+        total_size,
+        progress_callback,
+    )
 }
 
 /// BLAKE3 optimized path - uses memory-mapped I/O + rayon parallel hashing
 fn verify_blake3_optimized<F>(
-    path: &str,
+    segments: &[PathBuf],
     total_size: u64,
     mut progress_callback: F,
 ) -> Result<String, ContainerError>
@@ -452,12 +457,11 @@ where
     use memmap2::Mmap;
 
     let mut hasher = blake3::Hasher::new();
-    let segments = discover_segments(path)?.0;
     let mut bytes_processed = 0u64;
     let report_interval = (total_size / 50).max(BUFFER_SIZE as u64); // Report ~50 times
     let mut last_report = 0u64;
 
-    for seg_path in &segments {
+    for seg_path in segments {
         let file = File::open(seg_path).map_err(|e| format!("Failed to open segment: {}", e))?;
         let seg_size = file
             .metadata()
@@ -515,7 +519,7 @@ where
 /// XXH3 optimized path - uses memory-mapped I/O for maximum speed
 /// XXH3 is ~10x faster than SHA-256 for non-cryptographic checksums
 fn verify_xxh3_optimized<F>(
-    path: &str,
+    segments: &[PathBuf],
     total_size: u64,
     mut progress_callback: F,
 ) -> Result<String, ContainerError>
@@ -527,12 +531,11 @@ where
     use xxhash_rust::xxh3::Xxh3;
 
     let mut hasher = Xxh3::new();
-    let segments = discover_segments(path)?.0;
     let mut bytes_processed = 0u64;
     let report_interval = (total_size / 50).max(BUFFER_SIZE as u64);
     let mut last_report = 0u64;
 
-    for seg_path in &segments {
+    for seg_path in segments {
         let file = File::open(seg_path).map_err(|e| format!("Failed to open segment: {}", e))?;
         let seg_size = file
             .metadata()
@@ -588,7 +591,7 @@ where
 
 /// Pipelined verification: I/O thread feeds data to hashing thread
 fn verify_pipelined<F>(
-    path: &str,
+    segments: Vec<PathBuf>,
     algorithm: &str,
     total_size: u64,
     mut progress_callback: F,
@@ -599,7 +602,6 @@ where
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
 
-    let segments = discover_segments(path)?.0;
     let algo = algorithm.to_string();
 
     // Shared progress counter
@@ -956,9 +958,34 @@ mod tests {
     }
 
     #[test]
+    fn split_image_verification_requires_all_parts_and_hashes_them_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("disk.001");
+        let middle = dir.path().join("disk.002");
+        let last = dir.path().join("disk.003");
+        let whole = dir.path().join("whole.dd");
+        std::fs::write(&first, b"abc").unwrap();
+        std::fs::write(&last, b"ghi").unwrap();
+        std::fs::write(&whole, b"abcdefghi").unwrap();
+
+        let algorithms = ["sha256", "blake3", "xxh3"];
+        for algorithm in algorithms {
+            let err = verify(first.to_str().unwrap(), algorithm).unwrap_err();
+            assert!(err.to_string().contains("disk.002"), "{err}");
+        }
+        std::fs::write(&middle, b"def").unwrap();
+        for algorithm in algorithms {
+            assert_eq!(
+                verify(last.to_str().unwrap(), algorithm).unwrap(),
+                verify(whole.to_str().unwrap(), algorithm).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn test_verify_pipelined_rejects_short_read() {
         let path = write_raw_fixture(b"short raw fixture");
-        let err = verify_pipelined(path.to_str().unwrap(), "sha256", 1024, |_, _| {}).unwrap_err();
+        let err = verify_pipelined(vec![path], "sha256", 1024, |_, _| {}).unwrap_err();
 
         assert!(
             err.to_string().contains("verification read"),
@@ -970,7 +997,7 @@ mod tests {
     #[test]
     fn test_verify_blake3_rejects_short_read() {
         let path = write_raw_fixture(b"short raw fixture");
-        let err = verify_blake3_optimized(path.to_str().unwrap(), 1024, |_, _| {}).unwrap_err();
+        let err = verify_blake3_optimized(&[path], 1024, |_, _| {}).unwrap_err();
 
         assert!(
             err.to_string().contains("verification read"),
@@ -982,7 +1009,7 @@ mod tests {
     #[test]
     fn test_verify_xxh3_rejects_short_read() {
         let path = write_raw_fixture(b"short raw fixture");
-        let err = verify_xxh3_optimized(path.to_str().unwrap(), 1024, |_, _| {}).unwrap_err();
+        let err = verify_xxh3_optimized(&[path], 1024, |_, _| {}).unwrap_err();
 
         assert!(
             err.to_string().contains("verification read"),

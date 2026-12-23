@@ -110,7 +110,7 @@ jobs:
 
       - name: Run unit tests
         working-directory: src-tauri
-        run: cargo test --locked --lib --verbose
+        run: cargo test --locked --lib -p core-ffx -p ffx-common -p ffx-raw --verbose
 
       - name: Run integration tests
         working-directory: src-tauri

@@ -168,7 +168,8 @@ export function useAppLifecycle(deps: UseAppLifecycleDeps) {
     projectManager.setAutoSaveCallback(async () => {
       log.debug("AutoSave callback triggered");
       const options = getSaveOptions();
-      if (options) await projectManager.saveProject(options);
+      const currentPath = projectManager.projectPath();
+      if (options && currentPath) await projectManager.saveProject(options, currentPath);
     });
 
     // Welcome modal for first-time users

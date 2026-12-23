@@ -13,7 +13,7 @@
  * - Provides indexing progress and stats
  */
 
-import { createSignal, createEffect, on, onCleanup } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup } from "solid-js";
 import {
   openSearchIndex,
   closeSearchIndex,
@@ -47,59 +47,49 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
 
   const searchAvailable = () => isTauri;
 
-  /** Derive .ffxdb path from .cffx path */
-  const ffxdbPath = () => {
-    const cffx = deps.projectPath();
-    if (!cffx) return null;
-    return cffx.replace(/\.cffx$/, ".ffxdb");
-  };
+  // A project can gain a path on first save or change paths during Save As
+  // without ever transitioning through hasProject() === false.
+  const ffxdbPath = createMemo(() => {
+    const path = deps.hasProject() && deps.projectPath();
+    return path ? path.replace(/(?:\.cffx)?$/i, ".ffxdb") : null;
+  });
 
-  // --- Open/close index with project lifecycle ---
-  createEffect(on(
-    () => deps.hasProject(),
-    async (hasProject, prevHasProject) => {
-      if (hasProject && !prevHasProject) {
-        if (!searchAvailable()) {
-          setIndexReady(false);
-          setStats(null);
-          setIndexProgress(null);
-          return;
-        }
+  let lastIndexedCount = 0;
+  let binding = 0;
+  let opened = false;
+  let transition = Promise.resolve();
 
-        // Project just opened — open search index
-        const dbPath = ffxdbPath();
-        if (dbPath) {
-          try {
-            const s = await openSearchIndex(dbPath);
-            setStats(s);
-            setIndexReady(true);
-            log.info(`Search index opened: ${s.numDocs} docs, ${s.numSegments} segments`);
-          } catch (err) {
-            log.warn("Failed to open search index (non-fatal):", err);
-            setIndexReady(false);
-          }
-        }
-      } else if (!hasProject && prevHasProject) {
-        // Project closed — close search index
-        setIndexReady(false);
-        setStats(null);
-        setIndexProgress(null);
-        if (!searchAvailable()) {
-          return;
-        }
+  const bindIndex = (dbPath: string | null) => {
+    const current = ++binding;
+    lastIndexedCount = 0;
+    setIndexReady(false);
+    setIndexing(false);
+    setStats(null);
+    setIndexProgress(null);
+    if (!searchAvailable()) return;
 
-        try {
-          await closeSearchIndex();
-          log.info("Search index closed");
-        } catch (err) {
-          log.warn("Failed to close search index:", err);
-        }
+    // Tauri stores one index per window. Serialize native operations so a
+    // slow open cannot replace a newer index or reopen a closed project.
+    transition = transition.then(async () => {
+      if (current !== binding) return;
+      if (opened) {
+        await closeSearchIndex();
+        opened = false;
       }
-    }
-  ));
+      if (!dbPath || current !== binding) return;
+      const next = await openSearchIndex(dbPath);
+      opened = true;
+      if (current !== binding) return;
+      setStats(next);
+      setIndexReady(true);
+      log.info(`Search index opened: ${next.numDocs} docs, ${next.numSegments} segments`);
+    }).catch((err) => {
+      log.warn("Failed to switch search index:", err);
+    });
+  };
+  createEffect(on(ffxdbPath, bindIndex));
 
   // --- Auto-index when new files appear and index is ready ---
-  let lastIndexedCount = 0;
   createEffect(on(
     () => [indexReady(), deps.discoveredFilePaths().length] as const,
     ([ready, fileCount]) => {
@@ -112,33 +102,28 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
         // Auto-index metadata only (content extraction is opt-in via UI)
         const paths = deps.discoveredFilePaths();
         log.info(`Auto-indexing ${paths.length} containers (metadata only)`);
+        const current = binding;
         setIndexing(true);
         indexAllContainers(paths, false).catch((err) => {
           log.warn("Auto-indexing failed:", err);
-          setIndexing(false);
+          if (current === binding) setIndexing(false);
         });
       }
     }
   ));
 
   // --- Listen for indexing progress events ---
-  let unlistenProgress: (() => void) | null = null;
-  
-  (async () => {
-    unlistenProgress = await onIndexProgress((progress) => {
-      setIndexProgress(progress);
-      if (progress.phase === "done") {
-        setIndexing(false);
-        // Refresh stats after indexing completes
-        getSearchIndexStats()
-          .then(setStats)
-          .catch(() => {});
-      }
-    });
-  })();
-
+  const listen = onIndexProgress((progress) => {
+    if (!indexReady()) return;
+    setIndexProgress(progress);
+    if (progress.phase === "done") {
+      setIndexing(false);
+      void refreshStats();
+    }
+  });
   onCleanup(() => {
-    unlistenProgress?.();
+    bindIndex(null);
+    void listen.then((unlisten) => unlisten());
   });
 
   // --- Public API ---
@@ -150,12 +135,13 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   const indexSingleContainer = async (containerPath: string, includeContent = false) => {
     if (!searchAvailable()) return;
     if (!indexReady()) return;
+    const current = binding;
     try {
       setIndexing(true);
       await indexContainer(containerPath, includeContent);
     } catch (err) {
       log.warn(`Failed to index container ${containerPath}:`, err);
-      setIndexing(false);
+      if (current === binding) setIndexing(false);
     }
   };
 
@@ -167,12 +153,13 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     if (!indexReady()) return;
     const paths = deps.discoveredFilePaths();
     if (paths.length === 0) return;
+    const current = binding;
     try {
       setIndexing(true);
       await indexAllContainers(paths, includeContent);
     } catch (err) {
       log.warn("Failed to index all containers:", err);
-      setIndexing(false);
+      if (current === binding) setIndexing(false);
     }
   };
 
@@ -183,12 +170,13 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     if (!searchAvailable()) return;
     if (!indexReady()) return;
     const paths = deps.discoveredFilePaths();
+    const current = binding;
     try {
       setIndexing(true);
       await rebuildSearchIndex(paths, includeContent);
     } catch (err) {
       log.warn("Failed to rebuild search index:", err);
-      setIndexing(false);
+      if (current === binding) setIndexing(false);
     }
   };
 
@@ -198,9 +186,10 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   const refreshStats = async () => {
     if (!searchAvailable()) return;
     if (!indexReady()) return;
+    const current = binding;
     try {
       const s = await getSearchIndexStats();
-      setStats(s);
+      if (current === binding) setStats(s);
     } catch {
       // ignore
     }

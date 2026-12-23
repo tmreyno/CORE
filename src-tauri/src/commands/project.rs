@@ -28,12 +28,21 @@ pub async fn project_check_exists(root_path: String) -> Option<String> {
 /// Save a project to the specified path (or default if not provided)
 #[tauri::command]
 pub async fn project_save(
+    window: tauri::Window,
     project: project::FFXProject,
     path: Option<String>,
+    source_path: Option<String>,
 ) -> project::ProjectSaveResult {
+    let label = window.label().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let mut proj = project;
         proj.touch(); // Update saved_at timestamp
+        if let (Some(source), Some(destination)) = (source_path.as_deref(), path.as_deref()) {
+            if source != destination {
+                return super::project_db::save_project_as(&label, &mut proj, source, destination)
+                    .unwrap_or_else(project::ProjectSaveResult::failure);
+            }
+        }
         project::save_project(&proj, path.as_deref())
     })
     .await
