@@ -220,6 +220,18 @@ impl Seek for EvidenceSourceReader<'_> {
     }
 }
 
+// Evidence lengths can come from container metadata. A length that fits
+// usize can still exceed Vec's capacity or the available address space.
+fn evidence_buffer(size: usize, source: &dyn EvidenceByteSource) -> EvidenceSourceResult<Vec<u8>> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(size)
+        .map_err(|error| EvidenceSourceError::Io {
+            source_id: source.source_ref().display_id(),
+            message: format!("Cannot allocate {size} evidence bytes: {error}"),
+        })?;
+    Ok(data)
+}
+
 /// Read-only byte source backed by a local file.
 #[derive(Clone, Debug)]
 pub struct LocalFileByteSource {
@@ -273,7 +285,8 @@ impl EvidenceByteSource for LocalFileByteSource {
                 message: e.to_string(),
             })?;
 
-        let mut data = vec![0u8; read_size];
+        let mut data = evidence_buffer(read_size, self)?;
+        data.resize(read_size, 0);
         file.read_exact(&mut data)
             .map_err(|e| EvidenceSourceError::Io {
                 source_id: self.source_id(),
@@ -339,7 +352,7 @@ impl EvidenceByteSource for VfsEntryByteSource {
             return Ok(Vec::new());
         }
 
-        let mut data = Vec::with_capacity(target_size);
+        let mut data = evidence_buffer(target_size, self)?;
         let mut current_offset = offset;
         let mut remaining = target_size as u64;
 
@@ -405,7 +418,7 @@ pub fn read_range_fully(
         return Ok(Vec::new());
     }
 
-    let mut data = Vec::with_capacity(size);
+    let mut data = evidence_buffer(size, source)?;
     let mut current_offset = offset;
     let mut remaining = size as u64;
 
@@ -841,6 +854,15 @@ mod tests {
                 requested: 3,
                 actual: 6,
             } if source_id == "oversized-read-source.bin"
+        ));
+    }
+
+    #[test]
+    fn impossible_evidence_length_returns_an_error_without_panicking() {
+        let source = ShortReadSource::new(usize::MAX as u64, &[]);
+        assert!(matches!(
+            read_all_with_limit(&source, u64::MAX),
+            Err(EvidenceSourceError::Io { .. })
         ));
     }
 

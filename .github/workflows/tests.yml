@@ -105,19 +105,8 @@ jobs:
         working-directory: src-tauri
         run: cargo build --locked --verbose
 
-      - name: Run unit tests
-        working-directory: src-tauri
-        run: cargo test --locked --lib -p core-ffx -p ffx-common -p ffx-raw --verbose
-
-      - name: Run integration tests
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          if compgen -G 'tests/*.rs' > /dev/null || compgen -G 'tests/*/main.rs' > /dev/null; then
-            cargo test --locked --test '*' -- --test-threads=1
-          else
-            echo "No integration test targets found"
-          fi
+      - name: Run workspace unit, integration and documentation tests
+        run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
 
       - name: Generate test summary
         run: |

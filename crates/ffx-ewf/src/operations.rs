@@ -10,17 +10,11 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use blake2::Blake2b512;
-use blake3::Hasher as Blake3Hasher;
-use md5::Md5;
 use rayon::prelude::*;
-use sha1::{Digest, Sha1};
-use sha2::{Sha256, Sha512};
 use tracing::{debug, instrument};
-use xxhash_rust::xxh3::Xxh3;
-use xxhash_rust::xxh64::Xxh64;
 
 use ffx_common::escape_csv;
+use ffx_common::hash::StreamingHasher;
 use ffx_common::segments::discover_e01_segments;
 use ffx_errors::ContainerError;
 
@@ -493,13 +487,7 @@ where
     verify_with_progress_optimized(path, algorithm, progress_callback)
 }
 
-/// Optimized E01 verification with batched I/O and parallel decompression
-///
-/// Performance improvements over naive approach:
-/// 1. Large batch sizes (512 chunks per batch) to amortize I/O overhead
-/// 2. Single file handle per segment (no handle pool contention)
-/// 3. Parallel decompression using rayon
-/// 4. Pipelined I/O: read next batch while hashing current batch
+/// Pipeline sequential chunk reads with hashing of the preceding batch.
 fn verify_with_progress_optimized<F>(
     path: &str,
     algorithm: &str,
@@ -508,11 +496,10 @@ fn verify_with_progress_optimized<F>(
 where
     F: FnMut(u64, u64),
 {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::sync::Arc;
     use std::thread;
 
+    let mut hasher = StreamingHasher::new(algorithm.parse()?);
     debug!(path = %path, "Starting optimized EWF verification");
 
     // Open handle only to extract chunk metadata, then drop immediately
@@ -521,10 +508,10 @@ where
         let handle = EwfHandle::open(path)?;
         let cc = handle.get_chunk_count();
         let volume = handle.get_volume_info();
-        let cs = (volume.sectors_per_chunk as usize) * (volume.bytes_per_sector as usize);
+        let cs = u64::from(volume.sectors_per_chunk) * u64::from(volume.bytes_per_sector);
         // Total media size — hash must cover exactly this many bytes.
         // Without truncation, the last chunk's padding produces a wrong hash.
-        let tb = volume.sector_count * volume.bytes_per_sector as u64;
+        let tb = media_size(volume)?;
         (cc, cs, tb)
     };
 
@@ -533,20 +520,10 @@ where
         chunk_size, total_data_bytes, "EWF info for verification"
     );
 
-    // Algorithm selection
-    let algorithm_lower = algorithm.to_lowercase();
     let path_str = path.to_string();
 
-    // Larger batch sizes for better I/O efficiency
-    // Each batch reads ~16MB of compressed data (512 chunks * ~32KB)
-    let num_threads = rayon::current_num_threads();
-    let batch_size = 512.max(num_threads * 32); // At least 512 chunks per batch
-
-    debug!(batch_size, num_threads, "Optimized batch configuration");
-
-    // Progress tracking
-    let chunks_processed = Arc::new(AtomicUsize::new(0));
-    let chunks_processed_clone = chunks_processed.clone();
+    // Bound each queued batch by decoded bytes, independent of CPU count.
+    let batch_size = ((16 * 1024 * 1024) / chunk_size.max(1)).clamp(1, 512) as usize;
 
     // Channel for batches - allow some pipelining
     let (tx, rx) = mpsc::sync_channel::<Result<Vec<Vec<u8>>, ContainerError>>(4);
@@ -563,7 +540,6 @@ where
 
         for batch_start in (0..chunk_count).step_by(batch_size) {
             let batch_end = (batch_start + batch_size).min(chunk_count);
-            let actual_batch_size = batch_end - batch_start;
 
             // Read chunks sequentially (minimizes seeks within segment)
             let batch_chunks: Result<Vec<Vec<u8>>, ContainerError> = (batch_start..batch_end)
@@ -572,7 +548,6 @@ where
 
             match batch_chunks {
                 Ok(chunks) => {
-                    chunks_processed_clone.fetch_add(actual_batch_size, Ordering::Relaxed);
                     if tx.send(Ok(chunks)).is_err() {
                         return;
                     }
@@ -585,127 +560,25 @@ where
         }
     });
 
-    // Hashing on main thread with algorithm-specific hashers
-    let use_sha1 = algorithm_lower == "sha1" || algorithm_lower == "sha-1";
-    let use_sha256 = algorithm_lower == "sha256" || algorithm_lower == "sha-256";
-    let use_sha512 = algorithm_lower == "sha512" || algorithm_lower == "sha-512";
-    let use_blake3 = algorithm_lower == "blake3";
-    let use_blake2 = algorithm_lower == "blake2" || algorithm_lower == "blake2b";
-    let use_xxh3 = algorithm_lower == "xxh3" || algorithm_lower == "xxhash3";
-    let use_xxh64 = algorithm_lower == "xxh64" || algorithm_lower == "xxhash64";
-    let use_crc32 = algorithm_lower == "crc32";
-
-    let is_known_algo = use_sha1
-        || use_sha256
-        || use_sha512
-        || use_blake3
-        || use_blake2
-        || use_xxh3
-        || use_xxh64
-        || use_crc32;
-    let mut md5_hasher: Option<Md5> = if !is_known_algo {
-        Some(Md5::new())
-    } else {
-        None
-    };
-    let mut sha1_hasher = if use_sha1 { Some(Sha1::new()) } else { None };
-    let mut sha256_hasher = if use_sha256 {
-        Some(Sha256::new())
-    } else {
-        None
-    };
-    let mut sha512_hasher = if use_sha512 {
-        Some(Sha512::new())
-    } else {
-        None
-    };
-    let mut blake3_hasher = if use_blake3 {
-        Some(Blake3Hasher::new())
-    } else {
-        None
-    };
-    let mut blake2_hasher = if use_blake2 {
-        Some(Blake2b512::new())
-    } else {
-        None
-    };
-    let mut xxh3_hasher = if use_xxh3 { Some(Xxh3::new()) } else { None };
-    let mut xxh64_hasher = if use_xxh64 { Some(Xxh64::new(0)) } else { None };
-    let mut crc32_hasher = if use_crc32 {
-        Some(crc32fast::Hasher::new())
-    } else {
-        None
-    };
-
     // Track how many bytes have been hashed to truncate at the media boundary.
     // E01 last chunks may contain padding beyond sector_count * bytes_per_sector.
     // FTK Imager hashes exactly total_data_bytes; we must do the same.
     let mut bytes_hashed: u64 = 0;
 
-    // Process batches as they arrive
+    // Report only hashed chunks. Reserve 100% for a successful length check.
+    let mut processed = 0;
     while let Ok(batch_result) = rx.recv() {
-        let processed = chunks_processed.load(Ordering::Relaxed);
-        progress_callback(processed as u64, chunk_count as u64);
-
         match batch_result {
             Ok(batch_chunks) => {
-                // For BLAKE3, use parallel hashing on large batches
-                if let Some(ref mut hasher) = blake3_hasher {
-                    // Concatenate batch into single buffer for parallel hashing,
-                    // truncating at the media boundary
-                    let mut combined = Vec::new();
-                    for chunk in &batch_chunks {
-                        if total_data_bytes > 0 {
-                            let remaining = total_data_bytes.saturating_sub(bytes_hashed) as usize;
-                            if remaining == 0 {
-                                break;
-                            }
-                            let bytes_to_use = chunk.len().min(remaining);
-                            combined.extend_from_slice(&chunk[..bytes_to_use]);
-                            bytes_hashed += bytes_to_use as u64;
-                        } else {
-                            bytes_hashed += chunk.len() as u64;
-                            combined.extend_from_slice(chunk);
-                        }
-                    }
-                    if !combined.is_empty() {
-                        hasher.update_rayon(&combined);
-                    }
-                } else {
-                    // Sequential hashing for other algorithms
-                    for chunk_data in &batch_chunks {
-                        // Truncate at media boundary
-                        let data_to_hash: &[u8] = if total_data_bytes > 0 {
-                            let remaining = total_data_bytes.saturating_sub(bytes_hashed) as usize;
-                            if remaining == 0 {
-                                break;
-                            }
-                            let bytes_to_use = chunk_data.len().min(remaining);
-                            bytes_hashed += bytes_to_use as u64;
-                            &chunk_data[..bytes_to_use]
-                        } else {
-                            bytes_hashed += chunk_data.len() as u64;
-                            chunk_data
-                        };
-
-                        if let Some(ref mut hasher) = md5_hasher {
-                            Digest::update(hasher, data_to_hash);
-                        } else if let Some(ref mut hasher) = sha1_hasher {
-                            hasher.update(data_to_hash);
-                        } else if let Some(ref mut hasher) = sha256_hasher {
-                            hasher.update(data_to_hash);
-                        } else if let Some(ref mut hasher) = sha512_hasher {
-                            hasher.update(data_to_hash);
-                        } else if let Some(ref mut hasher) = blake2_hasher {
-                            hasher.update(data_to_hash);
-                        } else if let Some(ref mut hasher) = xxh3_hasher {
-                            hasher.update(data_to_hash);
-                        } else if let Some(ref mut hasher) = xxh64_hasher {
-                            hasher.update(data_to_hash);
-                        } else if let Some(ref mut hasher) = crc32_hasher {
-                            hasher.update(data_to_hash);
-                        }
-                    }
+                hash_media_batch(
+                    &mut hasher,
+                    &batch_chunks,
+                    &mut bytes_hashed,
+                    total_data_bytes,
+                );
+                processed += batch_chunks.len();
+                if processed < chunk_count {
+                    progress_callback(processed as u64, chunk_count as u64);
                 }
             }
             Err(e) => {
@@ -722,28 +595,7 @@ where
     ensure_ewf_media_bytes_hashed(bytes_hashed, total_data_bytes)?;
     progress_callback(chunk_count as u64, chunk_count as u64);
 
-    // Return hash result
-    if let Some(hasher) = md5_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = sha1_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = sha256_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = sha512_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = blake3_hasher {
-        Ok(format!("{}", hasher.finalize().to_hex()))
-    } else if let Some(hasher) = blake2_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = xxh3_hasher {
-        Ok(format_xxh3_digest128(hasher.digest128()))
-    } else if let Some(hasher) = xxh64_hasher {
-        Ok(format!("{:016x}", hasher.digest()))
-    } else if let Some(hasher) = crc32_hasher {
-        Ok(format!("{:08x}", hasher.finalize()))
-    } else {
-        Err(ContainerError::ParseError("Unknown hash algorithm".into()))
-    }
+    Ok(hasher.finalize())
 }
 
 /// Legacy parallel verification (kept for reference/fallback)
@@ -759,24 +611,14 @@ where
     use std::sync::mpsc;
     use std::thread;
 
+    let mut hasher = StreamingHasher::new(algorithm.parse()?);
     debug!(path = %path, "Starting parallel chunk verification");
 
     let handle = EwfHandle::open(path)?;
     let chunk_count = handle.get_chunk_count();
     let volume = handle.get_volume_info();
-    let total_data_bytes = volume.sector_count * volume.bytes_per_sector as u64;
+    let total_data_bytes = media_size(volume)?;
     debug!(chunk_count, total_data_bytes, "EWF chunk count");
-
-    // Create hasher based on algorithm
-    let algorithm_lower = algorithm.to_lowercase();
-    let use_sha1 = algorithm_lower == "sha1" || algorithm_lower == "sha-1";
-    let use_sha256 = algorithm_lower == "sha256" || algorithm_lower == "sha-256";
-    let use_sha512 = algorithm_lower == "sha512" || algorithm_lower == "sha-512";
-    let use_blake3 = algorithm_lower == "blake3";
-    let use_blake2 = algorithm_lower == "blake2" || algorithm_lower == "blake2b";
-    let use_xxh3 = algorithm_lower == "xxh3" || algorithm_lower == "xxhash3";
-    let use_xxh64 = algorithm_lower == "xxh64" || algorithm_lower == "xxhash64";
-    let use_crc32 = algorithm_lower == "crc32";
 
     let path_str = path.to_string();
 
@@ -865,48 +707,6 @@ where
         }
     });
 
-    // Hash on main thread
-    let is_known_algo = use_sha1
-        || use_sha256
-        || use_sha512
-        || use_blake3
-        || use_blake2
-        || use_xxh3
-        || use_xxh64
-        || use_crc32;
-    let mut md5_hasher: Option<Md5> = if !is_known_algo {
-        Some(Md5::new())
-    } else {
-        None
-    };
-    let mut sha1_hasher = if use_sha1 { Some(Sha1::new()) } else { None };
-    let mut sha256_hasher = if use_sha256 {
-        Some(Sha256::new())
-    } else {
-        None
-    };
-    let mut sha512_hasher = if use_sha512 {
-        Some(Sha512::new())
-    } else {
-        None
-    };
-    let mut blake3_hasher = if use_blake3 {
-        Some(Blake3Hasher::new())
-    } else {
-        None
-    };
-    let mut blake2_hasher = if use_blake2 {
-        Some(Blake2b512::new())
-    } else {
-        None
-    };
-    let mut xxh3_hasher = if use_xxh3 { Some(Xxh3::new()) } else { None };
-    let mut xxh64_hasher = if use_xxh64 { Some(Xxh64::new(0)) } else { None };
-    let mut crc32_hasher = if use_crc32 {
-        Some(crc32fast::Hasher::new())
-    } else {
-        None
-    };
     let mut bytes_hashed = 0u64;
 
     while let Ok(batch_result) = rx.recv() {
@@ -914,42 +714,13 @@ where
         progress_callback(decompressed as u64, chunk_count as u64);
 
         match batch_result {
-            Ok((batch_start, batch_chunks)) => {
-                for (relative_idx, chunk_data) in batch_chunks.iter().enumerate() {
-                    let _chunk_idx = batch_start + relative_idx;
-                    let data_to_hash: &[u8] = if total_data_bytes > 0 {
-                        let remaining = total_data_bytes.saturating_sub(bytes_hashed) as usize;
-                        if remaining == 0 {
-                            break;
-                        }
-                        let bytes_to_use = chunk_data.len().min(remaining);
-                        bytes_hashed += bytes_to_use as u64;
-                        &chunk_data[..bytes_to_use]
-                    } else {
-                        bytes_hashed += chunk_data.len() as u64;
-                        chunk_data
-                    };
-
-                    if let Some(ref mut hasher) = md5_hasher {
-                        Digest::update(hasher, data_to_hash);
-                    } else if let Some(ref mut hasher) = sha1_hasher {
-                        hasher.update(data_to_hash);
-                    } else if let Some(ref mut hasher) = sha256_hasher {
-                        hasher.update(data_to_hash);
-                    } else if let Some(ref mut hasher) = sha512_hasher {
-                        hasher.update(data_to_hash);
-                    } else if let Some(ref mut hasher) = blake3_hasher {
-                        hasher.update_rayon(data_to_hash);
-                    } else if let Some(ref mut hasher) = blake2_hasher {
-                        hasher.update(data_to_hash);
-                    } else if let Some(ref mut hasher) = xxh3_hasher {
-                        hasher.update(data_to_hash);
-                    } else if let Some(ref mut hasher) = xxh64_hasher {
-                        hasher.update(data_to_hash);
-                    } else if let Some(ref mut hasher) = crc32_hasher {
-                        hasher.update(data_to_hash);
-                    }
-                }
+            Ok((_, batch_chunks)) => {
+                hash_media_batch(
+                    &mut hasher,
+                    &batch_chunks,
+                    &mut bytes_hashed,
+                    total_data_bytes,
+                );
             }
             Err(e) => {
                 let _ = decompression_handle.join();
@@ -965,32 +736,43 @@ where
     ensure_ewf_media_bytes_hashed(bytes_hashed, total_data_bytes)?;
     progress_callback(chunk_count as u64, chunk_count as u64);
 
-    // Return hash result
-    if let Some(hasher) = md5_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = sha1_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = sha256_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = sha512_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = blake3_hasher {
-        Ok(format!("{}", hasher.finalize().to_hex()))
-    } else if let Some(hasher) = blake2_hasher {
-        Ok(hex::encode(hasher.finalize()))
-    } else if let Some(hasher) = xxh3_hasher {
-        Ok(format_xxh3_digest128(hasher.digest128()))
-    } else if let Some(hasher) = xxh64_hasher {
-        Ok(format!("{:016x}", hasher.digest()))
-    } else if let Some(hasher) = crc32_hasher {
-        Ok(format!("{:08x}", hasher.finalize()))
-    } else {
-        Err(ContainerError::ParseError("Unknown hash algorithm".into()))
-    }
+    Ok(hasher.finalize())
 }
 
-fn format_xxh3_digest128(digest: u128) -> String {
-    format!("{digest:032x}")
+fn media_size(volume: &VolumeSection) -> Result<u64, ContainerError> {
+    volume
+        .sector_count
+        .checked_mul(u64::from(volume.bytes_per_sector))
+        .ok_or_else(|| ContainerError::InvalidFormat("EWF media size overflow".into()))
+}
+
+/// Exclude padding from the final chunk. Keep remaining lengths in u64 until
+/// bounded by a real slice, including on hosts with 32-bit address spaces.
+fn hash_media_batch(
+    hasher: &mut StreamingHasher,
+    chunks: &[Vec<u8>],
+    hashed: &mut u64,
+    total: u64,
+) {
+    let mut combined = Vec::new();
+    for chunk in chunks {
+        let take = if total == 0 {
+            // An unspecified length still needs to fail the final size check
+            // if any data was decoded.
+            chunk.len()
+        } else {
+            total.saturating_sub(*hashed).min(chunk.len() as u64) as usize
+        };
+        *hashed += take as u64;
+        if matches!(hasher, StreamingHasher::Blake3(_)) {
+            combined.extend_from_slice(&chunk[..take]);
+        } else {
+            hasher.update(&chunk[..take]);
+        }
+    }
+    if !combined.is_empty() {
+        hasher.update_parallel(&combined);
+    }
 }
 
 fn ensure_ewf_media_bytes_hashed(
@@ -1076,10 +858,44 @@ mod tests {
     }
 
     #[test]
-    fn test_format_xxh3_digest128_preserves_leading_zeroes() {
-        let formatted = format_xxh3_digest128(0x1);
-        assert_eq!(formatted, "00000000000000000000000000000001");
-        assert_eq!(formatted.len(), 32);
+    fn media_size_rejects_overflow() {
+        let volume = VolumeSection {
+            sector_count: u64::MAX,
+            bytes_per_sector: 512,
+            chunk_count: 1,
+            sectors_per_chunk: 64,
+            compression_level: 0,
+        };
+        assert!(matches!(
+            media_size(&volume),
+            Err(ContainerError::InvalidFormat(_))
+        ));
+    }
+
+    #[test]
+    fn unknown_algorithm_fails_before_opening_image() {
+        assert!(matches!(
+            verify("missing.E01", "sha265"),
+            Err(ContainerError::ConfigError(_))
+        ));
+    }
+
+    #[test]
+    fn media_hashes_ignore_padding_and_preserve_algorithm_width() {
+        for name in [
+            "md5", "SHA-1", "sha256", "sha512", "blake3", "blake2b", "xxhash3", "xxh64", "CRC-32",
+        ] {
+            let mut hasher = name.parse::<StreamingHasher>().unwrap();
+            let mut hashed = 0;
+            hash_media_batch(&mut hasher, &[b"ab".to_vec()], &mut hashed, 3);
+            hash_media_batch(&mut hasher, &[b"cPAD".to_vec()], &mut hashed, 3);
+            assert_eq!(hashed, 3);
+            assert_eq!(
+                hasher.finalize(),
+                ffx_common::hash::compute_hash_str(b"abc", name).unwrap(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

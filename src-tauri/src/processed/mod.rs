@@ -26,7 +26,39 @@ pub use types::*;
 use crate::containers::ContainerError;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Resolve the actual spelling on disk, including cases copied from Windows.
+/// Prefer the canonical name, then a case-insensitive match, then (when
+/// requested) another file with the same extension in stable filename order.
+fn case_file(dir: &Path, name: &str, fallback_extension: Option<&str>) -> Option<PathBuf> {
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let file_name = entry.file_name();
+            let priority = if file_name == name {
+                0
+            } else if file_name.eq_ignore_ascii_case(name) {
+                1
+            } else if fallback_extension.is_some_and(|ext| {
+                Path::new(&file_name)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            }) {
+                2
+            } else {
+                return None;
+            };
+            entry
+                .file_type()
+                .ok()?
+                .is_file()
+                .then(|| (priority, entry.path()))
+        })
+        .min()
+        .map(|(_, path)| path)
+}
 
 pub(crate) fn read_utf8_file_with_limit(
     path: &Path,

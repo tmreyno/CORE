@@ -138,8 +138,7 @@ pub fn parse_cellebrite_case(path: &Path) -> Result<CellebriteCaseInfo, Containe
     };
 
     // 1. Try report.xml (primary source)
-    let report_xml = case_dir.join("report.xml");
-    if report_xml.exists() {
+    if let Some(report_xml) = super::case_file(&case_dir, "report.xml", None) {
         debug!("Parsing Cellebrite report.xml: {}", report_xml.display());
         info.has_report_xml = true;
         if let Ok(xml_info) = parse_report_xml(&report_xml) {
@@ -372,37 +371,24 @@ fn find_cellebrite_databases(dir: &Path) -> Vec<std::path::PathBuf> {
         "ufed_data.db",
     ];
 
-    for name in &known_names {
-        let db_path = dir.join(name);
-        if db_path.exists() {
-            dbs.push(db_path);
-            if dbs.len() >= CELLEBRITE_MAX_DATABASE_FILES {
-                return dbs;
-            }
-        }
-    }
-
-    // Also check for any .db files with "cellebrite" in the name
+    // Enumerate each physical entry once. Joining a canonical spelling and
+    // then enumerating can double-count the same DB on case-insensitive hosts.
     if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().map(|e| e == "db").unwrap_or(false) {
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                if name.contains("cellebrite") && !dbs.contains(&path) {
-                    dbs.push(path);
-                    if dbs.len() >= CELLEBRITE_MAX_DATABASE_FILES {
-                        break;
-                    }
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let rank = known_names.iter().position(|&known| known == name);
+            if (rank.is_some() || (name.ends_with(".db") && name.contains("cellebrite")))
+                && entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                dbs.push((rank.unwrap_or(known_names.len()), entry.path()));
+                if dbs.len() >= CELLEBRITE_MAX_DATABASE_FILES {
+                    break;
                 }
             }
         }
     }
-
-    dbs
+    dbs.sort_unstable();
+    dbs.into_iter().map(|(_, path)| path).collect()
 }
 
 /// Partial info from database
@@ -934,6 +920,18 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let dbs = find_cellebrite_databases(dir.path());
         assert!(dbs.is_empty());
+    }
+
+    #[test]
+    fn mixed_case_databases_are_counted_once_in_priority_order() {
+        let dir = TempDir::new().unwrap();
+        for name in ["pa.DB", "CELLEBRITE.db", "custom_Cellebrite.DB"] {
+            fs::write(dir.path().join(name), b"").unwrap();
+        }
+        let files = find_cellebrite_databases(dir.path());
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0], dir.path().join("CELLEBRITE.db"));
+        assert_eq!(files[1], dir.path().join("pa.DB"));
     }
 
     #[test]

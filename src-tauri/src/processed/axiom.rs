@@ -203,19 +203,27 @@ pub fn parse_axiom_case(path: &Path) -> Result<AxiomCaseInfo, ContainerError> {
     };
 
     // Primary source: Case Information.xml (most complete)
-    let case_info_xml = case_dir.join("Case Information.xml");
-    let mut case_info = if case_info_xml.exists() {
-        debug!(
-            "Parsing AXIOM Case Information.xml: {}",
-            case_info_xml.display()
-        );
-        parse_case_information_xml(&case_info_xml).unwrap_or_default()
-    } else {
-        AxiomCaseInfo::default()
-    };
+    let mut case_info =
+        if let Some(case_info_xml) = super::case_file(&case_dir, "Case Information.xml", None) {
+            debug!(
+                "Parsing AXIOM Case Information.xml: {}",
+                case_info_xml.display()
+            );
+            parse_case_information_xml(&case_info_xml).unwrap_or_default()
+        } else {
+            AxiomCaseInfo::default()
+        };
 
     // Secondary source: .mcfc file (may have additional metadata)
-    let mcfc_path = find_mcfc_file(&case_dir);
+    let mcfc_path = if path.is_file()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mcfc"))
+    {
+        Some(path.to_path_buf())
+    } else {
+        find_mcfc_file(&case_dir)
+    };
     if let Some(mcfc) = mcfc_path {
         debug!("Parsing AXIOM case config: {}", mcfc.display());
         if let Ok(mcfc_info) = parse_mcfc_file(&mcfc) {
@@ -254,7 +262,10 @@ pub fn parse_axiom_case(path: &Path) -> Result<AxiomCaseInfo, ContainerError> {
     // Tertiary source: database for additional info and artifact count
     let mfdb_path = if path.is_dir() {
         find_main_mfdb(path).ok()
-    } else if path.extension().map(|e| e == "mfdb").unwrap_or(false) {
+    } else if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mfdb"))
+    {
         Some(path.to_path_buf())
     } else {
         find_main_mfdb(&case_dir).ok()
@@ -319,23 +330,7 @@ pub fn parse_axiom_case(path: &Path) -> Result<AxiomCaseInfo, ContainerError> {
 
 /// Find the Case.mcfc file in an AXIOM case folder
 fn find_mcfc_file(dir: &Path) -> Option<std::path::PathBuf> {
-    // Common locations for .mcfc file
-    let case_mcfc = dir.join("Case.mcfc");
-    if case_mcfc.exists() {
-        return Some(case_mcfc);
-    }
-
-    // Search for any .mcfc file
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().map(|e| e == "mcfc").unwrap_or(false) {
-                return Some(path);
-            }
-        }
-    }
-
-    None
+    super::case_file(dir, "Case.mcfc", Some("mcfc"))
 }
 
 /// Parse AXIOM Case.mcfc XML file
@@ -655,29 +650,15 @@ fn parse_case_information_xml(path: &Path) -> Result<AxiomCaseInfo, ContainerErr
 
 /// Find the main .mfdb file in an AXIOM case folder
 fn find_main_mfdb(dir: &Path) -> Result<std::path::PathBuf, ContainerError> {
-    // Look for Case.mfdb or any .mfdb file
-    let case_mfdb = dir.join("Case.mfdb");
-    if case_mfdb.exists() {
-        return Ok(case_mfdb);
+    if let Some(path) = super::case_file(dir, "Case.mfdb", Some("mfdb")) {
+        return Ok(path);
     }
-
-    // Find any .mfdb file
     if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().map(|e| e == "mfdb").unwrap_or(false) {
-                return Ok(path);
-            }
-        }
-    }
-
-    // Check subdirectories (Artifacts folder)
-    let artifacts_dir = dir.join("Artifacts");
-    if artifacts_dir.exists() {
-        if let Ok(entries) = fs::read_dir(&artifacts_dir) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                let path = entry.path();
-                if path.extension().map(|e| e == "mfdb").unwrap_or(false) {
+        for entry in entries.flatten() {
+            if entry.file_name().eq_ignore_ascii_case("Artifacts")
+                && entry.file_type().is_ok_and(|t| t.is_dir())
+            {
+                if let Some(path) = super::case_file(&entry.path(), "Case.mfdb", Some("mfdb")) {
                     return Ok(path);
                 }
             }
@@ -1807,6 +1788,16 @@ mod tests {
         assert!(info.examiner.is_none());
         assert!(info.evidence_sources.is_empty());
         assert_eq!(info.total_artifacts, 0);
+    }
+
+    #[test]
+    fn mixed_case_artifact_folder_resolves_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let artifacts = dir.path().join("ARTIFACTS");
+        fs::create_dir(&artifacts).unwrap();
+        let db = artifacts.join("custom.MFDB");
+        fs::write(&db, b"").unwrap();
+        assert_eq!(find_main_mfdb(dir.path()).unwrap(), db);
     }
 
     #[test]

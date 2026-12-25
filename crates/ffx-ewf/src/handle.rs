@@ -588,159 +588,14 @@ impl EwfHandle {
         start_chunk: usize,
         count: usize,
     ) -> Result<Vec<Vec<u8>>, ContainerError> {
-        let chunk_size =
-            (self.volume.sectors_per_chunk as usize) * (self.volume.bytes_per_sector as usize);
-        let total_chunks = self.get_chunk_count();
-        let end_chunk = (start_chunk + count).min(total_chunks);
-        let actual_count = end_chunk - start_chunk;
-
-        if actual_count == 0 {
-            return Ok(Vec::new());
-        }
-
-        // Collect chunk metadata first to plan I/O
-        let segment_sizes: Vec<u64> = self.segments.iter().map(|s| s.file_size).collect();
-
-        // Group chunks by segment for efficient sequential reading
-        let mut segment_groups: Vec<(usize, Vec<(usize, ChunkLocation)>)> = Vec::new();
-        let mut current_seg = usize::MAX;
-
-        for chunk_idx in start_chunk..end_chunk {
-            let location = match self.chunk_table.get(chunk_idx) {
-                Some(loc) => loc.clone(),
-                None => {
-                    // Zero-filled chunk
-                    if current_seg != usize::MAX {
-                        segment_groups
-                            .last_mut()
-                            .expect("segment_groups non-empty when current_seg is set")
-                            .1
-                            .push((
-                                chunk_idx,
-                                ChunkLocation {
-                                    segment_index: 0,
-                                    section_index: 0,
-                                    chunk_in_table: 0,
-                                    offset: 0,
-                                    base_offset: 0,
-                                    sectors_base: 0,
-                                    is_delta_chunk: false,
-                                },
-                            ));
-                    } else {
-                        segment_groups.push((
-                            0,
-                            vec![(
-                                chunk_idx,
-                                ChunkLocation {
-                                    segment_index: 0,
-                                    section_index: 0,
-                                    chunk_in_table: 0,
-                                    offset: 0,
-                                    base_offset: 0,
-                                    sectors_base: 0,
-                                    is_delta_chunk: false,
-                                },
-                            )],
-                        ));
-                        current_seg = 0;
-                    }
-                    continue;
-                }
-            };
-
-            if location.segment_index != current_seg {
-                segment_groups.push((location.segment_index, vec![(chunk_idx, location)]));
-                current_seg = segment_groups
-                    .last()
-                    .expect("just pushed to segment_groups")
-                    .0;
-            } else {
-                segment_groups
-                    .last_mut()
-                    .expect("segment_groups non-empty when current_seg is set")
-                    .1
-                    .push((chunk_idx, location));
-            }
-        }
-
-        // Read and decompress chunks
-        let mut results: Vec<(usize, Vec<u8>)> = Vec::with_capacity(actual_count);
-
-        for (seg_idx, chunks_in_seg) in segment_groups {
-            let file = self.file_pool.get_file(self.segments[seg_idx].file_index)?;
-
-            for (chunk_idx, location) in chunks_in_seg {
-                // Zero-filled chunk
-                if location.offset == 0 && location.sectors_base == 0 {
-                    let final_size = if chunk_idx == total_chunks - 1 {
-                        let remaining =
-                            self.volume.sector_count % self.volume.sectors_per_chunk as u64;
-                        if remaining > 0 {
-                            (remaining * self.volume.bytes_per_sector as u64) as usize
-                        } else {
-                            chunk_size
-                        }
-                    } else {
-                        chunk_size
-                    };
-                    results.push((chunk_idx, vec![0u8; final_size]));
-                    continue;
-                }
-
-                // Calculate actual offset
-                let (offset_in_segment, is_compressed) = if location.is_delta_chunk {
-                    let is_compressed = (location.offset & 0x80000000) != 0;
-                    let data_offset = location.sectors_base + 4;
-                    let (_, offset_in_seg) =
-                        Self::global_to_segment_offset(data_offset, &segment_sizes)?;
-                    (offset_in_seg, is_compressed)
-                } else {
-                    let is_compressed = (location.offset & 0x80000000) != 0;
-                    let offset_value = location.offset & 0x7FFFFFFF;
-                    let segment_local_offset = if location.base_offset > 0 {
-                        location.base_offset + offset_value
-                    } else {
-                        offset_value
-                    };
-                    let segment_start: u64 =
-                        segment_sizes.iter().take(location.segment_index).sum();
-                    let absolute_offset = segment_start + segment_local_offset;
-                    let (_, offset_in_seg) =
-                        Self::global_to_segment_offset(absolute_offset, &segment_sizes)?;
-                    (offset_in_seg, is_compressed)
-                };
-
-                file.seek(SeekFrom::Start(offset_in_segment))?;
-
-                let mut chunk_data = if is_compressed {
-                    let buffered =
-                        std::io::BufReader::with_capacity(65536, file.take(chunk_size as u64 * 2));
-                    decompress_chunk_limited(buffered, chunk_size, chunk_idx)?
-                } else {
-                    let mut uncompressed = vec![0u8; chunk_size];
-                    file.read_exact(&mut uncompressed)?;
-                    uncompressed
-                };
-
-                // Truncate last chunk if needed
-                if chunk_idx == total_chunks - 1 {
-                    let remaining = self.volume.sector_count % self.volume.sectors_per_chunk as u64;
-                    if remaining > 0 {
-                        let final_size = (remaining * self.volume.bytes_per_sector as u64) as usize;
-                        if chunk_data.len() > final_size {
-                            chunk_data.truncate(final_size);
-                        }
-                    }
-                }
-
-                results.push((chunk_idx, chunk_data));
-            }
-        }
-
-        // Sort by chunk index and extract data
-        results.sort_by_key(|(idx, _)| *idx);
-        Ok(results.into_iter().map(|(_, data)| data).collect())
+        // The file pool reuses the current segment. Read in index order so
+        // sequential, random and verification reads share one decoder.
+        let end = start_chunk
+            .saturating_add(count)
+            .min(self.get_chunk_count());
+        (start_chunk..end)
+            .map(|idx| self.read_chunk_no_cache(idx))
+            .collect()
     }
 
     // =========================================================================
@@ -768,42 +623,35 @@ impl EwfHandle {
             return Ok(Vec::new());
         }
 
-        // Calculate which chunks we need
-        let start_chunk = (offset / chunk_size) as usize;
-        let end_offset = offset + actual_length as u64;
-        let end_chunk = end_offset.div_ceil(chunk_size) as usize;
-        let chunk_count = end_chunk - start_chunk;
-
-        // Read all needed chunks
-        let chunks = if chunk_count > 1 {
-            self.read_chunks_batch(start_chunk, chunk_count)?
-        } else {
-            vec![self.read_chunk(start_chunk)?]
-        };
-
-        // Concatenate chunk data
-        let mut all_data: Vec<u8> = Vec::with_capacity(chunk_count * chunk_size as usize);
-        for chunk in chunks {
-            all_data.extend_from_slice(&chunk);
+        let start = usize::try_from(offset / chunk_size)?;
+        let end = usize::try_from((offset + actual_length as u64).div_ceil(chunk_size))?;
+        let mut skip = (offset % chunk_size) as usize;
+        // Copy directly into the requested range. Retain at most one decoded
+        // chunk in addition to the output, even for large forensic exports.
+        let mut data = Vec::new();
+        data.try_reserve_exact(actual_length)
+            .map_err(|e| ContainerError::IoError(e.to_string()))?;
+        for index in start..end {
+            let chunk = self.read_chunk_internal(index, end - start == 1)?;
+            let bytes = chunk.get(skip..).ok_or_else(|| {
+                ContainerError::ParseError(format!("EWF read starts beyond decoded chunk {index}"))
+            })?;
+            let take = bytes.len().min(actual_length - data.len());
+            data.extend_from_slice(&bytes[..take]);
+            skip = 0;
         }
-
-        // Extract the requested byte range
-        let offset_in_first_chunk = (offset % chunk_size) as usize;
-        let end_pos = offset_in_first_chunk + actual_length;
-
-        if end_pos > all_data.len() {
-            // Handle case where last chunk is smaller (end of media)
-            let available = all_data.len().saturating_sub(offset_in_first_chunk);
-            Ok(all_data[offset_in_first_chunk..offset_in_first_chunk + available].to_vec())
-        } else {
-            Ok(all_data[offset_in_first_chunk..end_pos].to_vec())
+        if data.len() != actual_length {
+            return Err(ContainerError::ParseError(format!(
+                "Short EWF read: expected {actual_length} bytes, got {}",
+                data.len()
+            )));
         }
+        Ok(data)
     }
 
     /// Read a single sector at the given sector index
     pub fn read_sector(&mut self, sector_index: u64) -> Result<Vec<u8>, ContainerError> {
-        let offset = sector_index * self.volume.bytes_per_sector as u64;
-        self.read_at(offset, self.volume.bytes_per_sector as usize)
+        self.read_sectors(sector_index, 1)
     }
 
     /// Read multiple consecutive sectors
@@ -812,8 +660,15 @@ impl EwfHandle {
         start_sector: u64,
         count: u64,
     ) -> Result<Vec<u8>, ContainerError> {
-        let offset = start_sector * self.volume.bytes_per_sector as u64;
-        let length = count as usize * self.volume.bytes_per_sector as usize;
+        let size = u64::from(self.volume.bytes_per_sector);
+        let offset = start_sector
+            .checked_mul(size)
+            .ok_or_else(|| ContainerError::ParseError("EWF sector offset overflow".into()))?;
+        let length = usize::try_from(
+            count
+                .checked_mul(size)
+                .ok_or_else(|| ContainerError::ParseError("EWF sector length overflow".into()))?,
+        )?;
         self.read_at(offset, length)
     }
 
@@ -839,38 +694,33 @@ impl EwfHandle {
             }
         }
 
-        let chunk_size =
-            (self.volume.sectors_per_chunk as usize) * (self.volume.bytes_per_sector as usize);
+        let sector_size = self.volume.bytes_per_sector as usize;
+        let sectors = self.volume.sectors_per_chunk as usize;
+        let chunk_size = sectors
+            .checked_mul(sector_size)
+            .filter(|&n| n != 0)
+            .ok_or_else(|| ContainerError::InvalidFormat("Invalid EWF chunk size".into()))?;
+        if chunk_index >= self.get_chunk_count() {
+            return Err(ContainerError::ParseError(format!(
+                "Chunk {chunk_index} beyond expected count {}",
+                self.get_chunk_count()
+            )));
+        }
 
-        let location = match self.chunk_table.get(chunk_index) {
-            Some(loc) => loc.clone(),
-            None => {
-                let expected_chunks = self.volume.chunk_count as usize;
-                if chunk_index >= expected_chunks {
-                    return Err(ContainerError::ParseError(format!(
-                        "Chunk {} beyond expected count {}",
-                        chunk_index, expected_chunks
-                    )));
-                }
-
-                let final_chunk_size = if chunk_index == expected_chunks - 1 {
-                    let remaining_sectors =
-                        self.volume.sector_count % self.volume.sectors_per_chunk as u64;
-                    if remaining_sectors > 0 {
-                        (remaining_sectors * self.volume.bytes_per_sector as u64) as usize
-                    } else {
-                        chunk_size
-                    }
-                } else {
-                    chunk_size
-                };
-
-                return Ok(vec![0u8; final_chunk_size]);
-            }
+        // A raw final chunk may end immediately after its last sector. Reading
+        // a full chunk first can consume section metadata or hit EOF.
+        let tail = (self.volume.sector_count % sectors as u64) as usize;
+        let expected = if chunk_index + 1 == self.get_chunk_count() && tail != 0 {
+            tail * sector_size
+        } else {
+            chunk_size
         };
 
+        let Some(location) = self.chunk_table.get(chunk_index) else {
+            return Ok(vec![0; expected]);
+        };
         if location.offset == 0 && location.sectors_base == 0 {
-            return Ok(vec![0u8; chunk_size]);
+            return Ok(vec![0; expected]);
         }
 
         // Use fast lookup with pre-computed cumulative sizes
@@ -926,32 +776,18 @@ impl EwfHandle {
                 std::io::BufReader::with_capacity(65536, file.take(chunk_size as u64 * 2));
             decompress_chunk_limited(buffered, chunk_size, chunk_index)?
         } else {
-            let mut uncompressed = vec![0u8; chunk_size];
+            let mut uncompressed = vec![0u8; expected];
             file.read_exact(&mut uncompressed)?;
             uncompressed
         };
 
-        // Truncate last chunk if needed
-        let expected_chunks = self
-            .volume
-            .sector_count
-            .div_ceil(self.volume.sectors_per_chunk as u64);
-        if chunk_index == (expected_chunks as usize - 1) {
-            let remaining_sectors = self.volume.sector_count % self.volume.sectors_per_chunk as u64;
-            if remaining_sectors > 0 {
-                let final_size = (remaining_sectors * self.volume.bytes_per_sector as u64) as usize;
-                trace!(
-                    "Last chunk {}: original size={}, remaining_sectors={}, truncating to {}",
-                    chunk_index,
-                    chunk_data.len(),
-                    remaining_sectors,
-                    final_size
-                );
-                if chunk_data.len() > final_size {
-                    chunk_data.truncate(final_size);
-                }
-            }
+        if chunk_data.len() < expected {
+            return Err(ContainerError::ParseError(format!(
+                "Short EWF chunk {chunk_index}: expected {expected} bytes, decoded {}",
+                chunk_data.len()
+            )));
         }
+        chunk_data.truncate(expected);
 
         if use_cache {
             self.chunk_cache.insert(chunk_index, chunk_data.clone());
@@ -1021,6 +857,16 @@ impl EwfHandle {
         let sectors_per_chunk = read_u32_le(file)?;
         let bytes_per_sector = read_u32_le(file)?;
         let sector_count = read_u64_le(file)?;
+        // Validate before any offset calculation, allocation or division.
+        if sectors_per_chunk.checked_mul(bytes_per_sector).unwrap_or(0) == 0
+            || sector_count
+                .checked_mul(u64::from(bytes_per_sector))
+                .is_none()
+        {
+            return Err(ContainerError::InvalidFormat(
+                "Invalid EWF volume geometry".into(),
+            ));
+        }
 
         trace!(
             "Volume: chunk_count={}, sectors_per_chunk={}, bytes_per_sector={}, sector_count={}",

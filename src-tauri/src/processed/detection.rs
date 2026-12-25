@@ -22,290 +22,79 @@ const PROCESSED_TEXT_FIELD_MAX_CHARS: usize = 4096;
 
 /// Detect if a path is a processed database and what type
 pub fn detect_processed_db(path: &Path) -> Option<ProcessedDbType> {
-    if !path.exists() {
+    use ProcessedDbType::*;
+    let metadata = path.metadata().ok()?;
+    if metadata.is_file() {
+        return case_file_type(path);
+    }
+    if !metadata.is_dir() {
         return None;
     }
 
-    // Check for Magnet AXIOM
-    if is_axiom_database(path) {
-        return Some(ProcessedDbType::MagnetAxiom);
+    // Scan once and preserve format priority regardless of directory order.
+    let folder = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let collection = folder.contains("processed.database") || folder.contains("processed database");
+    let mut cellebrite = false;
+    let mut xways = false;
+    let mut autopsy = false;
+    let mut encase = false;
+    let mut ftk = false;
+    for entry in fs::read_dir(path).ok()?.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if kind.is_dir() {
+            cellebrite |= matches!(name.as_str(), "ufd report" | "ufed_reader");
+            continue;
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        match name.as_str() {
+            "case.mcfc" | "case.mfdb" | "case information.xml" | "case information.txt" => {
+                return Some(MagnetAxiom)
+            }
+            "pa.db" | "report.xml" => cellebrite = true,
+            "autopsy.db" => autopsy = true,
+            _ => {}
+        }
+        cellebrite |= name.contains("cellebrite") && name.ends_with(".db");
+        match case_file_type(Path::new(&name)) {
+            Some(MagnetAxiom) if !collection => return Some(MagnetAxiom),
+            Some(XWays) => xways = true,
+            Some(Autopsy) => autopsy = true,
+            Some(EnCase) => encase = true,
+            Some(FTK) => ftk = true,
+            _ => {}
+        }
     }
-
-    // Check for Cellebrite PA extracted data
-    if is_cellebrite_pa(path) {
-        return Some(ProcessedDbType::CellebritePA);
-    }
-
-    // Check for X-Ways
-    if is_xways(path) {
-        return Some(ProcessedDbType::XWays);
-    }
-
-    // Check for Autopsy
-    if is_autopsy(path) {
-        return Some(ProcessedDbType::Autopsy);
-    }
-
-    // Check for EnCase
-    if is_encase(path) {
-        return Some(ProcessedDbType::EnCase);
-    }
-
-    // Check for FTK
-    if is_ftk(path) {
-        return Some(ProcessedDbType::FTK);
-    }
-
-    None
+    [
+        (cellebrite, CellebritePA),
+        (xways, XWays),
+        (autopsy, Autopsy),
+        (encase, EnCase),
+        (ftk, FTK),
+    ]
+    .into_iter()
+    .find_map(|(found, kind)| found.then_some(kind))
 }
 
-/// Check if path is a Magnet AXIOM processed database
-///
-/// AXIOM structure:
-/// - Folder containing Case.mfdb or Case.mcfc files
-/// - Folder name starts with "AXIOM"
-/// - Contains Case Information.xml or Case Information.txt
-///
-/// Note: Folders named "Processed.Database" are containers for cases,
-/// not cases themselves, so we check for actual AXIOM files.
-fn is_axiom_database(path: &Path) -> bool {
-    if path.is_dir() {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let name_lower = name.to_lowercase();
-
-        // Check for AXIOM-specific files first (most reliable)
-        let case_mcfc = path.join("Case.mcfc");
-        let case_mfdb = path.join("Case.mfdb");
-        let case_info_xml = path.join("Case Information.xml");
-        let case_info_txt = path.join("Case Information.txt");
-
-        if case_mcfc.exists() {
-            debug!("AXIOM detected by Case.mcfc: {}", path.display());
-            return true;
-        }
-
-        if case_mfdb.exists() {
-            debug!("AXIOM detected by Case.mfdb: {}", path.display());
-            return true;
-        }
-
-        if case_info_xml.exists() || case_info_txt.exists() {
-            debug!(
-                "AXIOM detected by Case Information file: {}",
-                path.display()
-            );
-            return true;
-        }
-
-        // Folder name starting with "AXIOM" is a strong indicator,
-        // but only if it's not the parent container folder
-        if name_lower.starts_with("axiom") && !name_lower.contains("processed") {
-            // Double check it has some AXIOM-related content
-            let has_mfdb = fs::read_dir(path)
-                .ok()
-                .map(|entries| {
-                    entries.filter_map(|e| e.ok()).any(|e| {
-                        let ext = e
-                            .path()
-                            .extension()
-                            .map(|x| x.to_string_lossy().to_lowercase());
-                        ext.as_deref() == Some("mfdb") || ext.as_deref() == Some("mcfc")
-                    })
-                })
-                .unwrap_or(false);
-
-            if has_mfdb {
-                debug!("AXIOM detected by folder name + mfdb: {}", name);
-                return true;
-            }
-        }
-
-        // Check for any .mfdb file in the folder (but not in "Processed.Database" container folders)
-        if !name_lower.contains("processed.database") && !name_lower.contains("processed database")
-        {
-            let mfdb_exists = fs::read_dir(path)
-                .ok()
-                .map(|entries| {
-                    entries.filter_map(|e| e.ok()).any(|e| {
-                        e.path()
-                            .extension()
-                            .map(|ext| ext == "mfdb")
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(false);
-
-            if mfdb_exists {
-                debug!("AXIOM detected by .mfdb file: {}", path.display());
-                return true;
-            }
-        }
-    } else if path.is_file() {
-        // Direct .mfdb file
-        if let Some(ext) = path.extension() {
-            if ext == "mfdb" || ext == "mcfc" {
-                return true;
-            }
-        }
+// L01 belongs to the raw evidence reader, even in a processed case folder.
+fn case_file_type(path: &Path) -> Option<ProcessedDbType> {
+    use ProcessedDbType::*;
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "mfdb" | "mcfc" => Some(MagnetAxiom),
+        "ctx" | "xfc" => Some(XWays),
+        "aut" => Some(Autopsy),
+        "case" | "lef" => Some(EnCase),
+        "ftk" => Some(FTK),
+        _ => None,
     }
-
-    false
-}
-
-/// Check if path is Cellebrite PA extracted data
-///
-/// PA structure:
-/// - Contains UFD Report/ or UFED_Reader/ folder
-/// - Has cellebrite.db or pa.db
-/// - XML reports
-fn is_cellebrite_pa(path: &Path) -> bool {
-    if path.is_dir() {
-        // Check for PA-specific folders
-        let ufd_report = path.join("UFD Report");
-        let ufed_reader = path.join("UFED_Reader");
-        let report_xml = path.join("report.xml");
-
-        if ufd_report.exists() || ufed_reader.exists() || report_xml.exists() {
-            return true;
-        }
-
-        // Check for cellebrite database files
-        let has_cellebrite_db = fs::read_dir(path)
-            .ok()
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|e| {
-                    let name = e.file_name().to_string_lossy().to_lowercase();
-                    name.contains("cellebrite") || name == "pa.db"
-                })
-            })
-            .unwrap_or(false);
-
-        if has_cellebrite_db {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// Check if path is X-Ways case
-fn is_xways(path: &Path) -> bool {
-    if path.is_file() {
-        if let Some(ext) = path.extension() {
-            // X-Ways case container
-            if ext == "ctx" {
-                return true;
-            }
-        }
-    } else if path.is_dir() {
-        // Check for X-Ways files
-        let has_xways = fs::read_dir(path)
-            .ok()
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|e| {
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "ctx" || ext == "xfc")
-                        .unwrap_or(false)
-                })
-            })
-            .unwrap_or(false);
-
-        if has_xways {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// Check if path is Autopsy case
-fn is_autopsy(path: &Path) -> bool {
-    if path.is_file() {
-        if let Some(ext) = path.extension() {
-            if ext == "aut" {
-                return true;
-            }
-        }
-    } else if path.is_dir() {
-        // Check for Autopsy case folder structure
-        let autopsy_db = path.join("autopsy.db");
-        let case_aut = fs::read_dir(path)
-            .ok()
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|e| {
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "aut")
-                        .unwrap_or(false)
-                })
-            })
-            .unwrap_or(false);
-
-        if autopsy_db.exists() || case_aut {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// Check if path is EnCase case
-fn is_encase(path: &Path) -> bool {
-    if path.is_file() {
-        if let Some(ext) = path.extension() {
-            // EnCase case file or logical evidence
-            if ext == "case" || ext == "LEF" || ext == "L01" {
-                // Note: L01 is also handled by EWF, but in case context it's EnCase
-                return ext == "case" || ext == "LEF";
-            }
-        }
-    } else if path.is_dir() {
-        // Check for EnCase case structure
-        let has_encase = fs::read_dir(path)
-            .ok()
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|e| {
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "case" || ext == "LEF")
-                        .unwrap_or(false)
-                })
-            })
-            .unwrap_or(false);
-
-        if has_encase {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// Check if path is FTK case
-fn is_ftk(path: &Path) -> bool {
-    if path.is_dir() {
-        // FTK has .ftk case files
-        let has_ftk = fs::read_dir(path)
-            .ok()
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|e| {
-                    let name = e.file_name().to_string_lossy().to_lowercase();
-                    e.path()
-                        .extension()
-                        .map(|ext| ext == "ftk")
-                        .unwrap_or(false)
-                        || name.contains("ftk")
-                })
-            })
-            .unwrap_or(false);
-
-        if has_ftk {
-            return true;
-        }
-    }
-
-    false
 }
 
 /// Scan a directory for processed databases
@@ -351,6 +140,9 @@ fn scan_for_processed_dbs_internal(
     // Scan directory entries
     if let Ok(entries) = fs::read_dir(root) {
         for entry in entries.filter_map(|e| e.ok()) {
+            if entry.file_type().map_or(true, |t| t.is_symlink()) {
+                continue;
+            }
             let path = entry.path();
 
             if let Some(db_type) = detect_processed_db(&path) {
@@ -441,11 +233,14 @@ fn calculate_dir_size_bounded(path: &Path, depth: usize, files_seen: &mut usize)
                 );
                 break;
             }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let entry_path = entry.path();
-            if entry_path.is_file() {
+            if kind.is_file() {
                 *files_seen += 1;
                 total = total.saturating_add(entry_path.metadata().map(|m| m.len()).unwrap_or(0));
-            } else if entry_path.is_dir() {
+            } else if kind.is_dir() {
                 total = total.saturating_add(calculate_dir_size_bounded(
                     &entry_path,
                     depth + 1,
@@ -494,10 +289,16 @@ fn find_database_files(path: &Path, db_type: ProcessedDbType) -> Vec<DatabaseFil
                 );
                 break;
             }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let entry_path = entry.path();
-            if entry_path.is_file() {
+            if kind.is_file() {
                 if let Some(ext) = entry_path.extension().and_then(|e| e.to_str()) {
-                    if extensions.contains(&ext) {
+                    if extensions
+                        .iter()
+                        .any(|known| ext.eq_ignore_ascii_case(known))
+                    {
                         if let Some(name) = entry_path.file_name().and_then(|n| n.to_str()) {
                             files.push(DatabaseFile {
                                 path: entry_path.clone(),
@@ -727,7 +528,10 @@ mod tests {
         let mfdb_path = temp_dir.path().join("Case.mfdb");
         fs::write(&mfdb_path, b"test").unwrap();
 
-        assert!(is_axiom_database(&mfdb_path));
+        assert_eq!(
+            detect_processed_db(&mfdb_path),
+            Some(ProcessedDbType::MagnetAxiom)
+        );
     }
 
     #[test]
@@ -737,7 +541,10 @@ mod tests {
         fs::create_dir(&axiom_dir).unwrap();
         fs::write(axiom_dir.join("Case.mcfc"), b"test").unwrap();
 
-        assert!(is_axiom_database(&axiom_dir));
+        assert_eq!(
+            detect_processed_db(&axiom_dir),
+            Some(ProcessedDbType::MagnetAxiom)
+        );
     }
 
     #[test]
@@ -745,7 +552,10 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         fs::write(temp_dir.path().join("report.xml"), b"<report/>").unwrap();
 
-        assert!(is_cellebrite_pa(temp_dir.path()));
+        assert_eq!(
+            detect_processed_db(temp_dir.path()),
+            Some(ProcessedDbType::CellebritePA)
+        );
     }
 
     #[test]
@@ -754,7 +564,7 @@ mod tests {
         let ctx_path = temp_dir.path().join("case.ctx");
         fs::write(&ctx_path, b"test").unwrap();
 
-        assert!(is_xways(&ctx_path));
+        assert_eq!(detect_processed_db(&ctx_path), Some(ProcessedDbType::XWays));
     }
 
     #[test]
@@ -763,7 +573,10 @@ mod tests {
         let aut_path = temp_dir.path().join("mycase.aut");
         fs::write(&aut_path, b"test").unwrap();
 
-        assert!(is_autopsy(&aut_path));
+        assert_eq!(
+            detect_processed_db(&aut_path),
+            Some(ProcessedDbType::Autopsy)
+        );
     }
 
     #[test]
@@ -772,7 +585,10 @@ mod tests {
         let case_path = temp_dir.path().join("investigation.case");
         fs::write(&case_path, b"test").unwrap();
 
-        assert!(is_encase(&case_path));
+        assert_eq!(
+            detect_processed_db(&case_path),
+            Some(ProcessedDbType::EnCase)
+        );
     }
 
     #[test]
@@ -781,7 +597,10 @@ mod tests {
         let lef_path = temp_dir.path().join("evidence.LEF");
         fs::write(&lef_path, b"test").unwrap();
 
-        assert!(is_encase(&lef_path));
+        assert_eq!(
+            detect_processed_db(&lef_path),
+            Some(ProcessedDbType::EnCase)
+        );
     }
 
     #[test]
@@ -789,7 +608,62 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         fs::write(temp_dir.path().join("case.ftk"), b"test").unwrap();
 
-        assert!(is_ftk(temp_dir.path()));
+        assert_eq!(
+            detect_processed_db(temp_dir.path()),
+            Some(ProcessedDbType::FTK)
+        );
+    }
+
+    #[test]
+    fn mixed_case_extensions_match_in_direct_and_directory_scans() {
+        use ProcessedDbType::*;
+        for (name, kind) in [
+            ("a.MfDb", MagnetAxiom),
+            ("a.MCFC", MagnetAxiom),
+            ("a.XfC", XWays),
+            ("a.AUT", Autopsy),
+            ("a.lef", EnCase),
+            ("a.FTK", FTK),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join(name);
+            fs::write(&path, b"case").unwrap();
+            assert_eq!(detect_processed_db(&path), Some(kind));
+            let cases = scan_for_processed_dbs(dir.path(), false);
+            assert_eq!(cases.len(), 1);
+            assert_eq!(cases[0].db_type, kind);
+            assert_eq!(cases[0].database_files[0].name, name);
+        }
+    }
+
+    #[test]
+    fn collection_names_do_not_hide_nested_cases() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("raw.L01"), b"").unwrap();
+        let nested = dir.path().join("Cellebrite and FTK");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("REPORT.XML"), b"<report/>").unwrap();
+        let cases = scan_for_processed_dbs(dir.path(), true);
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].path, nested);
+        assert_eq!(cases[0].db_type, ProcessedDbType::CellebritePA);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn scan_skips_linked_cases_and_files() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        let file = other.path().join("case.aut");
+        fs::write(&file, b"unrelated").unwrap();
+        symlink(other.path(), dir.path().join("outside")).unwrap();
+        symlink(&file, dir.path().join("linked.aut")).unwrap();
+        assert!(scan_for_processed_dbs(dir.path(), true).is_empty());
+        fs::write(dir.path().join("local.aut"), b"local").unwrap();
+        let cases = scan_for_processed_dbs(dir.path(), true);
+        assert_eq!(cases[0].database_files.len(), 1);
+        assert_eq!(cases[0].total_size, 5);
     }
 
     #[test]

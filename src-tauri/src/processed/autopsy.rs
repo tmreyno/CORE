@@ -31,6 +31,7 @@ use crate::containers::ContainerError;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use rusqlite::{Connection, OpenFlags};
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
 use tracing::{debug, warn};
@@ -139,15 +140,14 @@ pub struct AutopsyTag {
 
 /// Parse Autopsy case from a folder or .aut file path
 pub fn parse_autopsy_case(path: &Path) -> Result<AutopsyCaseInfo, ContainerError> {
-    let case_dir = if path.is_dir() {
-        path.to_path_buf()
-    } else if path.extension().map(|e| e == "aut").unwrap_or(false) {
-        // .aut file — case dir is the parent
-        path.parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| path.to_path_buf())
+    let direct = path.is_file()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("aut"));
+    let case_dir = if direct {
+        path.parent().unwrap_or(path)
     } else {
-        path.to_path_buf()
+        path
     };
 
     let mut info = AutopsyCaseInfo {
@@ -156,7 +156,11 @@ pub fn parse_autopsy_case(path: &Path) -> Result<AutopsyCaseInfo, ContainerError
     };
 
     // 1. Try .aut file
-    let aut_file = find_aut_file(&case_dir);
+    let aut_file = if direct {
+        Some(path.to_path_buf())
+    } else {
+        find_aut_file(case_dir)
+    };
     if let Some(aut_path) = &aut_file {
         debug!("Parsing Autopsy .aut file: {}", aut_path.display());
         info.has_aut_file = true;
@@ -172,8 +176,7 @@ pub fn parse_autopsy_case(path: &Path) -> Result<AutopsyCaseInfo, ContainerError
     }
 
     // 2. Try autopsy.db
-    let db_path = case_dir.join("autopsy.db");
-    if db_path.exists() {
+    if let Some(db_path) = super::case_file(case_dir, "autopsy.db", None) {
         debug!("Parsing Autopsy database: {}", db_path.display());
         info.has_database = true;
         if let Ok(db_info) = parse_autopsy_db(&db_path) {
@@ -216,10 +219,9 @@ pub fn get_autopsy_categories(path: &Path) -> Result<Vec<AutopsyArtifactCategory
             .unwrap_or_else(|| path.to_path_buf())
     };
 
-    let db_path = case_dir.join("autopsy.db");
-    if !db_path.exists() {
+    let Some(db_path) = super::case_file(&case_dir, "autopsy.db", None) else {
         return Ok(Vec::new());
-    }
+    };
 
     let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     query_artifact_types(&conn)
@@ -243,23 +245,7 @@ struct AutFileInfo {
 
 /// Find .aut file in case directory
 fn find_aut_file(dir: &Path) -> Option<std::path::PathBuf> {
-    // Check for autopsy.aut first (common name)
-    let autopsy_aut = dir.join("autopsy.aut");
-    if autopsy_aut.exists() {
-        return Some(autopsy_aut);
-    }
-
-    // Check for any .aut file
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().map(|e| e == "aut").unwrap_or(false) {
-                return Some(path);
-            }
-        }
-    }
-
-    None
+    super::case_file(dir, "autopsy.aut", Some("aut"))
 }
 
 /// Parse .aut file (XML or properties format)
@@ -779,6 +765,26 @@ mod tests {
         assert!(found.is_some());
         let path = found.unwrap();
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("aut"));
+    }
+
+    #[test]
+    fn prefer_named_aut_file_over_other_mixed_case_files() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("a.AuT"), "CaseName=Other").unwrap();
+        fs::write(dir.path().join("AUTOPSY.AUT"), "CaseName=Selected").unwrap();
+        assert_eq!(
+            parse_autopsy_case(dir.path()).unwrap().case_name,
+            "Selected"
+        );
+    }
+
+    #[test]
+    fn explicit_aut_file_takes_priority_over_default() {
+        let dir = TempDir::new().unwrap();
+        let selected = dir.path().join("selected.AUT");
+        fs::write(&selected, "CaseName=Selected").unwrap();
+        fs::write(dir.path().join("autopsy.aut"), "CaseName=Other").unwrap();
+        assert_eq!(parse_autopsy_case(&selected).unwrap().case_name, "Selected");
     }
 
     #[test]
