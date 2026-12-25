@@ -69,7 +69,7 @@ pub(crate) unsafe fn extract_error(error: *mut crate::ffi::libewf_error_t) -> St
     }
 
     let mut buf = vec![0u8; 2048];
-    let result = crate::ffi::libewf_error_sprint(
+    let result = crate::ffi::libewf_error_backtrace_sprint(
         error,
         buf.as_mut_ptr() as *mut std::os::raw::c_char,
         buf.len(),

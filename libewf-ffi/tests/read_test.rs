@@ -571,7 +571,10 @@ fn test_detected_format_properties() {
 
 #[test]
 #[cfg_attr(
-    not(all(target_os = "macos", target_arch = "aarch64")),
+    not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+    )),
     ignore = "Requires libewf built with patches/libewf/ewf2-compression.patch"
 )]
 fn test_reader_v2_bzip2_round_trip() {
