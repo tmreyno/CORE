@@ -300,18 +300,9 @@ impl EwfWriter {
             ));
         }
 
-        // Set format
-        let rc = ffi::libewf_handle_set_format(
-            self.handle,
-            config.format.to_libewf_format(),
-            &mut error,
-        );
-        if rc != 1 {
-            let msg = error::extract_error(error);
-            return Err(Error::Libewf(format!("Failed to set format: {}", msg)));
-        }
-
-        // Set compression
+        // Configure the level before selecting EWF2. In libewf 20240506 the
+        // reverse order silently enables pattern fill even with flags = 0.
+        // Reopening those images can return nonzero data for zero chunks.
         let rc = ffi::libewf_handle_set_compression_values(
             self.handle,
             config.compression.to_libewf_level(),
@@ -321,6 +312,17 @@ impl EwfWriter {
         if rc != 1 {
             let msg = error::extract_error(error);
             return Err(Error::Libewf(format!("Failed to set compression: {}", msg)));
+        }
+
+        // Set format
+        let rc = ffi::libewf_handle_set_format(
+            self.handle,
+            config.format.to_libewf_format(),
+            &mut error,
+        );
+        if rc != 1 {
+            let msg = error::extract_error(error);
+            return Err(Error::Libewf(format!("Failed to set format: {}", msg)));
         }
 
         // Set compression method (modern libewf — Deflate or Bzip2)
