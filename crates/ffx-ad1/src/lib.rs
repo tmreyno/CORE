@@ -9,6 +9,8 @@
 //! Pure-Rust parser for AccessData's AD1 logical evidence container format,
 //! commonly used in FTK (Forensic Toolkit).
 
+mod acquisition;
+pub use acquisition::hash_for_verification;
 mod info_v2;
 pub mod operations;
 mod operations_v2;

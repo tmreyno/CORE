@@ -173,7 +173,13 @@ pub fn is_ad1(path: &str) -> Result<bool, ContainerError> {
     let mut signature = [0u8; 16];
     file.read_exact(&mut signature)
         .map_err(|e| ContainerError::IoError(format!("Failed to read file signature: {e}")))?;
-    let is_ad1 = &signature[..15] == AD1_SIGNATURE;
+    // ADCRYPT also wraps other formats. Require the AD1 extension before
+    // routing a locked image to the explicit encrypted-evidence diagnostic.
+    let is_ad1 = &signature[..15] == AD1_SIGNATURE
+        || (signature.starts_with(b"ADCRYPT\0")
+            && std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ad1")));
     trace!(path, is_ad1, "AD1 signature check");
     Ok(is_ad1)
 }

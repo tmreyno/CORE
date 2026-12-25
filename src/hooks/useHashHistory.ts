@@ -16,6 +16,7 @@
  * management concerns separate.
  */
 
+import { additionalAd1References } from "../utils/ad1References";
 import { createSignal, createEffect, on, type Accessor } from "solid-js";
 import type { ContainerInfo, StoredHash, DiscoveredFile } from "../types";
 import { formatHashDate } from "../utils";
@@ -110,14 +111,7 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
       );
     }
 
-    // AD1 companion log
-    if (info.ad1?.companion_log) {
-      const adLog = info.ad1.companion_log;
-      const acquiryDate = adLog.acquisition_date;
-      if (adLog.md5_hash) allStoredHashes.push({ algorithm: "MD5", hash: adLog.md5_hash, timestamp: acquiryDate });
-      if (adLog.sha1_hash) allStoredHashes.push({ algorithm: "SHA-1", hash: adLog.sha1_hash, timestamp: acquiryDate });
-      if (adLog.sha256_hash) allStoredHashes.push({ algorithm: "SHA-256", hash: adLog.sha256_hash, timestamp: acquiryDate });
-    }
+    allStoredHashes.push(...additionalAd1References(info));
 
     // Generic companion log
     if (info.companion_log?.stored_hashes) {
@@ -371,7 +365,9 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
     const map = new Map<string, FileHashInfo>();
     for (const [filePath, hashInfo] of Object.entries(cachedHashes)) {
       // A saved project cannot attest that companion segments are unchanged.
-      const historical = /\.(?:[el]x?01|ad1)$/i.test(filePath) && hashInfo.verified === true;
+      // Legacy AD1 mismatches may compare physical bytes to an FTK log.
+      const historical = /\.ad1$/i.test(filePath) ||
+        /\.[el]x?01$/i.test(filePath) && hashInfo.verified === true;
       map.set(filePath, {
         algorithm: hashInfo.algorithm,
         hash: hashInfo.hash,
@@ -479,25 +475,8 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
       }
     }
 
-    // AD1 companion hashes
-    if (plainInfo.ad1?.companion_log) {
-      const containerDate = plainInfo.ad1.companion_log.acquisition_date;
-      const ad1Hashes = [
-        ["MD5", plainInfo.ad1.companion_log.md5_hash],
-        ["SHA-1", plainInfo.ad1.companion_log.sha1_hash],
-        ["SHA-256", plainInfo.ad1.companion_log.sha256_hash],
-      ] as const;
-
-      for (const [algorithm, hash] of ad1Hashes) {
-        if (!hash) continue;
-        allHashes.push({
-          algorithm,
-          hash,
-          verified: null,
-          timestamp: containerDate || null,
-          source: "companion",
-        });
-      }
+    for (const ref of additionalAd1References(plainInfo)) {
+      allHashes.push({ ...ref, verified: null, source: "companion" });
     }
 
     // Companion log hashes

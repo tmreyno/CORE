@@ -134,6 +134,11 @@ pub fn validate_ad1(path: &str, check_segments: bool) -> Result<(), ContainerErr
     let mut signature = [0u8; 16];
     file.read_exact(&mut signature)
         .map_err(|e| ContainerError::IoError(format!("Failed to read file signature: {e}")))?;
+    if signature.starts_with(b"ADCRYPT\0") {
+        return Err(ContainerError::InvalidFormat(
+            "Encrypted AD1. Open a decrypted working copy with all segments. Keep the original acquisition and log unchanged.".into(),
+        ));
+    }
     if &signature[..15] != AD1_SIGNATURE {
         return Err(ContainerError::InvalidFormat(
             "File is not an AD1 segmented image".to_string(),
@@ -141,7 +146,7 @@ pub fn validate_ad1(path: &str, check_segments: bool) -> Result<(), ContainerErr
     }
 
     let segment_count = read_u32_at(&mut file, 0x1c)?;
-    if segment_count == 0 {
+    if segment_count == 0 || segment_count > 65535 {
         return Err(ContainerError::InvalidFormat(
             "Invalid AD1 segment count".to_string(),
         ));
@@ -351,7 +356,47 @@ pub fn parse_companion_log(ad1_path: &str) -> Option<CompanionLogInfo> {
     }
     let mut info = CompanionLogInfo::default();
     let mut notes = Vec::new();
-    for line in content.lines() {
+    let mut omissions = false;
+    let mut segments = false;
+    for line in content.lines().map(str::trim) {
+        if line.eq_ignore_ascii_case("[Files Unable to be Added]") {
+            omissions = true;
+            continue;
+        }
+        if line.is_empty() || line.starts_with('[') {
+            omissions = false;
+            segments = false;
+        }
+        if omissions {
+            info.omitted_count += 1;
+            if info.omitted_examples.len() < 5 {
+                info.omitted_examples.push(line.chars().take(256).collect());
+            }
+            continue;
+        }
+        if line.eq_ignore_ascii_case("Segment list:") {
+            segments = true;
+            continue;
+        }
+        if segments {
+            if line.rsplit_once('.').is_some_and(|(_, ext)| {
+                ext.to_ascii_lowercase()
+                    .strip_prefix("ad")
+                    .is_some_and(|number| number.parse::<u32>().is_ok_and(|n| n > 0))
+            }) {
+                *info.logged_segments.get_or_insert(0) += 1;
+                continue;
+            }
+            segments = false;
+        }
+        // FTK repeats the checksums with a verification suffix in the
+        // readback section. Keep the original acquisition values.
+        if line
+            .trim()
+            .eq_ignore_ascii_case("Image Verification Results:")
+        {
+            break;
+        }
         if let Some((key, value)) = line.split_once(':') {
             parse_companion_field(
                 &mut info,
@@ -429,7 +474,13 @@ where
         total_size: None,
         acquisition_method: None,
         organization: None,
+        ..Default::default()
     };
+    if let Some(details) = parse_companion_log(ad1_path) {
+        info.omitted_count = details.omitted_count;
+        info.omitted_examples = details.omitted_examples;
+        info.logged_segments = details.logged_segments;
+    }
 
     // Extract hashes from stored_hashes Vec
     for hash in &shared_info.stored_hashes {
@@ -687,6 +738,22 @@ mod tests {
         assert_eq!(extract_size("Size: 1.5 MB"), Some(1572864)); // 1.5 * 1024 * 1024
         assert_eq!(extract_size("Total: 2 GB"), Some(2147483648));
         assert_eq!(extract_size("Size: 1,000 KB"), Some(1024000));
+    }
+
+    #[test]
+    fn ftk_acquisition_omissions_survive_successful_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image.ad1");
+        let log = "[Files Unable to be Added]\r\n System Volume Information\r\n[Computed Hashes]\r\n MD5 checksum: 3210584c509bd09a318247f2ab9637ec\r\n Segment list:\r\n  F:\\image.AD1\r\n  F:\\image.ad10\r\n COMPUTED HASH : 1234\r\nImage Verification Results:\r\n MD5 checksum: 3210584c509bd09a318247f2ab9637ec : verified";
+        std::fs::write(path.with_extension("ad1.txt"), log).unwrap();
+        let info = parse_companion_log(path.to_str().unwrap()).unwrap();
+        assert_eq!(info.omitted_count, 1);
+        assert_eq!(info.omitted_examples, ["System Volume Information"]);
+        assert_eq!(info.logged_segments, Some(2));
+        assert_eq!(
+            info.md5_hash.as_deref(),
+            Some("3210584c509bd09a318247f2ab9637ec")
+        );
     }
 
     #[test]

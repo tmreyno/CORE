@@ -574,7 +574,7 @@ pub async fn container_get_info_v2(
 // Verification Commands
 // =============================================================================
 
-/// Hash all AD1 segment files to produce a single hash of the container image.
+/// Calculate FTK acquisition MD5/SHA-1 or a physical checksum for other algorithms.
 #[tauri::command]
 pub async fn ad1_hash_segments(
     #[allow(non_snake_case)] inputPath: String,
@@ -587,7 +587,7 @@ pub async fn ad1_hash_segments(
     let path_for_closure = inputPath.clone();
     // Run on blocking thread pool to prevent UI freeze
     tauri::async_runtime::spawn_blocking(move || {
-        ad1::hash_segments_with_progress(&inputPath, &algorithm, |current, total| {
+        ffx_ad1::hash_for_verification(&inputPath, &algorithm, |current, total| {
             let percent = if total > 0 {
                 (current as f64 / total as f64) * 100.0
             } else {

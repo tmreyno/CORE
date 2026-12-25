@@ -34,6 +34,12 @@ export const HashDisplay: Component<HashDisplayProps> = (props) => {
 
   return (
     <>
+      <Show when={props.isAd1}>
+        <p class="text-xs text-txt-muted">
+          Use MD5 or SHA-1 to check the FTK acquisition log. Other algorithms hash the physical segments in order.
+          Recompute older results made with segment hashing before drawing conclusions.
+        </p>
+      </Show>
       {/* Hash progress */}
       <Show when={props.isHashing()}>
         <div class="progress-card">
@@ -118,7 +124,7 @@ export const HashDisplay: Component<HashDisplayProps> = (props) => {
             <div class="mt-2 text-xs text-red-400 flex items-center gap-1">
               <HiOutlineExclamationTriangle class="w-3 h-3" />
               {props.isAd1
-                ? "The combined AD1 segment hash differs from the stored hash. Verify embedded file hashes separately."
+                ? "The AD1 hash differs from the reference. Check the companion log and verify embedded files separately."
                 : "Computed hash does not match the stored hash."}
             </div>
           </Show>

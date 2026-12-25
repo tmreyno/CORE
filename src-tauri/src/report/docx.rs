@@ -261,7 +261,17 @@ impl DocxGenerator {
             ]));
         }
 
-        docx.add_table(table).add_paragraph(Paragraph::new()) // Spacer
+        let mut docx = docx.add_table(table);
+        for item in &report.evidence_items {
+            if let Some(notes) = item.notes.as_deref().filter(|text| !text.trim().is_empty()) {
+                docx = docx.add_paragraph(
+                    Paragraph::new()
+                        .add_run(Run::new().add_text(&item.evidence_id).bold())
+                        .add_run(Run::new().add_text(format!(" — {notes}"))),
+                );
+            }
+        }
+        docx.add_paragraph(Paragraph::new())
     }
 
     fn add_evidence_collection_section(&self, docx: Docx, report: &ForensicReport) -> Docx {

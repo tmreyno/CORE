@@ -181,6 +181,11 @@ impl VolumeInfo {
 /// Contains case metadata, acquisition details, and hash information
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CompanionLogInfo {
+    /// Source omissions reported by FTK, independent of the image hash.
+    pub omitted_count: u64,
+    pub omitted_examples: Vec<String>,
+    /// Number of parts named in the original acquisition log, if listed.
+    pub logged_segments: Option<u32>,
     /// Case number or identifier
     pub case_number: Option<String>,
     /// Evidence number or item number
@@ -956,6 +961,7 @@ mod tests {
             total_size: Some(1073741824),
             acquisition_method: Some("Logical".to_string()),
             organization: Some("Forensic Lab".to_string()),
+            ..Default::default()
         };
         assert_eq!(log.case_number, Some("CASE-2024-001".to_string()));
         assert_eq!(log.md5_hash.as_ref().unwrap().len(), 32);

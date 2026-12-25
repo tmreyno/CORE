@@ -56,6 +56,40 @@ function makeMinimalParams(
 }
 
 describe("buildForensicReport", () => {
+  it("retains FTK omissions and drops a cached match after a segment disappears", () => {
+    const file = {
+      path: "/case/volume.ad1", filename: "volume.ad1", size: 1024,
+      container_type: "AD1", segment_count: 16,
+    };
+    const missing: string[] = [];
+    const params = makeMinimalParams({
+      groupedEvidence: () => groupEvidenceFiles([file]),
+      selectedEvidence: () => new Set([file.path]),
+      fileInfoMap: new Map([[file.path, {
+        ad1: {
+          segment: { segment_number: 16 }, missing_segments: missing,
+          companion_log: {
+            omitted_count: 1, omitted_examples: ["System Volume Information"], logged_segments: 1,
+          },
+        },
+      }]]) as ReportBuilderParams["fileInfoMap"],
+      fileHashMap: new Map([[file.path, {
+        algorithm: "MD5", hash: "c".repeat(32), verified: true, computedAt: "2026-01-01T00:00:00Z",
+      }]]),
+    });
+    const complete = buildForensicReport(params);
+    expect(complete.hash_records[0].verified).toBe(true);
+    expect(complete.evidence_items[0].notes).toContain("System Volume Information");
+    expect(complete.evidence_items[0].notes).toContain("1 original segment");
+    missing.push(".ad10");
+    const incomplete = buildForensicReport(params);
+    expect(incomplete.hash_records).toEqual([]);
+    expect(incomplete.evidence_items[0].notes).toContain("Missing segments: .ad10");
+    missing.pop();
+    params.fileStatusMap = new Map([[file.path, { status: "error", error: "Damaged block" }]]);
+    expect(buildForensicReport(params).hash_records).toEqual([]);
+  });
+
   it("keeps same-name images separate and reports a failed read without a digest", () => {
     const disk = {
       path: "/case/image.E01", filename: "image.E01", container_type: "E01",

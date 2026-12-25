@@ -196,7 +196,17 @@ fn crawl_ad1_recursive(
 
         (stream.visit)(&CrawledEntry {
             data_addr: item.data_addr,
-            doc_id: format!("{}:{}", container_path, item.path),
+            // NTFS images can contain live and deleted items with identical
+            // paths. Keep their addresses for both upserts and opening hits.
+            doc_id: format!(
+                "ad1-item:{}:{}:{}:{}",
+                item.item_addr
+                    .filter(|&a| a != 0)
+                    .ok_or_else(|| { format!("Missing AD1 item address for {}", item.path) })?,
+                item.data_addr.unwrap_or(0),
+                item.metadata_addr.unwrap_or(0),
+                container_path
+            ),
             container_path: container_path.to_string(),
             container_type: "ad1".to_string(),
             entry_path: item.path.clone(),
@@ -1693,6 +1703,33 @@ mod tests {
     use std::io::{Cursor, Write};
 
     #[test]
+    fn ad1_same_path_records_have_distinct_search_ids() {
+        let items = [4989440, 40778583].map(|addr| ad1::TreeEntry {
+            path: "Apps/package.appx".into(),
+            item_addr: Some(addr),
+            ..Default::default()
+        });
+        let mut ids = Vec::new();
+        let mut stream = EntryStream {
+            seen: 0,
+            skipped_dirs: 0,
+            truncated: false,
+            visit: &mut |entry| {
+                ids.push(entry.doc_id.clone());
+                Ok(())
+            },
+        };
+        crawl_ad1_recursive("image.ad1", &items, &mut stream, &IndexingState::new(), 0).unwrap();
+        assert_eq!(
+            ids,
+            [
+                "ad1-item:4989440:0:0:image.ad1",
+                "ad1-item:40778583:0:0:image.ad1"
+            ]
+        );
+    }
+
+    #[test]
     fn stream_crosses_old_ceiling_and_only_warns_on_an_extra_entry() {
         let state = IndexingState::new();
         let mut stream = EntryStream {
@@ -1703,6 +1740,7 @@ mod tests {
         };
         let file = ad1::TreeEntry {
             name: "note.txt".into(),
+            item_addr: Some(121),
             ..Default::default()
         };
         let items = std::slice::from_ref(&file);
@@ -1725,7 +1763,10 @@ mod tests {
             truncated: false,
             visit: &mut |_| Err("writer failed".into()),
         };
-        let items = [ad1::TreeEntry::default()];
+        let items = [ad1::TreeEntry {
+            item_addr: Some(121),
+            ..Default::default()
+        }];
         assert_eq!(
             crawl_ad1_recursive("image.ad1", &items, &mut stream, &state, 0).unwrap_err(),
             "writer failed"

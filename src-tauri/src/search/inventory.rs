@@ -34,7 +34,16 @@ fn segment_inventory(parts: &[PathBuf], content: bool) -> Option<String> {
     if entries.is_empty() {
         return None;
     }
-    serde_json::to_string(&("core-image-index-v2", content, entries)).ok()
+    // Earlier AD1 indexes collapsed distinct records with the same path.
+    let version = if parts.iter().any(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ad1"))
+    }) {
+        "core-image-index-v3"
+    } else {
+        "core-image-index-v2"
+    };
+    serde_json::to_string(&(version, content, entries)).ok()
 }
 
 pub(crate) fn inventory(paths: &[String], content: bool) -> Option<String> {

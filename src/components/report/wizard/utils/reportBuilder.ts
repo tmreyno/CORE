@@ -17,6 +17,7 @@ import type {
   HashAlgorithmType,
   TimelineEvent,
 } from "../../types";
+import { ad1AcquisitionWarnings } from "../../../../utils/ad1References";
 import type { EvidenceGroup } from "../types";
 import type { ContainerInfo } from "../../../../types";
 import type { FileHashInfo } from "../../../../types/hash";
@@ -95,12 +96,17 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
 
     const info = fileInfoMap.get(group.primaryFile.path);
     const status = params.fileStatusMap?.get(group.primaryFile.path);
-    const hashInfo = fileHashMap.get(group.primaryFile.path);
+    // A previous successful read may still be cached when a segment goes missing.
+    const unreadable = status?.status === "error" || !!info?.ad1?.missing_segments?.length;
+    const hashInfo = unreadable ? undefined : fileHashMap.get(group.primaryFile.path);
     const capacity = getDisplaySize(group, info);
     const notes = [
       getSegmentLabel(group, info),
+      ...ad1AcquisitionWarnings(info?.ad1).map(warning => warning.replace(/\.$/, "")),
       info?.ad1 && includeHashes && hashInfo
-        ? "CORE hashed the AD1 segment files in order. Embedded file hashes require separate verification."
+        ? /^(?:md5|sha-?1)$/i.test(hashInfo.algorithm)
+          ? "AD1 acquisition verification uses FTK logical image hashes. Verify embedded files separately."
+          : "AD1 physical segment checksum. Verify embedded files separately."
         : undefined,
       info?.ad1?.missing_segments?.length ? `Missing segments: ${info.ad1.missing_segments.join(", ")}` : undefined,
       status?.status === "error" && status.error

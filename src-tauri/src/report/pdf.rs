@@ -634,8 +634,11 @@ impl PdfGenerator {
                 .element(Paragraph::new(&record.item))
                 .element(Paragraph::new(record.algorithm.as_str()))
                 .element(
-                    Paragraph::new(wrap_long_tokens(&record.value, 32))
-                        .styled(style::Style::new().with_font_size(8)),
+                    Paragraph::new(wrap_long_tokens(
+                        &record.value,
+                        if record.value.len() == 40 { 40 } else { 32 },
+                    ))
+                    .styled(style::Style::new().with_font_size(8)),
                 )
                 .element(Paragraph::new(status))
                 .push()

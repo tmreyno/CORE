@@ -50,6 +50,13 @@ pub fn invalidate_byte_sources_under(root: &Path) {
     }
 }
 
+/// Release pooled readers on project shutdown. Active byte sources retain their own Arc.
+pub fn clear_byte_source_vfs_cache() {
+    if let Ok(mut cache) = BYTE_SOURCE_VFS_CACHE.write() {
+        cache.clear();
+    }
+}
+
 fn cached_vfs_handle(key: &str) -> Option<Arc<dyn VirtualFileSystem>> {
     let mut cache = BYTE_SOURCE_VFS_CACHE.write().ok()?;
     let entry = cache.get_mut(key)?;
@@ -93,14 +100,8 @@ pub fn open_cached_ewf_vfs(
         return Ok(handle);
     }
 
-    let vfs = ewf::vfs::EwfVfs::open(container_path).map_err(|e| {
-        source_error(
-            container_path,
-            entry_path,
-            container_type,
-            e.to_string(),
-        )
-    })?;
+    let vfs = ewf::vfs::EwfVfs::open(container_path)
+        .map_err(|e| source_error(container_path, entry_path, container_type, e.to_string()))?;
     Ok(cache_vfs_handle(key, vfs))
 }
 

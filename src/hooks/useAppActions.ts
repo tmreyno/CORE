@@ -215,7 +215,16 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
         const mode = getContainerBrowserMode(containerFile.container_type);
         if (deps.onOpenEntry && !result.isDir && result.path && result.path !== containerFile.path &&
             (mode === "ad1" || mode === "vfs" || mode === "archive")) {
+          // Addressed AD1 hits can share a path. Older indexes and other
+          // containers still use path-based selection.
+          const match = mode === "ad1" && /^ad1-item:(\d+):(\d+):(\d+):/.exec(result.id);
+          const addresses = match && result.id.slice(match[0].length) === containerFile.path
+            ? match.slice(1).map(Number) : [];
+          const [itemAddr, dataAddr, metadataAddr] = addresses;
           deps.onOpenEntry({
+            ...(itemAddr && addresses.every(Number.isSafeInteger)
+              ? { itemAddr, dataAddr: dataAddr || null, metadataAddr: metadataAddr || null }
+              : {}),
             containerPath: containerFile.path, entryPath: result.path,
             name: result.name, size: result.size, isDir: false,
             containerType: containerFile.container_type,

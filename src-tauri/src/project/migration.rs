@@ -19,6 +19,11 @@ use tracing::info;
 /// Convert an absolute path to a relative path based on the project file location.
 /// Returns the relative path if possible, otherwise returns the original path.
 pub(crate) fn to_relative_path(absolute_path: &str, project_dir: &Path) -> String {
+    // Only the host path is portable. The internal forensic path may
+    // contain literal backslashes, drive labels, or dot components.
+    if let Some((host, entry)) = absolute_path.split_once("::") {
+        return format!("{}::{entry}", to_relative_path(host, project_dir));
+    }
     let path = Path::new(absolute_path);
 
     // Try to make path relative to project directory
@@ -52,6 +57,11 @@ pub(crate) fn to_relative_path(absolute_path: &str, project_dir: &Path) -> Strin
 /// Convert a relative path to an absolute path based on the project file location.
 /// If the path is already absolute, returns it unchanged.
 pub(crate) fn to_absolute_path(relative_path: &str, project_dir: &Path) -> String {
+    // Only the host path is portable. The internal forensic path may
+    // contain literal backslashes, drive labels, or dot components.
+    if let Some((host, entry)) = relative_path.split_once("::") {
+        return format!("{}::{entry}", to_absolute_path(host, project_dir));
+    }
     let path = Path::new(relative_path);
 
     // If already absolute, return as-is
@@ -687,6 +697,19 @@ pub(crate) fn migrate_project(project: &mut FFXProject) {
 mod tests {
     use super::*;
     use crate::project::{CachedDiscoveredFile, EvidenceCache, ProjectLocations};
+
+    #[test]
+    fn bookmark_keeps_literal_ad1_volume_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let target = format!(
+            r"{}::E:\:OS [NTFS]/[root]/Apps",
+            root.join("os.ad1").display()
+        );
+        let saved = to_relative_path(&target, root);
+        assert_eq!(saved, r"./os.ad1::E:\:OS [NTFS]/[root]/Apps");
+        assert_eq!(to_absolute_path(&saved, root), target);
+    }
 
     #[test]
     fn relative_sibling_paths_round_trip_from_project_directory() {

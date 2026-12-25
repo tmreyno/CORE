@@ -5,6 +5,8 @@ interface EmbeddedCheck {
   matched: number;
   mismatched: number;
   noDigest: number;
+  unreadable: number;
+  readErrors: string[];
   md5Checked: number;
   sha1Checked: number;
   examples: string[];
@@ -45,7 +47,11 @@ export function Ad1EmbeddedCheck(props: { path: string; busy: boolean }) {
         <Show when={result()}>
           {(check) => (
             <>
-              <p classList={{ "text-warning": !!check().mismatched || !!check().noDigest || !check().matched }}>
+              <Show when={check().unreadable}>
+                <p class="text-warning">Verification incomplete. Unreadable files — {check().unreadable}</p>
+                <p class="text-xs text-warning">{check().readErrors.join(" · ")}</p>
+              </Show>
+              <p classList={{ "text-warning": !!check().unreadable || !!check().mismatched || !!check().noDigest || !check().matched }}>
                 {check().matched} matched · {check().mismatched} mismatched · {check().noDigest} without a stored digest
               </p>
               <p class="text-xs text-txt-secondary">

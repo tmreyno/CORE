@@ -10,7 +10,8 @@
  */
 
 import { Ad1EmbeddedCheck } from "./Ad1EmbeddedCheck";
-import { Show, createSignal, createEffect, createMemo } from "solid-js";
+import { ad1AcquisitionWarnings } from "../../utils/ad1References";
+import { For, Show, createSignal, createEffect, createMemo } from "solid-js";
 import {
   HiOutlineClipboardDocument,
   HiOutlineInformationCircle,
@@ -95,6 +96,9 @@ export function DetailPanelContent(props: DetailPanelContentProps) {
                 hasAcquiryDate={hasAcquiryDate}
               />
 
+              <For each={ad1AcquisitionWarnings(ad1Info())}>
+                {warning => <p role="note" class="callout text-xs text-warning break-words">{warning}</p>}
+              </For>
               <HashDisplay
                 isAd1={!!ad1Info()}
                 fileHash={props.fileHash}

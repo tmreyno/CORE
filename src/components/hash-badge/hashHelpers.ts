@@ -4,6 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
+import { additionalAd1References } from "../../utils/ad1References";
 import type { ContainerInfo, HashHistoryEntry } from "../../types";
 import type { FileStatus, FileHashInfo } from "../../hooks";
 import { compareHashes } from "../../hooks/hashUtils";
@@ -46,9 +47,7 @@ export function hasVerifiedMatch(
     ...(containerInfo?.l01?.stored_hashes ?? []),
     ...(containerInfo?.ufed?.stored_hashes ?? []),
     ...(containerInfo?.companion_log?.stored_hashes ?? []),
-    ...(containerInfo?.ad1?.companion_log?.md5_hash ? [{ algorithm: "MD5", hash: containerInfo.ad1.companion_log.md5_hash }] : []),
-    ...(containerInfo?.ad1?.companion_log?.sha1_hash ? [{ algorithm: "SHA-1", hash: containerInfo.ad1.companion_log.sha1_hash }] : []),
-    ...(containerInfo?.ad1?.companion_log?.sha256_hash ? [{ algorithm: "SHA-256", hash: containerInfo.ad1.companion_log.sha256_hash }] : []),
+    ...additionalAd1References(containerInfo),
   ];
   const history = hashHistory ?? [];
 
@@ -70,9 +69,7 @@ export function getStoredHashCount(containerInfo?: ContainerInfo | null): number
     (containerInfo?.l01?.stored_hashes?.length ?? 0) +
     (containerInfo?.ufed?.stored_hashes?.length ?? 0) +
     (containerInfo?.companion_log?.stored_hashes?.length ?? 0) +
-    (containerInfo?.ad1?.companion_log?.md5_hash ? 1 : 0) +
-    (containerInfo?.ad1?.companion_log?.sha1_hash ? 1 : 0) +
-    (containerInfo?.ad1?.companion_log?.sha256_hash ? 1 : 0)
+    additionalAd1References(containerInfo).length
   );
 }
 

@@ -332,31 +332,15 @@ pub async fn vfs_mount_image(
                     let disk_size = vfs.disk_size().unwrap_or(0);
                     debug!("[vfs_mount_image] Disk size from vfs.disk_size(): {} bytes", disk_size);
 
-                    // Get partitions from readdir
-                    let root_entries = vfs.readdir("/").unwrap_or_default();
-                    debug!("[vfs_mount_image] Root entries count: {}", root_entries.len());
-                    for entry in &root_entries {
-                        debug!("[vfs_mount_image] Root entry: {} (is_dir: {})", entry.name, entry.is_directory);
-                    }
-
-                    let parts: Vec<VfsPartitionInfo> = root_entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| e.is_directory)
-                        .map(|(idx, e)| {
-                            // Extract fs type from name (e.g., "Partition1_NTFS" -> "NTFS")
-                            let fs_type = e.name.split('_').next_back().unwrap_or("Unknown").to_string();
-                            // Get partition size from the mounted partition info
-                            let part_size = vfs.get_partition_size(&e.name).unwrap_or(0);
-                            debug!("[vfs_mount_image] Partition {}: {} size={}", idx + 1, e.name, part_size);
-                            VfsPartitionInfo {
-                                number: (idx + 1) as u32,
-                                mount_name: e.name.clone(),
-                                fs_type,
-                                size: part_size,
-                                start_offset: 0,
-                                root_path: None,
-                            }
+                    let parts: Vec<VfsPartitionInfo> = vfs
+                        .mounted_partitions()
+                        .map(|(name, entry, fs_type)| VfsPartitionInfo {
+                            number: entry.number,
+                            mount_name: name.to_string(),
+                            fs_type,
+                            size: entry.size,
+                            start_offset: entry.start_offset,
+                            root_path: None,
                         })
                         .collect();
 
@@ -616,6 +600,8 @@ pub async fn vfs_close_container(
     #[allow(non_snake_case)] containerPath: String,
 ) -> Result<(), String> {
     let removed = VFS_POOL.write().remove(&containerPath).is_some();
+    // Search and preview keep a second handle independent of the tree.
+    crate::containers::invalidate_byte_sources_under(std::path::Path::new(&containerPath));
     debug!(
         "[vfs_close_container] {} (was_cached: {})",
         containerPath, removed
@@ -626,11 +612,17 @@ pub async fn vfs_close_container(
 /// Clear all cached VFS handles. Used on project close or cache cleanup.
 #[tauri::command]
 pub async fn vfs_clear_pool() -> Result<usize, String> {
+    Ok(clear_image_readers())
+}
+
+pub(super) fn clear_image_readers() -> usize {
     let mut pool = VFS_POOL.write();
     let count = pool.len();
     pool.clear();
+    drop(pool);
+    crate::containers::clear_byte_source_vfs_cache();
     debug!("[vfs_clear_pool] Cleared {} cached VFS handles", count);
-    Ok(count)
+    count
 }
 
 #[cfg(test)]
@@ -700,6 +692,26 @@ mod tests {
         let json = serde_json::to_value(&partition).unwrap();
 
         assert!(json.get("rootPath").is_none());
+    }
+
+    #[test]
+    fn evidence_close_releases_tree_and_search_readers_without_changing_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let [_, image] = crate::test_fixtures::image_pair(dir.path());
+        let path = image.to_str().unwrap().to_owned();
+        let before = std::fs::read(&image).unwrap();
+        let mount = tauri::async_runtime::block_on(vfs_mount_image(path.clone())).unwrap();
+        assert_eq!(mount.partitions[0].start_offset, 1024 * 1024);
+        let tree = get_or_open_vfs(&path).unwrap();
+        let search = crate::containers::open_cached_ewf_vfs(&path, "/", "e01").unwrap();
+        let weak_tree = Arc::downgrade(&tree);
+        let weak_search = Arc::downgrade(&search);
+        drop(tree);
+        drop(search);
+        tauri::async_runtime::block_on(vfs_close_container(path)).unwrap();
+        assert!(weak_tree.upgrade().is_none());
+        assert!(weak_search.upgrade().is_none());
+        assert_eq!(std::fs::read(&image).unwrap(), before);
     }
 
     #[test]

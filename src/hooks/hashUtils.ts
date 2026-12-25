@@ -12,6 +12,7 @@
  * and type-specific hashing operations.
  */
 
+import { additionalAd1References } from "../utils/ad1References";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { logger } from "../utils/logger";
@@ -380,12 +381,8 @@ export function collectStoredHashes(
     }
   }
 
-  // AD1 companion log
-  if (info?.ad1?.companion_log) {
-    const adLog = info.ad1.companion_log;
-    if (adLog.md5_hash) stored.push({ algorithm: "MD5", hash: adLog.md5_hash, source: "companion" });
-    if (adLog.sha1_hash) stored.push({ algorithm: "SHA-1", hash: adLog.sha1_hash, source: "companion" });
-    if (adLog.sha256_hash) stored.push({ algorithm: "SHA-256", hash: adLog.sha256_hash, source: "companion" });
+  for (const { algorithm, hash } of additionalAd1References(info)) {
+    stored.push({ algorithm, hash, source: "companion" });
   }
 
   // UFED stored hashes (match by filename)

@@ -12,7 +12,6 @@ use std::sync::Arc;
 use tauri::Emitter;
 use tracing::{debug, info, instrument, warn};
 
-use crate::ad1;
 use crate::common::health::QUEUE_METRICS;
 use crate::common::{
     hash_byte_source_with_progress, hash_cache, EvidenceByteSource, EvidenceSourceError,
@@ -667,7 +666,7 @@ fn batch_hash_cache_scope(container_type: &str) -> String {
     if is_ewf_type(&normalized) {
         "decoded-ewf-v2".to_string()
     } else if is_ad1_type(&normalized) {
-        "ad1-segments".to_string()
+        "ad1-verification-v2".to_string()
     } else if is_aff4_type(&normalized) {
         "decoded-aff4-v2".to_string()
     } else if normalized.is_empty() {
@@ -714,8 +713,7 @@ fn hash_batch_file(
     let hash = if is_ewf_type(container_type) {
         super::ewf::verify_ewf_media(path, algorithm, &mut progress)?
     } else if is_ad1_type(container_type) {
-        ad1::hash_segments_with_progress(path, algorithm, &mut progress)
-            .map_err(|e| e.to_string())?
+        ffx_ad1::hash_for_verification(path, algorithm, &mut progress).map_err(|e| e.to_string())?
     } else if is_aff4_type(container_type) {
         aff4_verify_with_progress(path, algorithm, &mut progress)?
     } else {
@@ -1860,7 +1858,7 @@ mod tests {
             batch_hash_cache_scope("application/x-ewf"),
             "decoded-ewf-v2"
         );
-        assert_eq!(batch_hash_cache_scope("ad1"), "ad1-segments");
+        assert_eq!(batch_hash_cache_scope("ad1"), "ad1-verification-v2");
         assert_eq!(batch_hash_cache_scope("AFF4"), "decoded-aff4-v2");
         assert_eq!(batch_hash_cache_scope("raw"), "raw-file:raw");
         assert_eq!(batch_hash_cache_scope(" "), "raw-file:disk");

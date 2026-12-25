@@ -102,7 +102,7 @@ pub fn verify_against_log(path: &str, algorithm: &str) -> Result<VerifyEntry, Co
     })?;
 
     // Get expected hash from log
-    let expected_hash = match algorithm.to_lowercase().as_str() {
+    let expected_hash = match algorithm.to_lowercase().replace('-', "").as_str() {
         "md5" => log_info.md5_hash,
         "sha1" => log_info.sha1_hash,
         "sha256" => log_info.sha256_hash,
@@ -115,7 +115,7 @@ pub fn verify_against_log(path: &str, algorithm: &str) -> Result<VerifyEntry, Co
     };
 
     // Compute actual hash
-    let computed_hash = hash_segments(path, algorithm)?;
+    let computed_hash = crate::hash_for_verification(path, algorithm, |_, _| {})?;
 
     // Compare
     let status = match &expected_hash {
@@ -143,9 +143,8 @@ pub fn verify_against_log(path: &str, algorithm: &str) -> Result<VerifyEntry, Co
 // Segment Hashing Functions
 // =============================================================================
 
-/// Hash AD1 segment files (image-level hash)
-/// This hashes all segment files sequentially to produce a single hash
-/// that can be compared against the stored hash in the companion log
+/// Hash physical AD1 segment files sequentially, including their headers.
+/// Use hash_for_verification for FTK acquisition logs.
 #[must_use = "this returns the hash, which should be used"]
 pub fn hash_segments(path: &str, algorithm: &str) -> Result<String, ContainerError> {
     hash_segments_with_progress(path, algorithm, |_, _| {})

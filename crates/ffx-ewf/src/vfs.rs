@@ -294,6 +294,17 @@ impl EwfVfs {
         Ok(handle.volume.sector_count * handle.volume.bytes_per_sector as u64)
     }
 
+    /// Preserve disk numbering and byte offsets even when some partitions cannot mount.
+    pub fn mounted_partitions(&self) -> impl Iterator<Item = (&str, &PartitionEntry, String)> {
+        self.partitions.iter().map(|p| {
+            (
+                p.mount_name.as_str(),
+                &p.entry,
+                p.fs.info().fs_type.to_string(),
+            )
+        })
+    }
+
     /// Get the size of a specific partition by mount name
     pub fn get_partition_size(&self, mount_name: &str) -> Option<u64> {
         self.partitions

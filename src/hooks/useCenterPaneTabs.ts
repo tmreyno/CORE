@@ -20,6 +20,8 @@ import type { CenterTab, CenterTabType, CenterPaneViewMode } from "../components
 import type { DiscoveredFile, CaseDocument, ProcessedDatabase } from "../types";
 import type { SelectedEntry } from "../components/EvidenceTree";
 import { createDocumentEntry } from "./project/projectHelpers";
+import { invoke } from "@tauri-apps/api/core";
+import { isTauri } from "../utils/platform";
 import { getBasename } from "../utils/pathUtils";
 import { logger } from "../utils/logger";
 
@@ -86,7 +88,7 @@ export function useCenterPaneTabs(): CenterPaneTabsState {
   // Helper to generate tab ID
   const generateTabId = (type: CenterTabType, path: string) => `${type}:${path}`;
   const generateEntryTabId = (entry: SelectedEntry) =>
-    generateTabId("entry", `${entry.containerPath}::${entry.entryPath}`);
+    generateTabId("entry", `${entry.containerPath}::${entry.entryPath}${entry.itemAddr ? `#item=${entry.itemAddr}` : ""}`);
   const viewModeForTab = (tab: CenterTab): CenterPaneViewMode => {
     switch (tab.type) {
       case "entry":
@@ -375,6 +377,23 @@ export function useCenterPaneTabs(): CenterPaneTabsState {
     });
   };
 
+  function imagePath(tab: CenterTab) {
+    if (tab.type === "evidence") return tab.file?.path;
+    if (tab.type === "entry" && !tab.entry?.isDiskFile) return tab.entry?.containerPath;
+    return undefined;
+  }
+
+  function releaseReaders(closed: CenterTab[], remaining: CenterTab[]) {
+    if (!isTauri) return;
+    const active = new Set(remaining.map(imagePath));
+    for (const containerPath of new Set(closed.map(imagePath))) {
+      if (!containerPath || active.has(containerPath)) continue;
+      void invoke("vfs_close_container", { containerPath }).catch((error) => {
+        log.warn("Could not release cached image readers", error);
+      });
+    }
+  }
+
   // Close a tab
   const closeTab = (tabId: string) => {
     const currentTabs = tabs();
@@ -386,6 +405,7 @@ export function useCenterPaneTabs(): CenterPaneTabsState {
     
     // Remove the tab and select another atomically
     const newTabs = currentTabs.filter(t => t.id !== tabId);
+    releaseReaders([currentTabs[tabIndex]], newTabs);
     batch(() => {
       setTabs(newTabs);
       if (activeTabId() === tabId) {
@@ -405,6 +425,7 @@ export function useCenterPaneTabs(): CenterPaneTabsState {
   // Close all tabs
   const closeAllTabs = () => {
     const closedIds = tabs().map(t => t.id);
+    releaseReaders(tabs(), []);
     setRecentlyClosed(prev => new Set([...prev, ...closedIds]));
     batch(() => {
       setTabs([]);

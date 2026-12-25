@@ -27,6 +27,9 @@ export type Ad1VolumeInfo = {
 };
 
 export type Ad1CompanionLogInfo = {
+  omitted_count?: number;
+  omitted_examples?: string[];
+  logged_segments?: number | null;
   /** Case number or identifier */
   case_number?: string | null;
   /** Evidence number or item number */

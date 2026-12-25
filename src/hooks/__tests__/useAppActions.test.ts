@@ -316,6 +316,24 @@ describe("createSearchHandlers", () => {
       expect(fm.activeFile()).toBe(file);
     });
 
+    it("keeps AD1 search hits with identical paths distinct", () => {
+      const container = makeFile("/case/volume.ad1", "AD1");
+      const onOpenEntry = vi.fn();
+      const { handleSearchResultSelect } = createSearchHandlers({
+        fileManager: mockFileManager([container]) as any, projectManager: mockProjectManager() as any, onOpenEntry,
+      });
+      for (const address of [4989440, 40778583]) {
+        handleSearchResultSelect({
+          id: `ad1-item:${address}:0:888:${container.path}`, path: "Apps/package.appx",
+          name: "package.appx", size: 0, isDir: false, score: 80, matchType: "name",
+          containerPath: container.path,
+        });
+        expect(onOpenEntry).toHaveBeenLastCalledWith(expect.objectContaining({
+          itemAddr: address, metadataAddr: 888, dataAddr: null,
+        }));
+      }
+    });
+
     it.each(["E01", "AD1"])("opens the matched file inside %s", (type) => {
       const container = makeFile("/case/image." + type, type);
       const fm = mockFileManager([container]);

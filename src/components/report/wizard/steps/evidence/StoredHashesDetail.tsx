@@ -8,6 +8,7 @@
  * StoredHashesDetail — shows all stored hashes from container metadata.
  */
 
+import { additionalAd1References } from "../../../../../utils/ad1References";
 import { Show, For } from "solid-js";
 import { HiOutlineFingerPrint, HiOutlineShieldCheck } from "../../../../icons";
 import type { ContainerInfo } from "../../../../../types/containerInfo";
@@ -47,12 +48,8 @@ export function StoredHashesDetail(props: { info: ContainerInfo | undefined }) {
       }
     }
 
-    // AD1 companion log hashes
-    const ad1Log = ci.ad1?.companion_log;
-    if (ad1Log) {
-      if (ad1Log.md5_hash) hashes.push({ algorithm: "MD5", hash: ad1Log.md5_hash, source: "AD1 Log", timestamp: ad1Log.acquisition_date ?? null });
-      if (ad1Log.sha1_hash) hashes.push({ algorithm: "SHA-1", hash: ad1Log.sha1_hash, source: "AD1 Log", timestamp: ad1Log.acquisition_date ?? null });
-      if (ad1Log.sha256_hash) hashes.push({ algorithm: "SHA-256", hash: ad1Log.sha256_hash, source: "AD1 Log", timestamp: ad1Log.acquisition_date ?? null });
+    for (const ref of additionalAd1References(ci)) {
+      hashes.push({ ...ref, source: "AD1 Log" });
     }
 
     // UFED stored hashes

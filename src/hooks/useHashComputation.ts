@@ -258,12 +258,16 @@ export function useHashComputation(deps: UseHashComputationDeps) {
    */
   const readReferenceInfo = async (file: DiscoveredFile) => {
     const cached = fileInfoMap().get(file.path);
-    if (!isTauri || !/\.(?:[el]x?01|ad1)$/i.test(file.filename) ||
-        collectStoredHashes(file.path, cached).length) return cached;
+    if (!isTauri || !/\.(?:[el]x?01|ad1)$/i.test(file.filename)) return cached;
+    // An examiner may replace a companion log while restoring segments.
+    // Re-read AD1 references even if the previous set had stored hashes.
+    const isAd1 = /\.ad1$/i.test(file.filename);
+    if (!isAd1 && collectStoredHashes(file.path, cached).length) return cached;
     try {
       return await invoke<ContainerInfo>("logical_info_fast", { inputPath: file.path });
     } catch (error) {
       log.warn("Could not read reference hashes", error);
+      if (isAd1) throw error;
       return cached;
     }
   };

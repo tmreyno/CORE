@@ -484,12 +484,22 @@ pub async fn project_db_close(window: tauri::Window) -> Result<(), String> {
         .map_err(|e| format!("Project DB close task failed: {}", e))?
 }
 
-fn project_db_close_blocking(label: String) -> Result<(), String> {
-    let db = {
+fn take_window_project(label: &str) -> Option<ProjectDatabase> {
+    let (db, last_project) = {
         let mut guard = PROJECT_DBS.lock();
-        guard.remove(&label)
+        let db = guard.remove(label);
+        let last = db.is_some() && guard.is_empty();
+        (db, last)
     };
-    if let Some(db) = db {
+    // The reader pools are shared across windows. Leave other projects' caches intact.
+    if last_project {
+        super::vfs::clear_image_readers();
+    }
+    db
+}
+
+fn project_db_close_blocking(label: String) -> Result<(), String> {
+    if let Some(db) = take_window_project(&label) {
         // Checkpoint WAL before closing — best-effort, don't fail the close
         match db.wal_checkpoint() {
             Ok((log_size, frames)) => {
@@ -546,11 +556,7 @@ pub async fn project_db_get_stats(
 /// before the window closes, but if the window is force-closed or crashes,
 /// this ensures the database connection is dropped and WAL is checkpointed.
 pub fn cleanup_window_project_db(label: &str) {
-    let db = {
-        let mut guard = PROJECT_DBS.lock();
-        guard.remove(label)
-    };
-    if let Some(db) = db {
+    if let Some(db) = take_window_project(label) {
         match db.wal_checkpoint() {
             Ok((log_size, frames)) => {
                 info!(

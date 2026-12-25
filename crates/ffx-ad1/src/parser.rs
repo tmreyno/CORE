@@ -832,6 +832,9 @@ impl Session {
 
     fn read_zlib_chunk_addresses(&mut self, item: &Item) -> Result<Vec<u64>, ContainerError> {
         let chunk_count = self.read_u64(item.zlib_metadata_addr)?;
+        if chunk_count > item.decompressed_size || chunk_count > 16_777_216 {
+            return Err(ContainerError::ParseError("Invalid AD1 chunk count".into()));
+        }
         let address_count = chunk_count.checked_add(1).ok_or_else(|| {
             ContainerError::ParseError(format!(
                 "Item '{}' (id={}) has invalid zlib chunk count: {}",
@@ -1362,6 +1365,8 @@ pub struct EmbeddedCheck {
     pub matched: u64,
     pub mismatched: u64,
     pub no_digest: u64,
+    pub unreadable: u64,
+    pub read_errors: Vec<String>,
     pub md5_checked: u64,
     pub sha1_checked: u64,
     pub examples: Vec<String>,
@@ -1393,10 +1398,14 @@ impl Session {
             let sha1 = find_hash(&item.metadata, SHA1_HASH);
             if md5.is_none() && sha1.is_none() {
                 result.no_digest += 1;
-            } else {
-                let (m, s) = self
-                    .embedded_digests(item)
-                    .map_err(|e| format!("{path} — {e}"))?;
+            } else if let Ok((m, s)) = self.embedded_digests(item).inspect_err(|error| {
+                // Entries have independent offsets. A broken payload does not
+                // invalidate checks on other files in a readable directory.
+                result.unreadable += 1;
+                if result.read_errors.len() < 5 {
+                    result.read_errors.push(format!("{path} — {error}"));
+                }
+            }) {
                 result.md5_checked += u64::from(md5.is_some());
                 result.sha1_checked += u64::from(sha1.is_some());
                 if md5.is_some_and(|h| !m.eq_ignore_ascii_case(&h))
@@ -1466,6 +1475,37 @@ mod tests {
     use std::collections::{HashMap, VecDeque};
     use std::io::Write;
     use tempfile::TempDir;
+
+    #[test]
+    fn unreadable_file_does_not_hide_later_embedded_matches() {
+        let dir = TempDir::new().unwrap();
+        let file = create_minimal_ad1(dir.path(), "partial.ad1");
+        let mut session = test_session_for_logical_data(&file, 0);
+        let mut result = EmbeddedCheck::default();
+        let mut item = Item {
+            id: 1,
+            name: "broken".into(),
+            item_type: 0,
+            decompressed_size: 1,
+            zlib_metadata_addr: 0,
+            metadata: vec![Metadata {
+                next_metadata_addr: 0,
+                category: crate::types::HASH_INFO,
+                key: MD5_HASH,
+                data: b"d41d8cd98f00b204e9800998ecf8427e".to_vec(),
+            }],
+            children: vec![],
+        };
+        session.check_embedded_item(&item, "", &mut result).unwrap();
+        item.name = "empty".into();
+        item.decompressed_size = 0;
+        session.check_embedded_item(&item, "", &mut result).unwrap();
+        assert_eq!(result.unreadable, 1);
+        assert!(result.read_errors[0].contains("broken"));
+        assert_eq!(result.matched, 1);
+        assert_eq!(result.md5_checked, 1);
+        assert_eq!(result.mismatched, 0);
+    }
 
     /// Create a minimal (but incomplete) AD1 file for testing error paths
     #[allow(dead_code)]

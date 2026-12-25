@@ -11,6 +11,7 @@
  * Now includes selection checkbox and hash status indicator.
  */
 
+import { additionalAd1References } from "../../utils/ad1References";
 import { Show, type JSX } from 'solid-js';
 import { ExpandIcon } from './ExpandIcon';
 import {
@@ -39,9 +40,7 @@ function extractStoredHashesFromInfo(containerInfo: ContainerInfo | null): Array
   return [
     ...(containerInfo.e01?.stored_hashes ?? []),
     ...(containerInfo.l01?.stored_hashes ?? []),
-    ...(containerInfo.ad1?.companion_log?.md5_hash ? [{ algorithm: 'MD5', hash: containerInfo.ad1.companion_log.md5_hash }] : []),
-    ...(containerInfo.ad1?.companion_log?.sha1_hash ? [{ algorithm: 'SHA-1', hash: containerInfo.ad1.companion_log.sha1_hash }] : []),
-    ...(containerInfo.ad1?.companion_log?.sha256_hash ? [{ algorithm: 'SHA-256', hash: containerInfo.ad1.companion_log.sha256_hash }] : []),
+    ...additionalAd1References(containerInfo),
     ...(containerInfo.ufed?.stored_hashes ?? []),
     ...(containerInfo.companion_log?.stored_hashes ?? [])
   ];

@@ -28,3 +28,28 @@ it("rechecks embedded files and clears the previous result on a read failure", a
     container.remove();
   }
 });
+
+it("distinguishes unreadable files from mismatches and clears the warning after recovery", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const dispose = render(() => <Ad1EmbeddedCheck path="/case/disk.ad1" busy={false} />, container);
+  try {
+    const check = { matched: 24, mismatched: 0, noDigest: 0, md5Checked: 24, sha1Checked: 24, examples: [] };
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...check, unreadable: 1, readErrors: ["workspace.xml — corrupt deflate stream"],
+    }).mockResolvedValueOnce({
+      ...check, matched: 25, md5Checked: 25, sha1Checked: 25, unreadable: 0, readErrors: [],
+    });
+    const button = container.querySelector("button")!;
+    button.click();
+    await vi.waitFor(() => expect(container.textContent).toContain("Unreadable files — 1"));
+    expect(container.textContent).toContain("workspace.xml — corrupt deflate stream");
+    expect(container.textContent).toContain("24 matched · 0 mismatched");
+    button.click();
+    await vi.waitFor(() => expect(container.textContent).toContain("25 matched"));
+    expect(container.textContent).not.toContain("Verification incomplete");
+  } finally {
+    dispose();
+    container.remove();
+  }
+});
