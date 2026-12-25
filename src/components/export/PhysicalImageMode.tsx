@@ -16,6 +16,7 @@ import {
   HiOutlineInformationCircle,
   HiOutlineCheckBadge,
 } from "../icons";
+import { PhysicalDevicePicker, SectorRecovery, isPhysicalDevice } from "./PhysicalDevicePicker";
 import { CaseMetadataSection } from "./CaseMetadataSection";
 import { SplitSizeSelector } from "./SplitSizeSelector";
 
@@ -47,6 +48,10 @@ const EWF_FORMATS: FormatInfo[] = [
 
 export interface PhysicalImageModeProps {
   // Physical imaging format selector
+  sources: Accessor<string[]>;
+  addPhysicalDevice: (path: string) => void;
+  zeroFill: Accessor<boolean>;
+  setZeroFill: (enabled: boolean) => void;
   physicalFormat: Accessor<PhysicalFormat>;
   setPhysicalFormat: Setter<PhysicalFormat>;
   // EWF-specific props (only used when physicalFormat === "ewf")
@@ -123,6 +128,16 @@ export const PhysicalImageMode: Component<PhysicalImageModeProps> = (props) => {
 
   return (
     <div class="space-y-3">
+      <Show when={props.sources().length === 0}>
+        <PhysicalDevicePicker onSelect={props.addPhysicalDevice} />
+      </Show>
+      <Show when={props.sources().length === 1 && isPhysicalDevice(props.sources()[0])}>
+        <Show when={isRaw() || props.format() !== "ftk"} fallback={
+          <p class="text-xs text-txt-muted">FTK E01 stops on unreadable sectors because it cannot preserve the acquisition error table.</p>
+        }>
+          <SectorRecovery checked={props.zeroFill()} onChange={props.setZeroFill} />
+        </Show>
+      </Show>
       {/* Imaging Format Selector */}
       <div class="space-y-1">
         <label class="label flex items-center gap-1">

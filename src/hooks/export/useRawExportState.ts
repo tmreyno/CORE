@@ -8,7 +8,7 @@
  * useRawExportState — Raw disk image (.dd/.img) creation state and handler.
  */
 
-import { createSignal } from "solid-js";
+import { createEffect, createSignal, on } from "solid-js";
 import { createRawImage, buildRawExportOptions } from "../../api/rawExport";
 import { formatBytes } from "../../api/archiveCreate";
 import { getErrorMessage } from "../../utils/errorUtils";
@@ -41,6 +41,8 @@ export function useRawExportState(options: UseRawExportStateOptions) {
   const { toast, common } = options;
 
   // === Raw Export State ===
+  const [rawZeroFill, setRawZeroFill] = createSignal(false);
+  createEffect(on(common.sources, () => setRawZeroFill(false), { defer: true }));
   const [rawVerifyAfterWrite, setRawVerifyAfterWrite] = createSignal(true);
   const [rawComputeMd5, setRawComputeMd5] = createSignal(true);
   const [rawComputeSha1, setRawComputeSha1] = createSignal(false);
@@ -91,6 +93,7 @@ export function useRawExportState(options: UseRawExportStateOptions) {
         computeSha1: rawComputeSha1(),
         computeSha256: rawComputeSha256(),
         segmentSize: rawSegmentSize(),
+        zeroFillUnreadable: rawZeroFill(),
         verifyAfterWrite: rawVerifyAfterWrite(),
       }),
     };
@@ -109,6 +112,7 @@ export function useRawExportState(options: UseRawExportStateOptions) {
         notes: rawNotes() || undefined,
       });
 
+      rawOptions.zeroFillUnreadable = rawZeroFill();
       rawOptions.verifyAfterWrite = rawVerifyAfterWrite();
       if (rawSegmentSize() > 0) {
         rawOptions.segmentSize = rawSegmentSize() * 1024 * 1024;
@@ -212,6 +216,7 @@ export function useRawExportState(options: UseRawExportStateOptions) {
         error: getErrorMessage(error),
       });
     } finally {
+      setRawZeroFill(false);
       common.setIsAcquiring(false);
       common.clearAllSources();
       setRawImageName("evidence");
@@ -240,6 +245,7 @@ export function useRawExportState(options: UseRawExportStateOptions) {
 
   return {
     // Raw state
+    rawZeroFill, setRawZeroFill,
     rawVerifyAfterWrite,
     setRawVerifyAfterWrite,
     rawComputeMd5,

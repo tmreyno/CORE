@@ -41,6 +41,7 @@ pub mod ewf;
 pub mod ewf_export; // EWF/E01 export (write) commands using libewf-ffi
 #[cfg(test)]
 mod interruption_tests;
+mod physical_media;
 mod post_acquisition;
 
 pub mod aff4_export; // AFF4 forensic container export (pure-Rust writer)

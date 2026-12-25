@@ -139,6 +139,12 @@ pub async fn search_index_container(
             state.progress(&container, IndexPhase::Done, ""),
         );
 
+        let errors = state.content_errors.load(Ordering::Relaxed);
+        if result.is_ok() && errors > 0 {
+            return Err(format!(
+                "Partial index. Could not read content for {errors} entries."
+            ));
+        }
         result
     })
     .await
@@ -192,15 +198,13 @@ pub async fn search_index_all(
                 .to_string_lossy();
             if crate::ad1::is_ad1(container).unwrap_or(false) {
                 if let Ok(status) = crate::ad1::get_container_status_v2(container) {
-                    if !status.missing_segments.is_empty() {
-                        issues.push(format!(
-                            "{name} missing segments {:?}",
-                            status.missing_segments
-                        ));
+                    if !status.is_complete {
+                        issues.push(format!("{name} — {}", status.status_message));
                     }
                 }
             }
 
+            let before = state.content_errors.load(Ordering::Relaxed);
             match search::indexer::index_container(&idx, container, indexContent, &state) {
                 Ok(count) => total_indexed += count,
                 Err(e) => {
@@ -208,6 +212,12 @@ pub async fn search_index_all(
                     idx.commit()?;
                     issues.push(format!("{name} — {e}"));
                 }
+            }
+            let errors = state.content_errors.load(Ordering::Relaxed) - before;
+            if errors > 0 {
+                issues.push(format!(
+                    "{name} — could not read content for {errors} entries"
+                ));
             }
         }
 

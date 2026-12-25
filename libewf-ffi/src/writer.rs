@@ -212,6 +212,8 @@ pub struct EwfWriter {
     bytes_written: u64,
     expected_size: Option<u64>,
     finalized: bool,
+    pending_error_range: Option<(u64, u64)>,
+    supports_error_table: bool,
 }
 
 // libewf handle is not Send/Sync safe — single-threaded use only
@@ -296,6 +298,8 @@ impl EwfWriter {
                 bytes_written: 0,
                 expected_size: config.media_size,
                 finalized: false,
+                pending_error_range: None,
+                supports_error_table: !matches!(config.format, EwfFormat::FtkImager),
             };
 
             writer.apply_config(&config)?;
@@ -508,6 +512,9 @@ impl EwfWriter {
                 )));
             }
         }
+        if self.expected_size == self.bytes_written.checked_add(data.len() as u64) {
+            self.flush_error_range()?;
+        }
         if data.is_empty() {
             return Ok(0);
         }
@@ -529,6 +536,47 @@ impl EwfWriter {
             self.bytes_written += bytes_written as u64;
             Ok(bytes_written as usize)
         }
+    }
+
+    /// Mark a substituted logical sector in the native EWF acquisition error table.
+    pub fn record_unreadable_sector(&mut self, lba: u64) -> Result<()> {
+        if self.finalized {
+            return Err(Error::InvalidParam("Container already finalized".into()));
+        }
+        if !self.supports_error_table {
+            return Err(Error::InvalidParam(
+                "Format does not preserve acquisition errors".into(),
+            ));
+        }
+        // The native range list rejects adjacent entries. Coalesce runs
+        // even when they span separate read buffers or output segments.
+        if let Some((start, len)) = &mut self.pending_error_range {
+            if start.checked_add(*len) == Some(lba) {
+                *len += 1;
+                return Ok(());
+            }
+        }
+        self.flush_error_range()?;
+        self.pending_error_range = Some((lba, 1));
+        Ok(())
+    }
+
+    fn flush_error_range(&mut self) -> Result<()> {
+        let Some((lba, len)) = self.pending_error_range else {
+            return Ok(());
+        };
+        let mut error = ptr::null_mut();
+        // SAFETY: live writer, exclusive access, valid error out pointer.
+        if unsafe { ffi::libewf_handle_append_acquiry_error(self.handle, lba, len, &mut error) }
+            != 1
+        {
+            return Err(Error::Libewf(format!(
+                "Cannot record acquisition error at LBA {lba}: {}",
+                unsafe { error::extract_error(error) }
+            )));
+        }
+        self.pending_error_range = None;
+        Ok(())
     }
 
     /// Write all data, looping until the entire buffer is consumed
@@ -658,6 +706,7 @@ impl EwfWriter {
             }
         }
 
+        self.flush_error_range()?;
         unsafe {
             let mut error: *mut ffi::libewf_error_t = ptr::null_mut();
             let rc = ffi::libewf_handle_write_finalize(self.handle, &mut error);
@@ -705,7 +754,7 @@ impl Drop for EwfWriter {
                     .expected_size
                     .is_none_or(|size| size == self.bytes_written)
             {
-                let _ = ffi::libewf_handle_write_finalize(self.handle, ptr::null_mut());
+                let _ = self.finalize();
             }
 
             // Close and free

@@ -41,6 +41,7 @@ import { isTauri } from "../utils/platform";
  */
 export interface EwfExportOptions {
   verifyAfterWrite?: boolean;
+  zeroFillUnreadable?: boolean;
   /** Source file paths to include */
   sourcePaths: string[];
   /** Output path (base name without extension) */

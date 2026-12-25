@@ -991,6 +991,23 @@ impl EwfReader {
         .map(|_| ())
     }
 
+    /// Source read errors are independent of container checksum errors.
+    pub fn acquisition_error_ranges(&self) -> Result<u32> {
+        let mut error = ptr::null_mut();
+        let mut count = 0;
+        // SAFETY: live reader with valid count and error out pointers.
+        if unsafe {
+            ffi::libewf_handle_get_number_of_acquiry_errors(self.handle, &mut count, &mut error)
+        } != 1
+        {
+            return Err(Error::Libewf(format!(
+                "Cannot check acquisition errors: {}",
+                unsafe { error::extract_error(error) }
+            )));
+        }
+        Ok(count)
+    }
+
     fn check_media(
         &self,
         requested: &str,
@@ -998,6 +1015,10 @@ impl EwfReader {
         mut consume: impl FnMut(&[u8]),
     ) -> Result<Option<String>> {
         use digest::Digest;
+        let ranges = self.acquisition_error_ranges()?;
+        if ranges != 0 {
+            return Err(Error::Libewf(format!("Compromised evidence: {ranges} acquisition error range(s). Source fidelity cannot be verified.")));
+        }
         let total = self.media_size;
         if total == 0 {
             return Err(Error::InvalidParam("Media size is 0".into()));

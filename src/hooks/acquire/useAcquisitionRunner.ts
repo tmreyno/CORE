@@ -503,6 +503,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
 
     const ewfOpts: EwfExportOptions = {
       verifyAfterWrite: true,
+      zeroFillUnreadable: task.config.zeroFillUnreadable === true,
       sourcePaths: [task.source],
       outputPath,
       format: "e01",
@@ -560,6 +561,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
 
     const rawOpts: RawExportOptions = {
       verifyAfterWrite: true,
+      zeroFillUnreadable: task.config.zeroFillUnreadable === true,
       sourcePaths: [task.source],
       outputPath,
       segmentSize: task.config.segmentSize,

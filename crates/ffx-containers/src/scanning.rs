@@ -25,6 +25,41 @@ use crate::formats::detect_format_by_extension;
 const MAX_SCAN_DEPTH: usize = 128;
 const MAX_SCAN_RESULTS: usize = 250_000;
 
+/// Count only files actually present. A gap must not hide later parts or
+/// make the primary file look like the entire image. No directory re-scans.
+fn image_parts(
+    entries: &[(fs::DirEntry, String, String)],
+) -> std::collections::HashMap<String, (u32, u64)> {
+    let mut totals = std::collections::HashMap::new();
+    for (entry, _, lower) in entries {
+        let Some((stem, ext)) = lower.rsplit_once('.') else {
+            continue;
+        };
+        let first = if ext
+            .strip_prefix("ad")
+            .is_some_and(|n| n.parse::<u32>().is_ok_and(|v| v > 0))
+        {
+            "ad1"
+        } else if ext.len() == 3
+            && ext
+                .strip_prefix('e')
+                .is_some_and(|n| n.parse::<u32>().is_ok_and(|v| v > 0))
+        {
+            "e01"
+        } else {
+            continue;
+        };
+        if let Ok(metadata) = entry.metadata() {
+            let total = totals
+                .entry(format!("{stem}.{first}"))
+                .or_insert((0u32, 0u64));
+            total.0 += 1;
+            total.1 = total.1.saturating_add(metadata.len());
+        }
+    }
+    totals
+}
+
 /// Scan a directory for forensic container files (non-recursive)
 pub fn scan_directory(dir_path: &str) -> Result<Vec<DiscoveredFile>, ContainerError> {
     scan_directory_impl(dir_path, false)
@@ -73,7 +108,7 @@ where
 
 fn scan_dir_streaming_internal<F>(
     path: &Path,
-    seen_basenames: &mut HashSet<String>,
+    seen_basenames: &mut HashSet<(std::path::PathBuf, String)>,
     recursive: bool,
     on_file_found: &F,
     count: &mut usize,
@@ -169,6 +204,7 @@ where
     // - UFD files are skipped (metadata only, not evidence containers)
     // - UFDX files are skipped (collection index)
     // - ZIP files with matching UFD are detected as "UFED" type containers
+    let parts = image_parts(&file_entries);
     for (entry, filename, lower) in file_entries {
         if *count >= MAX_SCAN_RESULTS {
             tracing::warn!("Stopping streaming scan at {} results", MAX_SCAN_RESULTS);
@@ -234,7 +270,9 @@ where
         if let Some(ctype) = container_type {
             // For multi-segment files (like .E01, .001), only show the first segment
             let basename = get_segment_basename(&filename);
-            if seen_basenames.insert(basename.clone()) {
+            let key = (path.join(basename), ctype.to_owned());
+            if seen_basenames.insert(key) {
+                let inventory = parts.get(&lower).copied().filter(|(count, _)| *count > 1);
                 // For numbered segments, construct .001 path without checking existence (fast)
                 let display_path = if is_numbered_segment(&lower) {
                     get_first_segment_path_fast(path_str)
@@ -261,18 +299,15 @@ where
                     dt.format("%Y-%m-%d %H:%M:%S").to_string()
                 });
 
-                // FAST PATH: Skip segment calculation during scan - it's slow on external drives
-                // Segment details will be calculated on-demand when user selects a file
-
                 let file = DiscoveredFile {
                     path: display_path,
                     filename: display_filename,
                     container_type: ctype.to_string(),
-                    size: file_size, // Just first segment size - full size calculated on-demand
-                    segment_count: None,
+                    size: inventory.map_or(file_size, |(_, total)| total),
+                    segment_count: inventory.map(|(count, _)| count),
                     segment_files: None,
                     segment_sizes: None,
-                    total_segment_size: None,
+                    total_segment_size: inventory.map(|(_, total)| total),
                     created,
                     modified,
                 };
@@ -320,7 +355,7 @@ fn scan_directory_impl(
 fn scan_dir_internal(
     path: &Path,
     discovered: &mut Vec<DiscoveredFile>,
-    seen_basenames: &mut HashSet<String>,
+    seen_basenames: &mut HashSet<(std::path::PathBuf, String)>,
     recursive: bool,
     depth: usize,
 ) -> Result<(), ContainerError> {
@@ -400,6 +435,7 @@ fn scan_dir_internal(
     // - UFD files are skipped (metadata only, not evidence containers)
     // - UFDX files are skipped (collection index)
     // - ZIP files with matching UFD are detected as "UFED" type containers
+    let parts = image_parts(&file_entries);
     for (entry, filename, lower) in file_entries {
         if discovered.len() >= MAX_SCAN_RESULTS {
             tracing::warn!("Stopping directory scan at {} results", MAX_SCAN_RESULTS);
@@ -468,7 +504,9 @@ fn scan_dir_internal(
         if let Some(ctype) = container_type {
             // For multi-segment files (like .E01, .001), only show the first segment
             let basename = get_segment_basename(&filename);
-            if seen_basenames.insert(basename.clone()) {
+            let key = (path.join(basename), ctype.to_owned());
+            if seen_basenames.insert(key) {
+                let inventory = parts.get(&lower).copied().filter(|(count, _)| *count > 1);
                 // For numbered segments, always use the first segment path (.001)
                 let display_path = if is_numbered_segment(&lower) {
                     get_first_segment_path_fast(path_str)
@@ -499,11 +537,11 @@ fn scan_dir_internal(
                     path: display_path,
                     filename: display_filename,
                     container_type: ctype.to_string(),
-                    size: file_size, // Just first segment size - full size calculated on-demand
-                    segment_count: None,
+                    size: inventory.map_or(file_size, |(_, total)| total),
+                    segment_count: inventory.map(|(count, _)| count),
                     segment_files: None,
                     segment_sizes: None,
-                    total_segment_size: None,
+                    total_segment_size: inventory.map(|(_, total)| total),
                     created,
                     modified,
                 });
@@ -626,6 +664,28 @@ mod tests {
     use std::fs::{self, File};
     use std::io::Write;
     use tempfile::TempDir;
+
+    #[test]
+    fn segment_totals_include_parts_after_gap_in_both_scan_modes() {
+        let dir = TempDir::new().unwrap();
+        for ext in ["E01", "E03", "ad1", "ad3"] {
+            fs::write(dir.path().join(format!("case.{ext}")), [0u8; 128]).unwrap();
+        }
+        let path = dir.path().to_str().unwrap();
+        let regular = scan_directory(path).unwrap();
+        assert_eq!(regular.len(), 2);
+        for item in regular {
+            assert_eq!((item.segment_count, item.size), (Some(2), 256));
+        }
+        let count = scan_directory_streaming(path, false, |item| {
+            assert_eq!(
+                (item.segment_count, item.total_segment_size),
+                (Some(2), Some(256))
+            );
+        })
+        .unwrap();
+        assert_eq!(count, 2);
+    }
 
     // ==================== detect_container_type_by_extension tests ====================
 

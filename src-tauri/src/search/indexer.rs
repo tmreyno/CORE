@@ -62,6 +62,7 @@ pub struct IndexingState {
     pub files_indexed: AtomicU64,
     pub files_total: AtomicU64,
     pub content_extracted: AtomicU64,
+    pub content_errors: AtomicU64,
     pub cancel: AtomicBool,
 }
 
@@ -71,6 +72,7 @@ impl Default for IndexingState {
             files_indexed: AtomicU64::new(0),
             files_total: AtomicU64::new(0),
             content_extracted: AtomicU64::new(0),
+            content_errors: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
         }
     }
@@ -497,6 +499,14 @@ const MAX_SEARCH_CRAWLED_ENTRIES: usize = 250_000;
 /// MAX_CONTENT_SIZE. This keeps non-text artifacts such as images searchable by
 /// type and header metadata without requiring a full file read.
 fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) -> String {
+    extract_content_tracking_errors(container_path, entry, &AtomicU64::new(0))
+}
+
+fn extract_content_tracking_errors(
+    container_path: &str,
+    entry: &CrawledEntry,
+    errors: &AtomicU64,
+) -> String {
     if entry.is_dir {
         return String::new();
     }
@@ -504,6 +514,7 @@ fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) ->
     let source = match open_entry_byte_source(container_path, entry) {
         Ok(source) => source,
         Err(e) => {
+            errors.fetch_add(1, Ordering::Relaxed);
             debug!(
                 "Artifact source open failed for {}: {}",
                 entry.entry_path, e
@@ -515,6 +526,7 @@ fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) ->
     let mut artifact = match extract_index_artifact(source.as_ref()) {
         Ok(artifact) => artifact,
         Err(e) => {
+            errors.fetch_add(1, Ordering::Relaxed);
             debug!("Artifact extraction failed for {}: {}", entry.entry_path, e);
             return String::new();
         }
@@ -536,6 +548,7 @@ fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) ->
     let read_size = match bounded_entry_read_size(source.as_ref(), entry.size) {
         Ok(size) => size,
         Err(e) => {
+            errors.fetch_add(1, Ordering::Relaxed);
             debug!("Content read sizing failed for {}: {}", entry.entry_path, e);
             return truncate_index_content(content_parts.join("\n"));
         }
@@ -549,6 +562,7 @@ fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) ->
         Ok(extracted_text) if !extracted_text.is_empty() => content_parts.push(extracted_text),
         Ok(_) => {}
         Err(e) => {
+            errors.fetch_add(1, Ordering::Relaxed);
             debug!("Content read failed for {}: {}", entry.entry_path, e);
         }
     }
@@ -1373,7 +1387,8 @@ pub fn index_container(
 
         // Extract content if requested and eligible
         let content = if index_content && !entry.is_dir {
-            let text = extract_content_from_container(container_path, entry);
+            let text =
+                extract_content_tracking_errors(container_path, entry, &state.content_errors);
             if !text.is_empty() {
                 state.content_extracted.fetch_add(1, Ordering::Relaxed);
             }

@@ -126,6 +126,10 @@ export function ExportPanelComponent(props: ExportPanelProps) {
             {/* Physical Image Mode (E01) */}
             <Show when={state.mode() === "physical"}>
               <PhysicalImageMode
+                sources={state.sources}
+                addPhysicalDevice={state.addPhysicalDevice}
+                zeroFill={() => state.physicalFormat() === "raw" ? state.rawZeroFill() : state.ewfZeroFill()}
+                setZeroFill={enabled => state.physicalFormat() === "raw" ? state.setRawZeroFill(enabled) : state.setEwfZeroFill(enabled)}
                 physicalFormat={state.physicalFormat}
                 setPhysicalFormat={state.setPhysicalFormat}
                 imageName={state.ewfImageName}

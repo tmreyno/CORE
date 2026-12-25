@@ -51,3 +51,17 @@ describe("acquisition terminal status", () => {
     expect(complete).not.toHaveBeenCalled();
   });
 });
+
+it("records a zero-filled physical image as failed and unverified, without publishing a completion", async () => {
+  const { runner, sessionWriter } = setup();
+  runner.updateConfig(runner.tasks()[0].id, { zeroFillUnreadable: true });
+  const message = "Compromised acquisition retained, unverified: 2 unreadable sectors, 2 zero-filled. See test.core-sectors.jsonl";
+  create.mockRejectedValueOnce(new Error(message));
+  await runner.start();
+  expect(create.mock.calls[0][0]).toMatchObject({ zeroFillUnreadable: true, verifyAfterWrite: true });
+  expect(runner.tasks()[0]).toMatchObject({ status: "failed", error: message });
+  expect(sessionWriter.updateAcquisition.mock.calls[0][1]).toMatchObject({
+    status: "failed", verified: false, error: message,
+  });
+  expect(complete).not.toHaveBeenCalled();
+});

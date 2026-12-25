@@ -77,7 +77,10 @@ describe("EWF verification status", () => {
         expect(fileHashMap().has(path)).toBe(false);
         expect(setOk).not.toHaveBeenCalled();
         expect(recordHashToHistory).not.toHaveBeenCalled();
-        if (mode !== "single") expect(setError).toHaveBeenCalledWith(expect.stringContaining("1 FAILED"));
+        if (mode !== "single") {
+          expect(setError).toHaveBeenCalledWith(expect.stringContaining("1 could not be hashed"));
+          expect(setError).not.toHaveBeenCalledWith(expect.stringContaining("1 mismatched"));
+        }
       }
       dispose();
     });

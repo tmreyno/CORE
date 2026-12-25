@@ -84,6 +84,9 @@ impl Drop for CreatedRawSegments {
 pub struct RawExportOptions {
     /// Reopen the closed image and compare its SHA-256 with the source stream (default true).
     pub verify_after_write: Option<bool>,
+    /// Explicit salvage only. A filled image never qualifies for verified success.
+    #[serde(default)]
+    pub zero_fill_unreadable: bool,
     /// Source file/device paths to image
     pub source_paths: Vec<String>,
     /// Output path (base, without extension — .dd will be appended)
@@ -330,11 +333,24 @@ pub(super) fn create_image(
         }
     }
 
+    let mut media = super::physical_media::Media::probe(
+        &options.source_paths,
+        &options.output_path,
+        options.zero_fill_unreadable,
+    )?;
+    if options.zero_fill_unreadable && media.is_none() {
+        return Err("Sector recovery requires a single physical device.".into());
+    }
     // Calculate total size of source files (directories are walked recursively)
     let mut total_bytes: u64 = 0;
     let mut file_sizes: Vec<(String, u64)> = Vec::new();
     for path_str in &options.source_paths {
         let path = Path::new(path_str);
+        if let Some(device) = &media {
+            total_bytes = device.size;
+            file_sizes.push((path_str.clone(), total_bytes));
+            break;
+        }
         if !path.exists() {
             return Err(format!("Source file does not exist: {}", path_str));
         }
@@ -471,9 +487,15 @@ pub(super) fn create_image(
         });
 
         // Read and write file in chunks
-        let file = std::fs::File::open(path_str)
-            .map_err(|e| format!("Failed to open {}: {}", path_str, e))?;
-        let mut reader = std::io::BufReader::with_capacity(chunk_size, file);
+        let mut ordinary = if media.is_none() {
+            super::physical_media::check_evidence(path_str)?;
+            Some(
+                std::fs::File::open(path_str)
+                    .map_err(|e| format!("Failed to open {path_str}: {e}"))?,
+            )
+        } else {
+            None
+        };
         let mut buf = vec![0u8; chunk_size];
         let mut file_bytes_written = 0u64;
 
@@ -490,12 +512,22 @@ pub(super) fn create_image(
             let read_size = checked_stream_read_size(remaining_for_file, chunk_size)?;
 
             use std::io::Read;
-            let bytes_read = reader.read(&mut buf[..read_size]).map_err(|e| {
-                format!(
-                    "Failed to read {} at byte {file_bytes_written}: {}",
-                    path_str, e
-                )
-            })?;
+            let bytes_read = if let Some(device) = media.as_mut() {
+                device.read(
+                    file_bytes_written,
+                    &mut buf[..read_size],
+                    &cancel_flag,
+                    |_| Ok(()),
+                )?
+            } else {
+                ordinary
+                    .as_mut()
+                    .ok_or("Missing acquisition source")?
+                    .read(&mut buf[..read_size])
+                    .map_err(|e| {
+                        format!("Failed to read {path_str} at byte {file_bytes_written}: {e}")
+                    })?
+            };
             if bytes_read == 0 {
                 validate_snapshot_byte_count(
                     "Raw export",
@@ -593,17 +625,17 @@ pub(super) fn create_image(
             }
         }
 
-        let metadata = reader
-            .get_ref()
-            .metadata()
-            .map_err(|e| format!("Cannot recheck {path_str}: {e}"))?;
-        if metadata.is_file() && metadata.len() != *file_size {
-            return Err(format!(
+        if let Some(file) = ordinary {
+            let metadata = file
+                .metadata()
+                .map_err(|e| format!("Cannot recheck {path_str}: {e}"))?;
+            if metadata.is_file() && metadata.len() != *file_size {
+                return Err(format!(
                 "Source size changed during acquisition: {path_str} (expected {file_size}, now {})",
                 metadata.len()
             ));
+            }
         }
-
         validate_snapshot_byte_count(
             "Raw export",
             Path::new(path_str),
@@ -631,6 +663,9 @@ pub(super) fn create_image(
         .map_err(|e| format!("Failed to sync segment {current_segment}: {e}"))?;
     drop(output_file);
     created_segments.disarm();
+    if let Some(device) = media.as_mut() {
+        device.finish()?;
+    }
 
     // Compute final hashes
     let md5_hex = md5_hasher.map(|h| hex::encode(h.finalize()));
@@ -771,6 +806,7 @@ mod tests {
             source_paths: vec!["source.bin".to_string()],
             output_path: "  ".to_string(),
             segment_size: None,
+            zero_fill_unreadable: false,
             verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
@@ -792,6 +828,7 @@ mod tests {
             source_paths: Vec::new(),
             output_path: "/tmp/case/image".to_string(),
             segment_size: None,
+            zero_fill_unreadable: false,
             verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
@@ -813,6 +850,7 @@ mod tests {
             source_paths: vec!["source.bin".to_string(); MAX_RAW_SOURCE_PATHS + 1],
             output_path: "/tmp/case/image".to_string(),
             segment_size: None,
+            zero_fill_unreadable: false,
             verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
@@ -834,6 +872,7 @@ mod tests {
             source_paths: vec!["source.bin".to_string(), " ".to_string()],
             output_path: "/tmp/case/image".to_string(),
             segment_size: None,
+            zero_fill_unreadable: false,
             verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,

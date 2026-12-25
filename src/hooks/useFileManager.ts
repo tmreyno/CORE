@@ -179,6 +179,7 @@ export function useFileManager() {
   };
   
   const updateFileStatus = (path: string, status: string, progress: number, error?: string, chunksProcessed?: number, chunksTotal?: number) => {
+    _pendingStatusUpdates.delete(path);
     const m = new Map(fileStatusMap());
     m.set(path, { status, progress, error, chunksProcessed, chunksTotal });
     setFileStatusMap(m);

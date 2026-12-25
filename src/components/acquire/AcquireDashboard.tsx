@@ -60,6 +60,7 @@ import type { DriveInfo } from "../../api/drives";
 import type { SystemStats } from "../../hooks";
 import type { DiscoveredFile, ContainerInfo } from "../../types";
 import { getTriageProfiles } from "../../api/triage";
+import { PhysicalDevicePicker, SectorRecovery, isPhysicalDevice } from "../export/PhysicalDevicePicker";
 import { DriveTreeBrowser } from "../export-panel/DriveTreeBrowser";
 import { RecentProjectsList } from "../RecentProjectsList";
 import {
@@ -322,6 +323,10 @@ const AcquireDashboard: Component<AcquireDashboardProps> = (props) => {
       const exists = prev.find((s) => s.path === path);
       if (exists) return prev.filter((s) => s.path !== path);
       const pref = prefConfig();
+      if (isPhysicalDevice(path)) {
+        pref.type = "physical";
+        pref.config = defaultConfig("physical");
+      }
       return [...prev, {
         path,
         label: basename(path),
@@ -779,6 +784,7 @@ const SelectionPhase: Component<SelectionPhaseProps> = (p) => {
         </button>
         <Show when={showDriveBrowser()}>
           <div class="max-h-[280px] overflow-y-auto">
+            <PhysicalDevicePicker onSelect={p.onSelectSource} />
             <DriveTreeBrowser
               onSelectSource={p.onSelectSource}
               selectedPaths={() => p.selectedPaths()}
@@ -904,6 +910,10 @@ const SelectionPhase: Component<SelectionPhaseProps> = (p) => {
                             <option value="4700">4.7 GB (DVD)</option>
                           </select>
                         </div>
+                      </Show>
+                      <Show when={src.type === "physical" && isPhysicalDevice(src.path)}>
+                        <SectorRecovery checked={src.config.zeroFillUnreadable === true}
+                          onChange={zeroFillUnreadable => p.onUpdateConfig(src.path, { zeroFillUnreadable })} />
                       </Show>
                       {/* Hash algorithms */}
                       <Show when={showHashToggles()}>

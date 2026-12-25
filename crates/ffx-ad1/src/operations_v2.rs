@@ -15,14 +15,13 @@
 //! - Lazy loading for tree navigation
 //! - Zlib decompression with proper chunk handling
 //! - Thread-safe segment access
-//! - LRU file data cache for repeated access
 //! - Session caching for repeated operations on same container
 //! - Parallel metadata processing using rayon
 
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
@@ -123,94 +122,6 @@ fn get_cached_session<P: AsRef<Path>>(path: P) -> Result<Arc<SessionV2>, Ad1Erro
 }
 
 // =============================================================================
-// File Data Cache (based on libad1_file_reader.c)
-// =============================================================================
-
-/// Cache size (number of files to cache)
-const CACHE_SIZE: usize = 32;
-
-/// Cache entry with reference counter
-#[derive(Clone)]
-struct CacheEntry {
-    data: Arc<Vec<u8>>,
-    counter: u32,
-}
-
-/// Global file data cache (LRU-style with reference counting like libad1)
-static FILE_CACHE: LazyLock<Mutex<FileDataCache>> =
-    LazyLock::new(|| Mutex::new(FileDataCache::new(CACHE_SIZE)));
-
-struct FileDataCache {
-    entries: HashMap<u64, CacheEntry>, // key = item offset
-    max_size: usize,
-}
-
-impl FileDataCache {
-    fn new(max_size: usize) -> Self {
-        Self {
-            entries: HashMap::with_capacity(max_size),
-            max_size,
-        }
-    }
-
-    /// Search cache for item (increments counter if found)
-    fn search(&mut self, item_offset: u64) -> Option<Arc<Vec<u8>>> {
-        // Decrement all counters (like libad1)
-        for entry in self.entries.values_mut() {
-            if entry.counter > 0 {
-                entry.counter -= 1;
-            }
-        }
-
-        // Remove entries with zero counter
-        self.entries.retain(|_, entry| entry.counter > 0);
-
-        // Search for item
-        if let Some(entry) = self.entries.get_mut(&item_offset) {
-            entry.counter += 2; // Boost counter on access
-            return Some(Arc::clone(&entry.data));
-        }
-
-        None
-    }
-
-    /// Add data to cache
-    fn cache(&mut self, item_offset: u64, data: Vec<u8>) -> Arc<Vec<u8>> {
-        // Evict if at capacity
-        if self.entries.len() >= self.max_size {
-            // Find entry with lowest counter
-            if let Some((&key, _)) = self.entries.iter().min_by_key(|(_, e)| e.counter) {
-                self.entries.remove(&key);
-            }
-        }
-
-        let data = Arc::new(data);
-        self.entries.insert(
-            item_offset,
-            CacheEntry {
-                data: Arc::clone(&data),
-                counter: 5, // Initial counter value (like libad1)
-            },
-        );
-        data
-    }
-
-    /// Clear entire cache
-    #[allow(dead_code)]
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-}
-
-/// Clear the file data cache (call when closing container)
-#[allow(dead_code)]
-pub fn clear_file_cache() {
-    if let Ok(mut cache) = FILE_CACHE.lock() {
-        cache.clear();
-    }
-}
-
-// =============================================================================
 // Container Status
 // =============================================================================
 
@@ -238,13 +149,35 @@ pub fn get_container_status<P: AsRef<Path>>(path: P) -> Result<ContainerStatus, 
     let session = get_cached_session(&path)?;
     let status = &session.segment_status;
 
+    // Presence alone does not establish that a fragment spans its declared range.
+    let truncated: Vec<_> = session
+        .segments
+        .iter()
+        .enumerate()
+        .filter_map(|(i, part)| {
+            let size = part.as_ref()?.size;
+            (size == 0 || (i + 1 < session.segments.len() && size < session.fragment_size))
+                .then_some(i + 1)
+        })
+        .collect();
+    let status_message = if truncated.is_empty() {
+        status.status_message()
+    } else if status.missing_segments.is_empty() {
+        format!("Incomplete image, truncated segments {truncated:?}")
+    } else {
+        format!(
+            "{}, truncated segments {truncated:?}",
+            status.status_message()
+        )
+    };
+
     Ok(ContainerStatus {
         path: path_str,
         expected_segments: status.expected_count,
         available_segments: status.available_count,
         missing_segments: status.missing_segments.clone(),
-        is_complete: status.is_complete(),
-        status_message: status.status_message(),
+        is_complete: status.is_complete() && truncated.is_empty(),
+        status_message,
     })
 }
 
@@ -896,7 +829,6 @@ pub fn read_file_data<P: AsRef<Path>>(path: P, item_addr: u64) -> Result<Vec<u8>
 }
 
 /// Decompress file data from zlib chunks (public for hash_v2 and extract_v2)
-/// Uses LRU cache for repeated access (like libad1's file cache)
 pub fn decompress_file_data(session: &SessionV2, item: &ItemHeader) -> Result<Vec<u8>, Ad1Error> {
     use flate2::read::ZlibDecoder;
     use std::io::Read;
@@ -913,14 +845,8 @@ pub fn decompress_file_data(session: &SessionV2, item: &ItemHeader) -> Result<Ve
         )));
     }
 
-    // Check cache first
-    if let Ok(mut cache) = FILE_CACHE.lock() {
-        if let Some(cached_data) = cache.search(item.offset) {
-            debug!("Cache hit for {} (offset 0x{:X})", item.name, item.offset);
-            return Ok((*cached_data).clone());
-        }
-    }
-
+    // Item addresses are local to one image. Read from this session even when
+    // another image (or an earlier version) used the exact same address.
     // Read chunk count
     let chunk_count = session.read_u64_at(item.zlib_metadata_addr)?;
 
@@ -970,12 +896,6 @@ pub fn decompress_file_data(session: &SessionV2, item: &ItemHeader) -> Result<Ve
     }
 
     ensure_decompressed_size(&item.name, decompressed.len(), expected_decompressed_size)?;
-
-    // Add to cache
-    if let Ok(mut cache) = FILE_CACHE.lock() {
-        cache.cache(item.offset, decompressed.clone());
-        debug!("Cached data for {} (offset 0x{:X})", item.name, item.offset);
-    }
 
     Ok(decompressed)
 }
@@ -1029,6 +949,48 @@ pub fn verify_item_hash<P: AsRef<Path>>(path: P, item_addr: u64) -> Result<bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_item_offsets_do_not_share_bytes_between_images() {
+        use flate2::{write::ZlibEncoder, Compression};
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, contents) in [("first.ad1", b"first"), ("other.ad1", b"other")] {
+            let mut compressed = ZlibEncoder::new(Vec::new(), Compression::fast());
+            compressed.write_all(contents).unwrap();
+            let payload = compressed.finish().unwrap();
+            // One segment, logical header at 512, item at 256 and chunk table at 384.
+            let mut image = vec![0u8; 512 + 408];
+            image[..15].copy_from_slice(b"ADSEGMENTEDFILE");
+            image[512..526].copy_from_slice(b"ADLOGICALIMAGE");
+            for (pos, value) in [
+                (24, 1u32),
+                (28, 1),
+                (34, 1),
+                (40, 512),
+                (528, 4),
+                (536, 65536),
+                (812, 1),
+            ] {
+                image[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            image[816] = b'x';
+            for (pos, value) in [
+                (548, 256u64),
+                (792, 384),
+                (800, contents.len() as u64),
+                (896, 1),
+                (904, 408),
+                (912, 408 + payload.len() as u64),
+            ] {
+                image[pos..pos + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            image.extend(payload);
+            let path = dir.path().join(name);
+            std::fs::write(&path, image).unwrap();
+            assert_eq!(read_file_data(&path, 256).unwrap(), contents);
+        }
+    }
 
     #[test]
     fn test_checked_zlib_chunk_table_entry_addr_valid() {

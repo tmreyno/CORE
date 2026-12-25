@@ -329,6 +329,7 @@ export function useExportState(options: UseExportStateOptions) {
     nativeExportTab: common.nativeExportTab,
     setNativeExportTab: common.setNativeExportTab,
     sources: common.sources,
+    addPhysicalDevice: (path: string) => common.addUniqueSources([path]),
     destination: common.destination,
     isProcessing: common.isProcessing,
     isAcquiring: common.isAcquiring,
@@ -416,6 +417,8 @@ export function useExportState(options: UseExportStateOptions) {
     setLzmaDecompressOutput: native.setLzmaDecompressOutput,
 
     // EWF state (from ewf)
+    ewfZeroFill: ewf.ewfZeroFill,
+    setEwfZeroFill: ewf.setEwfZeroFill,
     ewfVerifyAfterWrite: ewf.ewfVerifyAfterWrite,
     setEwfVerifyAfterWrite: ewf.setEwfVerifyAfterWrite,
     ewfFormat: ewf.ewfFormat,
@@ -532,6 +535,8 @@ export function useExportState(options: UseExportStateOptions) {
     setPhysicalFormat,
 
     // Raw disk image state (from raw)
+    rawZeroFill: raw.rawZeroFill,
+    setRawZeroFill: raw.setRawZeroFill,
     rawVerifyAfterWrite: raw.rawVerifyAfterWrite,
     setRawVerifyAfterWrite: raw.setRawVerifyAfterWrite,
     rawComputeMd5: raw.rawComputeMd5,

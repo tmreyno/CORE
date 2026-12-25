@@ -14,6 +14,7 @@ import { isTauri } from "../utils/platform";
 
 export interface RawExportOptions {
   verifyAfterWrite?: boolean;
+  zeroFillUnreadable?: boolean;
   sourcePaths: string[];
   outputPath: string;
   segmentSize?: number;

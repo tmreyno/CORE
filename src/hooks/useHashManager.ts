@@ -49,6 +49,11 @@ export function useHashManager(fileManager: FileManager) {
   });
 
   // ── Sub-module: Hash Computation (single / batch / all) ────────────────
+  // Metadata reads and progress events can replace the row status. Keep the
+  // last verification failure available to the report until retry or close.
+  const [verificationErrors, setVerificationErrors] = createSignal(
+    new Map<string, { status: "error"; error: string }>(),
+  );
   const computation = useHashComputation({
     // FileManager deps
     discoveredFiles: fileManager.discoveredFiles,
@@ -58,7 +63,16 @@ export function useHashManager(fileManager: FileManager) {
     setWorking: fileManager.setWorking,
     setOk: fileManager.setOk,
     setError: fileManager.setError,
-    updateFileStatus: fileManager.updateFileStatus,
+    updateFileStatus: (path, status, progress, error, ...chunks) => {
+      const failed = status === "error" && error;
+      if (failed || verificationErrors().has(path)) {
+        const next = new Map(verificationErrors());
+        if (failed) next.set(path, { status: "error", error: failed });
+        else next.delete(path);
+        setVerificationErrors(next);
+      }
+      fileManager.updateFileStatus(path, status, progress, error, ...chunks);
+    },
     updateFileStatusThrottled: fileManager.updateFileStatusThrottled,
     loadFileInfo: fileManager.loadFileInfo,
 
@@ -73,6 +87,7 @@ export function useHashManager(fileManager: FileManager) {
   // ── clearAll (needs algorithm reset + history clear) ───────────────────
   const clearAll = () => {
     history.clearAll();
+    setVerificationErrors(new Map());
     setSelectedHashAlgorithm(HASH_ALGORITHMS.SHA256);
     log.debug(" Cleared all state");
   };
@@ -81,6 +96,7 @@ export function useHashManager(fileManager: FileManager) {
 
   return {
     // State
+    verificationErrors,
     selectedHashAlgorithm,
     setSelectedHashAlgorithm,
     fileHashMap: history.fileHashMap,

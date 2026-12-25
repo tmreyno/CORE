@@ -67,6 +67,9 @@ pub struct EwfExportResult {
 pub struct EwfExportOptions {
     /// Reopen the closed image and compare its SHA-256 with the source stream (default true).
     pub verify_after_write: Option<bool>,
+    /// Explicit salvage only. A filled image never qualifies for verified success.
+    #[serde(default)]
+    pub zero_fill_unreadable: bool,
     /// Source files to include in the E01
     pub source_paths: Vec<String>,
     /// Output path (base name, extension added automatically)

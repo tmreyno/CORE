@@ -126,6 +126,11 @@ pub fn check_segments(
             }
             let size = len - 76;
             match name {
+                b"error2" => {
+                    return Err(invalid(
+                        "acquisition error table present, source fidelity cannot be verified",
+                    ))
+                }
                 b"sectors" => sectors_end = Some(next),
                 b"table" | b"table2" => {
                     let mut table = [0; 24];

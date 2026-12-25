@@ -100,7 +100,9 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     const notes = [
       getSegmentLabel(group, info),
       info?.ad1?.missing_segments?.length ? `Missing segments: ${info.ad1.missing_segments.join(", ")}` : undefined,
-      status?.status === "error" && status.error ? `Evidence warning — ${status.error}` : undefined,
+      status?.status === "error" && status.error
+        ? `Evidence warning — ${status.error}`
+        : includeHashes && !hashInfo ? "No computed hash available" : undefined,
     ].filter(Boolean);
 
     const ewfInfo = info?.e01 || info?.l01;

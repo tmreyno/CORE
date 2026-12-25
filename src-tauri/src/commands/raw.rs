@@ -22,6 +22,7 @@ pub async fn raw_verify(
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     info!(path = %inputPath, algorithm = %algorithm, "Starting Raw verification");
+    super::physical_media::check_evidence(&inputPath)?;
     let start = Instant::now();
     let path_for_closure = inputPath.clone();
     let path_for_log = inputPath.clone();

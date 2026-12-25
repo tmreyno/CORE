@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { buildForensicReport } from "../reportBuilder";
+import { groupEvidenceFiles } from "../evidenceUtils";
 import type { ReportBuilderParams } from "../reportBuilder";
 import type { TimelineEvent } from "../../../types";
 import type { ProjectDbReportEvidence } from "../../../../../report/api";
@@ -55,6 +56,36 @@ function makeMinimalParams(
 }
 
 describe("buildForensicReport", () => {
+  it("keeps same-name images separate and reports a failed read without a digest", () => {
+    const disk = {
+      path: "/case/image.E01", filename: "image.E01", container_type: "E01",
+      segment_count: 4, total_segment_size: 840000000, size: 840000000,
+    };
+    const logical = {
+      path: "/case/image.ad1", filename: "image.ad1", container_type: "AD1",
+      segment_count: 5, total_segment_size: 1074000000, size: 1074000000,
+    };
+    const report = buildForensicReport(makeMinimalParams({
+      groupedEvidence: () => groupEvidenceFiles([disk, logical]),
+      selectedEvidence: () => new Set([disk.path, logical.path]),
+      fileStatusMap: new Map([[disk.path, { status: "error", error: "Missing segment 3" }]]),
+      fileHashMap: new Map([[logical.path, {
+        algorithm: "MD5", hash: "b".repeat(32), verified: false, computedAt: "2026-01-01T00:00:00Z",
+      }]]),
+    }));
+    expect(report.evidence_items).toHaveLength(2);
+    expect(report.evidence_items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        description: disk.filename, capacity: "840000000",
+        notes: "4 segments. Evidence warning — Missing segment 3",
+      }),
+      expect.objectContaining({ description: logical.filename, notes: "5 segments" }),
+    ]));
+    expect(report.hash_records).toEqual([
+      expect.objectContaining({ item_reference: logical.filename, verified: false }),
+    ]);
+  });
+
   it("reports only selected hashes and preserves unknown verification", () => {
     const file = { path: "/case/disk.E01", filename: "disk.E01", size: 52, container_type: "E01" };
     const digest = { algorithm: "MD5", hash: "a".repeat(32), verified: null, computedAt: "2025-01-15T10:00:00Z" };

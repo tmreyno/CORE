@@ -61,6 +61,7 @@ export interface AcquisitionTaskConfig {
   hashMd5?: boolean;
   hashSha1?: boolean;
   hashSha256?: boolean;
+  zeroFillUnreadable?: boolean;
 
   // Triage-specific
   triageCategories?: string[];

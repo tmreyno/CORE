@@ -507,6 +507,19 @@ extern "C" {
     // Segment file info (modern libewf 20251220+)
     // =========================================================================
 
+    pub fn libewf_handle_append_acquiry_error(
+        handle: *mut libewf_handle_t,
+        start_sector: u64,
+        number_of_sectors: u64,
+        error: *mut *mut libewf_error_t,
+    ) -> c_int;
+
+    pub fn libewf_handle_get_number_of_acquiry_errors(
+        handle: *mut libewf_handle_t,
+        count: *mut u32,
+        error: *mut *mut libewf_error_t,
+    ) -> c_int;
+
     pub fn libewf_handle_get_number_of_checksum_errors(
         handle: *mut libewf_handle_t,
         count: *mut u32,

@@ -698,6 +698,7 @@ fn hash_batch_file(
     algorithm: &str,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<String, String> {
+    super::physical_media::check_evidence(path)?;
     let scope = batch_hash_cache_scope_for_path(container_type, path);
     if let Some(cached) = scope
         .as_deref()

@@ -73,6 +73,8 @@ int libewf_data_chunk_free(libewf_data_chunk_t** c, libewf_error_t** e) { return
 
 int libewf_handle_get_offset(libewf_handle_t* h, int64_t* o, libewf_error_t** e) { return -1; }
 
+int libewf_handle_append_acquiry_error(libewf_handle_t* h, uint64_t l, uint64_t n, libewf_error_t** e) { return -1; }
+int libewf_handle_get_number_of_acquiry_errors(libewf_handle_t* h, uint32_t* n, libewf_error_t** e) { return -1; }
 int libewf_handle_get_number_of_checksum_errors(libewf_handle_t* h, uint32_t* n, libewf_error_t** e) { return -1; }
 int libewf_handle_segment_files_corrupted(libewf_handle_t* h, libewf_error_t** e) { return -1; }
 int libewf_handle_segment_files_encrypted(libewf_handle_t* h, libewf_error_t** e) { return -1; }

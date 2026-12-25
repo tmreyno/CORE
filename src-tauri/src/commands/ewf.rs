@@ -21,6 +21,7 @@ pub(super) fn verify_ewf_media(
     algorithm: &str,
     progress_cb: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
+    super::physical_media::check_evidence(path)?;
     if !libewf_ffi::is_available() {
         if path.to_ascii_lowercase().ends_with(".e01") {
             return verify_rust_e01(path, algorithm, progress_cb);

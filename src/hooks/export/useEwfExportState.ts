@@ -8,7 +8,7 @@
  * useEwfExportState — E01/EWF physical image creation state and handler.
  */
 
-import { createSignal } from "solid-js";
+import { createEffect, createSignal, on } from "solid-js";
 import { createE01Image, buildEwfExportOptions } from "../../api/ewfExport";
 import { formatBytes } from "../../api/archiveCreate";
 import { getErrorMessage } from "../../utils/errorUtils";
@@ -41,6 +41,8 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
   const { toast, common } = options;
 
   // === EWF/E01 Export State ===
+  const [ewfZeroFill, setEwfZeroFill] = createSignal(false);
+  createEffect(on(common.sources, () => setEwfZeroFill(false), { defer: true }));
   const [ewfVerifyAfterWrite, setEwfVerifyAfterWrite] = createSignal(true);
   const [ewfFormat, setEwfFormat] = createSignal("e01");
   const [ewfCompression, setEwfCompression] = createSignal("none");
@@ -95,6 +97,7 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
         computeMd5: ewfComputeMd5(),
         computeSha1: ewfComputeSha1(),
         segmentSize: ewfSegmentSize(),
+        zeroFillUnreadable: ewfFormat() !== "ftk" && ewfZeroFill(),
         verifyAfterWrite: ewfVerifyAfterWrite(),
       }),
     };
@@ -115,6 +118,7 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
         computeSha1: ewfComputeSha1(),
       });
 
+      ewfOptions.zeroFillUnreadable = ewfFormat() !== "ftk" && ewfZeroFill();
       ewfOptions.verifyAfterWrite = ewfVerifyAfterWrite();
       if (ewfSegmentSize() > 0) {
         ewfOptions.segmentSize = ewfSegmentSize() * 1024 * 1024;
@@ -215,6 +219,7 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
         error: getErrorMessage(error),
       });
     } finally {
+      setEwfZeroFill(false);
       common.setIsAcquiring(false);
       common.clearAllSources();
       setEwfImageName("evidence");
@@ -245,6 +250,7 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
 
   return {
     // EWF state
+    ewfZeroFill, setEwfZeroFill,
     ewfVerifyAfterWrite,
     setEwfVerifyAfterWrite,
     ewfFormat,

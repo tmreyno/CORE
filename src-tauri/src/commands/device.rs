@@ -172,12 +172,16 @@ pub fn check_privilege() -> PrivilegeInfo {
 #[tauri::command]
 pub fn get_device_size(device_path: String) -> Result<u64, String> {
     info!("Getting device size for: {}", device_path);
-    device_size_impl(&device_path)
+    let file = std::fs::File::open(&device_path)
+        .map_err(|e| format!("Cannot open device {device_path}: {e}"))?;
+    device_geometry(&file, &device_path).map(|(size, _)| size)
 }
 
 #[cfg(target_os = "macos")]
-fn device_size_impl(device_path: &str) -> Result<u64, String> {
-    use std::fs::File;
+pub(super) fn device_geometry(
+    file: &std::fs::File,
+    device_path: &str,
+) -> Result<(u64, u32), String> {
     use std::os::unix::io::AsRawFd;
 
     // ioctl request codes for macOS disk block count and block size
@@ -186,17 +190,6 @@ fn device_size_impl(device_path: &str) -> Result<u64, String> {
     //   DKIOCGETBLOCKSIZE  = _IOR('d', 24, uint32_t) = 0x40046418
     const DKIOCGETBLOCKCOUNT: libc::c_ulong = 0x40086419;
     const DKIOCGETBLOCKSIZE: libc::c_ulong = 0x40046418;
-
-    // Prefer /dev/rdisk (raw, character device) for block-level queries
-    let raw_path = if device_path.contains("/dev/disk") {
-        device_path.replace("/dev/disk", "/dev/rdisk")
-    } else {
-        device_path.to_string()
-    };
-
-    let file = File::open(&raw_path)
-        .or_else(|_| File::open(device_path))
-        .map_err(|e| format!("Cannot open device {}: {}", device_path, e))?;
 
     let fd = file.as_raw_fd();
 
@@ -221,24 +214,25 @@ fn device_size_impl(device_path: &str) -> Result<u64, String> {
         }
     }
 
-    let total_bytes = block_count * block_size as u64;
+    let total_bytes = block_count
+        .checked_mul(block_size as u64)
+        .ok_or("Device size overflow")?;
     info!(
         "Device {} size: {} bytes ({} blocks × {} byte/block)",
         device_path, total_bytes, block_count, block_size
     );
-    Ok(total_bytes)
+    Ok((total_bytes, block_size))
 }
 
 #[cfg(target_os = "linux")]
-fn device_size_impl(device_path: &str) -> Result<u64, String> {
-    use std::fs::File;
+pub(super) fn device_geometry(
+    file: &std::fs::File,
+    device_path: &str,
+) -> Result<(u64, u32), String> {
     use std::os::unix::io::AsRawFd;
 
     // BLKGETSIZE64 = _IOR(0x12, 114, sizeof(u64)) = 0x80081272
     const BLKGETSIZE64: libc::c_ulong = 0x80081272;
-
-    let file = File::open(device_path)
-        .map_err(|e| format!("Cannot open device {}: {}", device_path, e))?;
 
     let fd = file.as_raw_fd();
     let mut size: u64 = 0;
@@ -255,12 +249,22 @@ fn device_size_impl(device_path: &str) -> Result<u64, String> {
     }
 
     info!("Device {} size: {} bytes", device_path, size);
-    Ok(size)
+    let mut sector = 0u32;
+    // BLKSSZGET returns the logical block size.
+    if unsafe { libc::ioctl(fd, 0x1268, &mut sector) } != 0 {
+        return Err(format!(
+            "Cannot read logical sector size: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok((size, sector))
 }
 
 #[cfg(target_os = "windows")]
-fn device_size_impl(device_path: &str) -> Result<u64, String> {
-    use std::fs::File;
+pub(super) fn device_geometry(
+    file: &std::fs::File,
+    device_path: &str,
+) -> Result<(u64, u32), String> {
     use std::os::windows::io::AsRawHandle;
 
     // IOCTL_DISK_GET_LENGTH_INFO = CTL_CODE(IOCTL_DISK_BASE, 0x0017, METHOD_BUFFERED, FILE_READ_ACCESS)
@@ -272,9 +276,6 @@ fn device_size_impl(device_path: &str) -> Result<u64, String> {
     struct GetLengthInformation {
         length: i64,
     }
-
-    let file = File::open(device_path)
-        .map_err(|e| format!("Cannot open device {}: {}", device_path, e))?;
 
     let handle = file.as_raw_handle();
     let mut length_info = GetLengthInformation { length: 0 };
@@ -302,13 +303,39 @@ fn device_size_impl(device_path: &str) -> Result<u64, String> {
         ));
     }
 
+    if bytes_returned != 8 || length_info.length <= 0 {
+        return Err("Invalid device length".into());
+    }
     let size = length_info.length as u64;
     info!("Device {} size: {} bytes", device_path, size);
-    Ok(size)
+    // IOCTL_DISK_GET_DRIVE_GEOMETRY returns DISK_GEOMETRY, ending in BytesPerSector.
+    let mut geometry = [0u32; 6];
+    let ok = unsafe {
+        windows_sys::Win32::System::IO::DeviceIoControl(
+            handle,
+            0x70000,
+            std::ptr::null(),
+            0,
+            geometry.as_mut_ptr().cast(),
+            24,
+            &mut bytes_returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 || bytes_returned != 24 {
+        return Err(format!(
+            "Cannot read drive geometry: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok((size, geometry[5]))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn device_size_impl(device_path: &str) -> Result<u64, String> {
+pub(super) fn device_geometry(
+    file: &std::fs::File,
+    device_path: &str,
+) -> Result<(u64, u32), String> {
     Err(format!(
         "Device size detection is not supported on this platform. Device: {}",
         device_path
@@ -837,7 +864,9 @@ fn list_physical_disks_impl() -> Result<Vec<PhysicalDisk>, String> {
         };
 
         // Try to get size
-        let size_bytes = device_size_impl(&device_path).unwrap_or(0);
+        let size_bytes = device_geometry(&file, &device_path)
+            .map(|g| g.0)
+            .unwrap_or(0);
         drop(file);
 
         if size_bytes == 0 {
@@ -975,26 +1004,22 @@ pub async fn read_raw_device(
             .to_string());
     }
 
-    // Get device size first
-    let total_bytes = device_size_impl(&device_path)?;
-    if total_bytes == 0 {
-        return Err(format!("Device {} reports zero size", device_path));
-    }
-
     // spawn_blocking for the heavy I/O
     let window_clone = window.clone();
     let device = device_path.clone();
     let output = output_path.clone();
 
     tokio::task::spawn_blocking(move || {
-        let mut source = std::fs::File::open(&device).map_err(|e| {
-            format!(
-                "Cannot open device {}: {}. Ensure you have root/admin privileges.",
-                device, e
-            )
-        })?;
-
-        let mut dest = std::fs::File::create(&output)
+        let mut source =
+            super::physical_media::Media::probe(std::slice::from_ref(&device), &output, false)?
+                .ok_or("Expected a physical device")?;
+        let total_bytes = source.size;
+        let pending = super::post_acquisition::PendingImage::begin(
+            &output,
+            output.clone().into(),
+            total_bytes,
+        )?;
+        let mut dest = std::fs::File::create_new(&output)
             .map_err(|e| format!("Cannot create output file {}: {}", output, e))?;
 
         const CHUNK_SIZE: usize = 1024 * 1024; // 1 MB chunks
@@ -1008,7 +1033,7 @@ pub async fn read_raw_device(
             CHUNK_SIZE,
             |bytes_read_total| {
                 // Emit progress at 0.5% granularity
-                let percent = (bytes_read_total as f64 / total_bytes as f64 * 100.0).min(100.0);
+                let percent = (bytes_read_total as f64 / total_bytes as f64 * 99.0).min(99.0);
                 if percent - last_percent >= 0.5 || bytes_read_total >= total_bytes {
                     let _ = window_clone.emit(
                         "device-read-progress",
@@ -1024,7 +1049,19 @@ pub async fn read_raw_device(
             },
         )?;
 
-        dest.flush().map_err(|e| format!("Flush error: {}", e))?;
+        dest.sync_all().map_err(|e| format!("Sync error: {e}"))?;
+        drop(dest);
+        source.finish()?;
+        pending.finish()?;
+        let _ = window_clone.emit(
+            "device-read-progress",
+            DeviceReadProgress {
+                device_path: device.clone(),
+                bytes_read: total_bytes,
+                total_bytes,
+                percent: 100.0,
+            },
+        );
 
         info!(
             "Raw device read complete: {} bytes from {}",

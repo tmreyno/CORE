@@ -460,3 +460,46 @@ fn incomplete_media_cannot_be_finalized() {
     writer.write_all(&[2; 32768]).unwrap();
     writer.finalize().unwrap();
 }
+
+#[test]
+fn acquisition_errors_survive_buffer_boundaries() {
+    use libewf_ffi::EwfReader;
+    let dir = TempDir::new().unwrap();
+    for format in [
+        EwfFormat::Encase5,
+        EwfFormat::Encase6,
+        EwfFormat::Encase7,
+        EwfFormat::V2Encase7,
+        EwfFormat::FtkImager,
+    ] {
+        for sector in [512, 4096] {
+            let path = dir.path().join(format!("{format:?}-{sector}"));
+            let config = EwfWriterConfig {
+                format,
+                bytes_per_sector: sector,
+                media_size: Some(128 * u64::from(sector)),
+                ..Default::default()
+            };
+            let mut writer = EwfWriter::create(&path, config).unwrap();
+            if format == EwfFormat::FtkImager {
+                assert!(writer.record_unreadable_sector(0).is_err());
+                continue;
+            }
+            let data = vec![0; 64 * sector as usize];
+            for lba in [0, 1, 63] {
+                writer.record_unreadable_sector(lba).unwrap();
+            }
+            writer.write_all(&data).unwrap();
+            for lba in [64, 127] {
+                writer.record_unreadable_sector(lba).unwrap();
+            }
+            writer.write_all(&data).unwrap();
+            writer.close().unwrap();
+            let reader =
+                EwfReader::open(path.with_extension(format.extension().trim_start_matches('.')))
+                    .unwrap();
+            assert_eq!(reader.acquisition_error_ranges().unwrap(), 3);
+            assert!(reader.verify_media_hash("sha256", |_, _| {}).is_err());
+        }
+    }
+}

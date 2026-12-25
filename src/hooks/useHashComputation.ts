@@ -652,14 +652,14 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     // ── Throttled progress UI updates ──────────────────────────────────
     // Buffer per-file progress events and flush to the UI at most every 200ms.
     // This avoids creating a new Map per event when many files hash in parallel.
-    const pendingProgress = new Map<string, { percent: number; chunksProcessed?: number; chunksTotal?: number }>();
+    const pendingProgress = new Map<string, number>();
     let progressFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
     const flushProgress = () => {
       progressFlushTimer = null;
       if (pendingProgress.size === 0) return;
-      for (const [p, info] of pendingProgress) {
-        updateFileStatusThrottled(p, "hashing", info.percent, undefined, info.chunksProcessed, info.chunksTotal);
+      for (const [p, percent] of pendingProgress) {
+        updateFileStatusThrottled(p, "hashing", percent);
       }
       pendingProgress.clear();
     };
@@ -689,8 +689,6 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         percent,
         filesCompleted: _fc,
         filesTotal: _ft,
-        chunksProcessed,
-        chunksTotal,
         hash,
         algorithm,
         error,
@@ -700,7 +698,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       if (status === "completed" || status === "error") pendingProgress.delete(path);
       if (status === "progress" || status === "started") {
         // Buffer progress events for batched UI update
-        pendingProgress.set(path, { percent, chunksProcessed, chunksTotal });
+        pendingProgress.set(path, percent);
         activeFilePercents.set(path, percent);
         scheduleProgressFlush();
         updateBatch(batchId, { percent: computeOverallPercent() });
@@ -747,11 +745,9 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         });
       }
 
-      // Show decompression progress in status if available — throttled to avoid flooding
-      if (chunksProcessed !== undefined && chunksTotal !== undefined && chunksTotal > 0) {
-        throttledSetWorking(`# ${completedCount}/${files.length} files | ${chunksProcessed.toLocaleString()}/${chunksTotal.toLocaleString()} chunks`);
-      } else if (status === "progress" || status === "started") {
-        throttledSetWorking(`# Hashing ${completedCount}/${files.length} files`);
+      // Different readers report bytes or chunks. Percent is consistent across both.
+      if (status === "progress" || status === "started") {
+        throttledSetWorking(`Hashing ${getBasename(path)} · ${Math.floor(percent)}% · ${completedCount}/${files.length} finished`);
       }
     });
 
@@ -826,7 +822,16 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       }
 
       if (failedCountFinal > 0) {
-        setError([statusMsg, ...failures.slice(0, 3)].join(" • "));
+        const unavailable = invalid.size;
+        const mismatched = failedCountFinal - unavailable;
+        const summary = [
+          `Checked ${files.length} files`, `${verifiedCountFinal} verified`,
+          mismatched ? `${mismatched} mismatched` : "",
+          unavailable ? `${unavailable} could not be hashed` : "",
+          noStoredCount ? `${noStoredCount} without reference` : "",
+          repeatMatchCountFinal ? `${repeatMatchCountFinal} repeat matches` : "",
+        ].filter(Boolean).join(" • ");
+        setError([summary, ...failures.slice(0, 4)].join(" • "));
       } else {
         setOk(statusMsg);
       }
