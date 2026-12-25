@@ -30,19 +30,19 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use crate::common::hash_cache::{HashCache, GLOBAL_HASH_CACHE};
-//!
-//! // Check cache before computing
-//! let cache_key = HashCache::make_key("/path/to/file.e01", "sha256")?;
-//!
-//! if let Some(cached) = GLOBAL_HASH_CACHE.get(&cache_key) {
-//!     println!("Cache hit: {}", cached.hash);
-//! } else {
-//!     // Compute hash...
-//!     let hash = compute_expensive_hash(path);
-//!     GLOBAL_HASH_CACHE.insert(cache_key, hash);
-//! }
+//! ```rust
+//! use ffx_common::hash_cache::HashCache;
+//! use ffx_common::hash::hash_file;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let file = dir.path().join("sample.bin");
+//! # std::fs::write(&file, b"abc").unwrap();
+//! # let path = file.to_str().unwrap();
+//! let cache = HashCache::new(10);
+//! let key = HashCache::make_key(path, "sha256").unwrap();
+//! assert!(cache.get(&key).is_none());
+//! let hash = hash_file(&file, "sha256").unwrap();
+//! cache.insert(key.clone(), hash.clone());
+//! assert_eq!(cache.get(&key), Some(hash));
 //! ```
 
 use parking_lot::RwLock;
@@ -390,11 +390,15 @@ pub fn cache_hash_scoped(path: &str, algorithm: &str, scope: &str, hash: String)
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// let hash = get_or_compute_hash("/path/to/image.e01", "sha256", || {
-///     // Expensive hash computation
-///     compute_hash_slowly(path)
-/// })?;
+/// ```rust
+/// use ffx_common::{hash_cache::get_or_compute_hash, hash::hash_file};
+/// # let dir = tempfile::tempdir().unwrap();
+/// # let file = dir.path().join("sample.bin");
+/// # std::fs::write(&file, b"abc").unwrap();
+/// # let path = file.to_str().unwrap();
+/// let hash = get_or_compute_hash(path, "sha256", || hash_file(&file, "sha256").ok());
+/// assert!(hash.is_some());
+/// assert_eq!(get_or_compute_hash(path, "sha256", || panic!("cache miss")), hash);
 /// ```
 pub fn get_or_compute_hash<F>(path: &str, algorithm: &str, compute: F) -> Option<String>
 where

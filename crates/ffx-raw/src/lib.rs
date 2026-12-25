@@ -39,15 +39,17 @@
 //!
 //! The `RawHandle` provides a virtual file-like interface over segmented images:
 //!
-//! ```rust,ignore
-//! let mut handle = RawHandle::open("/evidence/disk.001")?;
-//!
-//! // Read seamlessly across segment boundaries
-//! let mut buf = vec![0u8; 1024];
-//! let bytes_read = handle.read(&mut buf)?;
-//!
-//! // Total size spans all segments
-//! let total_size = handle.total_size();
+//! ```rust
+//! use ffx_raw::RawHandle;
+//! let dir = tempfile::tempdir().unwrap();
+//! let first = dir.path().join("disk.001");
+//! std::fs::write(&first, [1; 512]).unwrap();
+//! std::fs::write(dir.path().join("disk.002"), [2; 512]).unwrap();
+//! let mut handle = RawHandle::open(first.to_str().unwrap()).unwrap();
+//! let mut buf = [0u8; 1024];
+//! assert_eq!(handle.total_size(), 1024);
+//! assert_eq!(handle.read(&mut buf).unwrap(), buf.len());
+//! assert_eq!(&buf[511..513], &[1, 2]);
 //! ```
 //!
 //! ## Hash Verification
@@ -61,12 +63,16 @@
 //! | SHA-256   | Pipelined: async I/O → hasher thread        |
 //! | MD5       | Pipelined I/O (legacy, not recommended)     |
 //!
-//! ```rust,ignore
-//! // Verify with progress callback
-//! raw::verify_with_progress("/evidence/disk.001", "sha256", |current, total| {
-//!     let percent = (current as f64 / total as f64) * 100.0;
-//!     println!("Progress: {:.1}%", percent);
-//! })?;
+//! ```rust
+//! use ffx_raw::verify_with_progress;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let file = dir.path().join("disk.raw");
+//! # std::fs::write(&file, b"abc").unwrap();
+//! # let path = file.to_str().unwrap();
+//! let hash = verify_with_progress(path, "sha256", |done, total| {
+//!     assert!(done <= total);
+//! }).unwrap();
+//! assert_eq!(hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 //! ```
 //!
 //! ## Forensic Notes

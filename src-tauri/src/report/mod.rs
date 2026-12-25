@@ -41,18 +41,16 @@
 //!
 //! # Usage
 //!
-//! ```rust,ignore
-//! use report::{ForensicReport, ReportGenerator, OutputFormat};
-//!
+//! ```rust
+//! use ffx_check_lib::report::{ForensicReport, ReportGenerator, OutputFormat};
+//! # let dir = tempfile::tempdir().unwrap();
 //! let report = ForensicReport::builder()
 //!     .case_number("2026-001")
-//!     .examiner("John Doe")
-//!     .add_evidence(evidence_item)
-//!     .add_finding(finding)
-//!     .build()?;
-//!
-//! let generator = ReportGenerator::new();
-//! generator.generate(&report, OutputFormat::Pdf, "output/report.pdf")?;
+//!     .examiner_name("Example Examiner")
+//!     .build().unwrap();
+//! let output = dir.path().join("report.pdf");
+//! ReportGenerator::new().unwrap().generate(&report, OutputFormat::Pdf, &output).unwrap();
+//! assert!(std::fs::read(output).unwrap().starts_with(b"%PDF"));
 //! ```
 
 pub mod commands;

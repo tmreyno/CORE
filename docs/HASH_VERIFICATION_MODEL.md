@@ -18,9 +18,25 @@ CORE hashes the bytes read during acquisition. After the writer finishes and clo
 
 Interactive EWF and raw exports allow an explicit skip. Queued acquisitions request verification. A write-time digest by itself does not establish successful readback. This check covers the acquired bytes. It cannot establish source stability during acquisition, power-loss durability, complete metadata fidelity or compatibility with another reader.
 
-### Reproduce the local media sample test
+### Verification tests
 
-Set `CORE_AUDIT_E01` to the first segment of a readable local image with at least 4 MiB of media. Run `cargo test --locked -p core-ffx --lib -- --ignored round_trip_decoded_fixture_sample`. The tests use temporary directories and compare an independent SHA-256 of the first 4 MiB of decoded media against E01, Ex01 with Deflate and BZIP2, and split raw output.
+Run `cargo test --locked --workspace --no-fail-fast -- --test-threads=1` for the standard Windows, Linux and macOS suite. It includes the Rust documentation examples and five tests that generate temporary evidence and project files. CI needs no case data.
+
+| Test area | Default fixture | Optional local override |
+| --- | --- | --- |
+| EWF and split RAW export | First 4 MiB of a generated E01, checked against the original RAW bytes | `CORE_AUDIT_E01` points to the first segment of a readable image with at least 4 MiB of media |
+| Filesystem listing and reading | A FAT partition containing a known file, encoded as RAW and E01 | `CORE_FFX_SEED_VFS_IMAGE_PATHS` lists E01 or RAW image paths |
+| Project loading and database migration | A version 2 CFFX project with a SHA-256 history record | `CORE_FFX_SEED_CFFX_PATHS` lists CFFX files |
+
+Use the platform path separator for lists (`:` on Unix or `;` on Windows). Run `cargo test --locked -p core-ffx --lib round_trip_decoded_fixture_sample` to check just the export comparisons, including Ex01 with Deflate and BZIP2.
+
+Three tests require special handling and still appear as ignored in the standard test counts.
+
+- `crash_recovery` launches `crash_worker` in a child process on every platform. The parent checks the deliberate exit code, retained image and database state.
+- `bash .github/scripts/storage-tests.sh` runs `disk_full` on a fresh 32 MiB volume on Linux and macOS. The Linux step uses sudo to mount and unmount a private tmpfs.
+- On macOS the same script also runs `readonly_device_round_trip` against a newly attached, read-only 16 MiB disk and compares both output hashes with the backing file.
+
+Use the script for these storage checks. It creates and detaches its own test devices. Running every ignored test together would also invoke the crash worker outside its parent.
 
 ## Table of Contents
 

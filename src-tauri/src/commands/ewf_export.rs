@@ -1034,12 +1034,8 @@ mod readback_tests {
     }
 
     #[test]
-    #[ignore = "requires CORE_AUDIT_E01 pointing to a local E01 fixture"]
     fn round_trip_decoded_fixture_sample() {
-        let reader =
-            libewf_ffi::EwfReader::open(std::env::var_os("CORE_AUDIT_E01").unwrap()).unwrap();
-        let mut data = vec![0; 4 * 1024 * 1024];
-        assert_eq!(reader.read_at(0, &mut data).unwrap(), data.len());
+        let data = crate::test_fixtures::decoded_sample();
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("output");
         std::fs::create_dir(&out).unwrap();

@@ -21,17 +21,21 @@
 //! - Path traversal prevention
 //!
 //! ### Usage
-//! ```rust,ignore
-//! use crate::archive::vfs::ArchiveVfs;
+//! ```rust
+//! use ffx_archive::vfs::ArchiveVfs;
 //! use ffx_common::vfs::VirtualFileSystem;
-//!
-//! let vfs = ArchiveVfs::open("/path/to/archive.zip")?;
-//!
-//! // List root directory
-//! let entries = vfs.readdir("/")?;
-//!
-//! // Read a file
-//! let data = vfs.read("/Documents/file.txt", 0, 1024)?;
+//! # use std::io::Write;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let path = dir.path().join("sample.zip");
+//! # let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+//! # zip.start_file("sample.log", zip::write::SimpleFileOptions::default()).unwrap();
+//! # zip.write_all(b"hello").unwrap();
+//! # drop(zip.finish().unwrap());
+//! # let path = path.to_str().unwrap();
+//! let vfs = ArchiveVfs::open(path).unwrap();
+//! let files = vfs.readdir("/").unwrap();
+//! assert!(files.iter().any(|entry| entry.name == "sample.log"));
+//! assert_eq!(vfs.read("/sample.log", 0, 5).unwrap(), b"hello");
 //! ```
 
 use std::fs::File;

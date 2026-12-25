@@ -24,14 +24,16 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use crate::common::segment_hash::hash_segment_with_progress;
-//!
-//! let hash = hash_segment_with_progress(
-//!     "/path/to/segment.E01",
-//!     "sha256",
-//!     |current, total| println!("{}/{}", current, total)
-//! )?;
+//! ```rust
+//! use ffx_common::segment_hash::hash_segment_with_progress;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let file = dir.path().join("sample.bin");
+//! # std::fs::write(&file, b"abc").unwrap();
+//! # let path = file.to_str().unwrap();
+//! let hash = hash_segment_with_progress(path, "sha256", |done, total| {
+//!     assert!(done <= total);
+//! }).unwrap();
+//! assert_eq!(hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 //! ```
 
 use memmap2::Mmap;

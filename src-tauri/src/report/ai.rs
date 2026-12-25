@@ -24,18 +24,17 @@
 //! ```
 //!
 //! Then use the AI assistant:
-//! ```rust,ignore
-//! use report::ai::{AiAssistant, AiProvider};
-//!
+//! ```rust
+//! use ffx_check_lib::report::{ai::AiProvider, AiAssistant, NarrativeType, ReportError};
+//! # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+//! // Invalid provider URLs are rejected before any request is sent.
 //! let ai = AiAssistant::new(AiProvider::Ollama {
-//!     model: "llama3.2".to_string(),
-//!     base_url: None,
+//!     model: "llama3.2".into(),
+//!     base_url: Some("invalid endpoint".into()),
 //! });
-//!
-//! let summary = ai.generate_narrative(
-//!     &evidence_context,
-//!     NarrativeType::ExecutiveSummary
-//! ).await?;
+//! let result = ai.generate_narrative("Synthetic case", NarrativeType::ExecutiveSummary).await;
+//! assert!(matches!(result, Err(ReportError::AiError(msg)) if msg.contains("Invalid Ollama URL")));
+//! # });
 //! ```
 
 use super::error::{ReportError, ReportResult};

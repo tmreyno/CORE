@@ -20,17 +20,19 @@
 //! - Support for UFD, UFDR, and UFED ZIP formats
 //!
 //! ### Usage
-//! ```rust,ignore
-//! use crate::ufed::vfs::UfedVfs;
+//! ```rust
+//! use ffx_ufed::vfs::UfedVfs;
 //! use ffx_common::vfs::VirtualFileSystem;
-//!
-//! let vfs = UfedVfs::open("/path/to/extraction.zip")?;
-//!
-//! // List root directory
-//! let entries = vfs.readdir("/")?;
-//!
-//! // Read a file
-//! let data = vfs.read("/Files/DCIM/image.jpg", 0, 1024)?;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let folder = dir.path().join("sample.ufdr");
+//! # std::fs::create_dir(&folder).unwrap();
+//! # std::fs::write(folder.join("sample.log"), b"hello").unwrap();
+//! # let path = folder.to_str().unwrap();
+//! // Open an extracted UFDR folder.
+//! let vfs = UfedVfs::open(path).unwrap();
+//! let files = vfs.readdir("/").unwrap();
+//! assert!(files.iter().any(|entry| entry.name == "sample.log"));
+//! assert_eq!(vfs.read("/sample.log", 0, 5).unwrap(), b"hello");
 //! ```
 
 use std::fs::{self, File};

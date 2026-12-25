@@ -694,17 +694,30 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set CORE_FFX_SEED_VFS_IMAGE_PATHS to one or more local E01/raw image paths"]
-    fn test_vfs_seed_images_from_env() {
-        let paths = std::env::var_os("CORE_FFX_SEED_VFS_IMAGE_PATHS")
-            .expect("CORE_FFX_SEED_VFS_IMAGE_PATHS must be set for this ignored smoke test");
-
-        for path in std::env::split_paths(&paths) {
-            smoke_seed_vfs_image(&path);
+    fn test_vfs_seed_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let seeds = std::env::var_os("CORE_FFX_SEED_VFS_IMAGE_PATHS");
+        if let Some(paths) = seeds {
+            for path in std::env::split_paths(&paths) {
+                smoke_seed_vfs_image(&path);
+            }
+            return;
         }
+
+        let [raw, ewf] = crate::test_fixtures::image_pair(dir.path());
+        for path in [&raw, &ewf] {
+            assert_eq!(smoke_seed_vfs_image(path), crate::test_fixtures::SAMPLE);
+        }
+
+        // Check the physical view separately from the mounted filesystem.
+        let image = ewf::vfs::EwfVfs::open_physical(ewf.to_str().unwrap()).unwrap();
+        let entries = image.readdir("/").unwrap();
+        assert_eq!(entries[0].name, "image.raw");
+        let sector = image.read("/image.raw", 0, 512).unwrap();
+        assert_eq!(sector, std::fs::read(raw).unwrap()[..512]);
     }
 
-    fn smoke_seed_vfs_image(path: &Path) {
+    fn smoke_seed_vfs_image(path: &Path) -> Vec<u8> {
         let path_str = path
             .to_str()
             .unwrap_or_else(|| panic!("seed VFS image path is not UTF-8: {}", path.display()));
@@ -712,17 +725,17 @@ mod tests {
         if ewf::is_ewf(path_str).unwrap_or(false) {
             let vfs = ewf::vfs::EwfVfs::open(path_str)
                 .unwrap_or_else(|err| panic!("failed to open seed EWF image {path_str}: {err:?}"));
-            assert_seed_vfs_lists_and_reads(&vfs, path_str);
+            assert_seed_vfs_lists_and_reads(&vfs, path_str)
         } else if raw::is_raw(path_str).unwrap_or(false) {
             let vfs = raw::vfs::RawVfs::open_with_physical_fallback(path_str)
                 .unwrap_or_else(|err| panic!("failed to open seed raw image {path_str}: {err:?}"));
-            assert_seed_vfs_lists_and_reads(&vfs, path_str);
+            assert_seed_vfs_lists_and_reads(&vfs, path_str)
         } else {
             panic!("unsupported seed VFS image type: {path_str}");
         }
     }
 
-    fn assert_seed_vfs_lists_and_reads(vfs: &dyn VirtualFileSystem, label: &str) {
+    fn assert_seed_vfs_lists_and_reads(vfs: &dyn VirtualFileSystem, label: &str) -> Vec<u8> {
         let root_entries = vfs
             .readdir("/")
             .unwrap_or_else(|err| panic!("failed to list VFS root for {label}: {err:?}"));
@@ -742,6 +755,7 @@ mod tests {
             read_size,
             "seed VFS read returned incomplete data for {file_path} in {label}"
         );
+        data
     }
 
     fn find_first_seed_vfs_file(

@@ -20,17 +20,13 @@
 //! - Support for indeterminate progress
 //!
 //! ### Usage
-//! ```rust,ignore
-//! use crate::common::progress::{ProgressTracker, Progress};
-//!
-//! let tracker = ProgressTracker::new(total_bytes, |p| {
-//!     println!("{}%", p.percent());
-//! });
-//!
-//! for chunk in chunks {
-//!     process(chunk);
-//!     tracker.advance(chunk.len() as u64);
-//! }
+//! ```rust
+//! use ffx_common::progress::ProgressTracker;
+//! let tracker = ProgressTracker::new(1024, |p| println!("{}%", p.percent()));
+//! tracker.advance(512);
+//! assert_eq!(tracker.progress().percent(), 50.0);
+//! tracker.advance(512);
+//! assert!(tracker.progress().is_complete());
 //! ```
 
 use parking_lot::{Mutex, RwLock};

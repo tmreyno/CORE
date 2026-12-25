@@ -30,17 +30,15 @@
 //! ```
 //!
 //! ### Usage
-//! ```rust,ignore
-//! use crate::common::filesystem::{detect_partitions, mount_filesystem};
-//!
-//! // Detect partitions
-//! let partitions = detect_partitions(&disk_reader)?;
-//!
-//! // Mount a partition's filesystem
-//! let fs = mount_filesystem(&disk_reader, &partitions[0])?;
-//!
-//! // Access files
-//! let entries = fs.readdir("/")?;
+//! ```rust
+//! use ffx_common::filesystem::{BlockDevice, MemoryBlockDevice, mount_filesystem};
+//! # let mut disk = std::io::Cursor::new(vec![0u8; 8 * 1024 * 1024]);
+//! # fatfs::format_volume(&mut disk, fatfs::FormatVolumeOptions::new()).unwrap();
+//! # let device = MemoryBlockDevice::new(disk.into_inner());
+//! // A FAT volume with no partition table starts at byte zero.
+//! let size = device.size();
+//! let fs = mount_filesystem(Box::new(device), 0, size).unwrap();
+//! assert!(fs.readdir("/").unwrap().is_empty());
 //! ```
 
 pub mod apfs_driver;

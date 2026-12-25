@@ -29,19 +29,19 @@
 //! ```
 //!
 //! ## Usage
-//! ```rust,ignore
-//! use crate::common::filesystem::dmg_driver::DmgDriver;
-//!
-//! let dmg = DmgDriver::open("/path/to/disk.dmg")?;
-//!
-//! // List partitions
-//! for (i, name) in dmg.partitions().iter().enumerate() {
-//!     println!("Partition {}: {}", i, name);
-//! }
-//!
-//! // Get a block device for a partition (for HFS+ parsing)
-//! let device = dmg.partition_device(1)?;
-//! let hfs_driver = HfsPlusDriver::new(device, 0, device.size())?;
+//! ```rust
+//! use ffx_common::filesystem::DmgDriver;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let path = dir.path().join("sample.dmg");
+//! # let mut writer = apple_dmg::DmgWriter::create(&path).unwrap();
+//! # writer.add_partition("Example", &[42; 512]).unwrap();
+//! # writer.finish().unwrap();
+//! let dmg = DmgDriver::open(path).unwrap();
+//! assert_eq!(dmg.partition_count(), 1);
+//! let device = dmg.partition_device(0).unwrap();
+//! let mut sector = [0; 512];
+//! assert_eq!(device.read_at(0, &mut sector).unwrap(), 512);
+//! assert_eq!(sector, [42; 512]);
 //! ```
 
 use std::fs::File;

@@ -20,20 +20,11 @@
 //!
 //! # Examples
 //!
-//! ```rust,ignore
-//! use crate::common::container_detect::{detect_container_type, ForensicContainerType, is_forensic_container};
-//!
-//! // Check if file is a forensic container
-//! if let Some(container_type) = detect_container_type("evidence.E01") {
-//!     if container_type.is_forensic() {
-//!         println!("Forensic container: {:?}", container_type);
-//!     }
-//! }
-//!
-//! // Quick check for forensic containers
-//! if is_forensic_container("image.ad1") {
-//!     // Use segment-aware hashing
-//! }
+//! ```rust
+//! use ffx_common::container_detect::{detect_container_type, is_forensic_container};
+//! let kind = detect_container_type("evidence.E01").unwrap();
+//! assert!(kind.is_forensic());
+//! assert!(is_forensic_container("image.ad1"));
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -161,7 +152,8 @@ impl std::fmt::Display for ContainerType {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust
+/// use ffx_common::container_detect::{detect_container_type, ContainerType};
 /// assert_eq!(detect_container_type("evidence.E01"), Some(ContainerType::E01));
 /// assert_eq!(detect_container_type("/path/to/image.ad1"), Some(ContainerType::AD1));
 /// assert_eq!(detect_container_type("document.pdf"), None);
@@ -229,10 +221,10 @@ pub fn detect_container_type_from_path(path: &Path) -> Option<ContainerType> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// if is_forensic_container(path) {
-///     // Use segment-aware hashing
-/// }
+/// ```rust
+/// use ffx_common::is_forensic_container;
+/// assert!(is_forensic_container("evidence.E01"));
+/// assert!(!is_forensic_container("notes.txt"));
 /// ```
 pub fn is_forensic_container(path: &str) -> bool {
     detect_container_type(path)

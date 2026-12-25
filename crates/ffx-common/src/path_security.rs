@@ -49,10 +49,12 @@ pub type PathSecurityResult<T> = Result<T, PathSecurityError>;
 /// The safely joined and canonicalized path, or an error if traversal was detected.
 ///
 /// # Example
-/// ```rust,ignore
-/// let base = Path::new("/evidence/case1");
-/// let safe = safe_join(base, "file.txt")?;  // Ok: /evidence/case1/file.txt
-/// let bad = safe_join(base, "../secrets.txt");  // Err: TraversalDetected
+/// ```rust
+/// use ffx_common::safe_join;
+/// let dir = tempfile::tempdir().unwrap();
+/// let base = dir.path();
+/// assert_eq!(safe_join(base, "file.txt").unwrap(), base.canonicalize().unwrap().join("file.txt"));
+/// assert!(safe_join(base, "../secrets.txt").is_err());
 /// ```
 pub fn safe_join(base: &Path, filename: &str) -> PathSecurityResult<PathBuf> {
     // Check for obvious traversal patterns in the raw filename

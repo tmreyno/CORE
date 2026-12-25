@@ -108,13 +108,18 @@ impl RetryConfig {
 /// Retry a fallible async operation with exponential backoff
 ///
 /// # Example
-/// ```ignore
+/// ```rust
 /// use ffx_common::retry::{RetryConfig, retry_async};
-///
-/// let config = RetryConfig::default();
-/// let result = retry_async(config, "file_operation", || async {
-///     read_file_with_potential_failure().await
+/// # tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+/// let mut attempts = 0;
+/// let result = retry_async(RetryConfig::fast(), "read", || {
+///     attempts += 1;
+///     let ready = attempts > 1;
+///     async move { if ready { Ok(42) } else { Err("busy") } }
 /// }).await;
+/// assert_eq!(result, Ok(42));
+/// assert_eq!(attempts, 2);
+/// # });
 /// ```
 pub async fn retry_async<F, Fut, T, E>(
     config: RetryConfig,
@@ -171,13 +176,16 @@ where
 /// Retry a fallible synchronous operation with exponential backoff
 ///
 /// # Example
-/// ```ignore
+/// ```rust
 /// use ffx_common::retry::{RetryConfig, retry_sync};
-///
-/// let config = RetryConfig::fast();
-/// let result = retry_sync(config, "network_request", || {
-///     make_http_request()
+/// let mut attempts = 0;
+/// let result = retry_sync(RetryConfig::fast(), "read", || {
+///     attempts += 1;
+///     let ready = attempts > 1;
+///     if ready { Ok(42) } else { Err("busy") }
 /// });
+/// assert_eq!(result, Ok(42));
+/// assert_eq!(attempts, 2);
 /// ```
 pub fn retry_sync<F, T, E>(
     config: RetryConfig,

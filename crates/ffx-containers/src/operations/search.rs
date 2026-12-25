@@ -34,16 +34,20 @@ use super::detect_container;
 /// A vector of search results matching the query
 ///
 /// # Example
-/// ```rust,ignore
-/// use crate::containers::{search, SearchQuery};
-///
-/// // Find all .exe files
-/// let query = SearchQuery::new().with_extension("exe");
-/// let results = search("/evidence/disk.ad1", query)?;
-///
-/// // Find files by name pattern
-/// let query = SearchQuery::new().with_name("*.log");
-/// let results = search("/evidence/disk.ad1", query)?;
+/// ```rust
+/// use ffx_containers::{search, SearchQuery};
+/// # use std::io::Write;
+/// # let dir = tempfile::tempdir().unwrap();
+/// # let path = dir.path().join("sample.zip");
+/// # let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+/// # zip.start_file("sample.log", zip::write::SimpleFileOptions::default()).unwrap();
+/// # zip.write_all(b"hello").unwrap();
+/// # drop(zip.finish().unwrap());
+/// # let path = path.to_str().unwrap();
+/// let query = SearchQuery::new().with_extension("log");
+/// let results = search(path, query).unwrap();
+/// assert_eq!(results.len(), 1);
+/// assert_eq!(results[0].name, "sample.log");
 /// ```
 pub fn search(path: &str, query: SearchQuery) -> Result<Vec<ContainerSearchResult>, String> {
     debug!(path = %path, "Searching container");

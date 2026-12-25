@@ -108,6 +108,10 @@ jobs:
       - name: Run workspace unit, integration and documentation tests
         run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
 
+      - name: Test storage exhaustion on Linux and macOS and device readback on macOS
+        if: runner.os == 'macOS' || runner.os == 'Linux'
+        run: bash .github/scripts/storage-tests.sh
+
       - name: Generate test summary
         run: |
           echo "## Test Results" >> $GITHUB_STEP_SUMMARY

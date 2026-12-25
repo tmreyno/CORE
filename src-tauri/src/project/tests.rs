@@ -306,12 +306,11 @@ mod project_tests {
     }
 
     #[test]
-    #[ignore = "set CORE_FFX_SEED_CFFX_PATHS to one or more local seed .cffx paths"]
-    fn test_load_project_with_seed_cffx_paths_from_env() {
-        let paths = std::env::var_os("CORE_FFX_SEED_CFFX_PATHS")
-            .expect("CORE_FFX_SEED_CFFX_PATHS must be set for this ignored smoke test");
-
-        for path in std::env::split_paths(&paths) {
+    fn test_load_project_with_seed_cffx_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::test_fixtures::project_paths(dir.path());
+        assert!(!paths.is_empty());
+        for path in paths {
             let path_str = path
                 .to_str()
                 .unwrap_or_else(|| panic!("seed project path is not UTF-8: {}", path.display()));

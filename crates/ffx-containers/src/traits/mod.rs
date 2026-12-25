@@ -56,27 +56,12 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use crate::containers::traits::{EvidenceContainer, FormatInfo};
-//!
-//! pub struct MyFormatParser;
-//!
-//! impl EvidenceContainer for MyFormatParser {
-//!     fn format_info(&self) -> FormatInfo {
-//!         FormatInfo {
-//!             id: "myformat",
-//!             name: "My Format",
-//!             extensions: &["myf", "myf2"],
-//!             category: FormatCategory::ForensicContainer,
-//!         }
-//!     }
-//!     
-//!     fn detect(&self, path: &Path) -> Result<bool, ContainerError> {
-//!         // Check magic bytes or signature
-//!     }
-//!     
-//!     // ... implement other methods
-//! }
+//! ```rust
+//! use ffx_containers::{Ad1Parser, EvidenceContainer};
+//! let parser: &dyn EvidenceContainer = &Ad1Parser;
+//! let format = parser.format_info();
+//! assert_eq!(format.id, "ad1");
+//! assert!(format.supports_segments);
 //! ```
 
 mod error;
@@ -191,18 +176,14 @@ pub trait HashableContainer: EvidenceContainer {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use crate::containers::traits::MountableContainer;
-/// use crate::common::vfs::VirtualFileSystem;
-///
-/// let parser = Ad1Parser;
-/// let vfs = parser.mount(Path::new("/path/to/container.ad1"))?;
-///
-/// // List root directory
-/// let entries = vfs.readdir("/")?;
-///
-/// // Read a file
-/// let data = vfs.read("/Documents/file.txt", 0, 1024)?;
+/// ```rust
+/// use ffx_containers::{Ad1Parser, MountableContainer};
+/// let dir = tempfile::tempdir().unwrap();
+/// let path = dir.path().join("invalid.ad1");
+/// std::fs::write(&path, b"invalid").unwrap();
+/// let vfs = Ad1Parser.mount(&path).unwrap();
+/// // The AD1 reader parses the header lazily on the first directory listing.
+/// assert!(vfs.readdir("/").is_err());
 /// ```
 pub trait MountableContainer: EvidenceContainer {
     /// Mount the container as a virtual filesystem

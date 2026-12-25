@@ -32,8 +32,8 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use crate::common::hash::{HashAlgorithm, StreamingHasher, compute_hash};
+//! ```rust
+//! use ffx_common::hash::{HashAlgorithm, StreamingHasher, compute_hash};
 //!
 //! // Compute hash of a byte slice
 //! let data = b"evidence data";
@@ -45,6 +45,7 @@
 //! hasher.update(b"chunk 1");
 //! hasher.update(b"chunk 2");
 //! let final_hash = hasher.finalize();
+//! assert_eq!(final_hash, compute_hash(b"chunk 1chunk 2", HashAlgorithm::Blake3));
 //! ```
 
 use blake2::Blake2b512;
@@ -89,8 +90,8 @@ use super::{AdaptiveBuffer, IoOperation};
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use crate::common::hash::HashAlgorithm;
+/// ```rust
+/// use ffx_common::hash::HashAlgorithm;
 ///
 /// let algo: HashAlgorithm = "sha256".parse().unwrap();
 /// assert_eq!(algo.name(), "SHA-256");
@@ -208,8 +209,8 @@ pub fn parse_algorithm(algorithm: &str) -> Result<HashAlgorithm, ContainerError>
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use crate::common::hash::{HashAlgorithm, StreamingHasher};
+/// ```rust
+/// use ffx_common::hash::{HashAlgorithm, StreamingHasher};
 ///
 /// let mut hasher = StreamingHasher::new(HashAlgorithm::Sha256);
 ///
@@ -221,7 +222,7 @@ pub fn parse_algorithm(algorithm: &str) -> Result<HashAlgorithm, ContainerError>
 ///
 /// // Get final hash as lowercase hex string
 /// let hash = hasher.finalize();
-/// println!("SHA-256: {}", hash);
+/// assert_eq!(hash.len(), 64);
 /// ```
 pub enum StreamingHasher {
     /// MD5 streaming hasher

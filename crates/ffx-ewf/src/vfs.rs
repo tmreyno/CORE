@@ -22,17 +22,21 @@
 //! - Logical mode: Access L01 file tree (when available)
 //!
 //! ### Usage
-//! ```rust,ignore
-//! use crate::ewf::vfs::EwfVfs;
-//! use ffx_common::vfs::VirtualFileSystem;
+//! ```rust
+//! use ffx_ewf::vfs::EwfVfs;
+//! use ffx_common::vfs::{VirtualFileSystem, VfsError};
 //!
-//! // Filesystem mode - access parsed file tree
-//! let vfs = EwfVfs::open("/path/to/disk.E01")?;
-//! let entries = vfs.readdir("/")?;  // Lists partitions or root files
+//! fn first_sector(path: &str) -> Result<Vec<u8>, VfsError> {
+//!     let image = EwfVfs::open_physical(path)?;
+//!     let entries = image.readdir("/")?;
+//!     image.read(&format!("/{}", entries[0].name), 0, 512)
+//! }
 //!
-//! // Physical mode - access raw sectors only
-//! let vfs = EwfVfs::open_physical("/path/to/disk.E01")?;
-//! let mbr = vfs.read("/disk.raw", 0, 512)?;
+//! // An incomplete image must not yield a fabricated sector.
+//! let dir = tempfile::tempdir().unwrap();
+//! let path = dir.path().join("disk.E01");
+//! std::fs::write(&path, b"EVF").unwrap();
+//! assert!(first_sector(path.to_str().unwrap()).is_err());
 //! ```
 
 use std::io::{Read, Seek, SeekFrom};

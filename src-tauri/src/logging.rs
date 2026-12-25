@@ -11,8 +11,10 @@
 //! # Usage
 //!
 //! Initialize logging at app startup:
-//! ```rust,ignore
+//! ```rust
+//! use ffx_check_lib::logging;
 //! logging::init();
+//! assert!(tracing::dispatcher::has_been_set());
 //! ```
 //!
 //! Use tracing macros in your code:

@@ -213,21 +213,33 @@ impl DirEntry {
 /// without risk of modification. All operations are read-only by design.
 ///
 /// # Example
-/// ```rust,ignore
-/// let vfs = container.mount(path)?;
-///
-/// // Get file attributes
-/// let attr = vfs.getattr("/")?;
-/// assert!(attr.is_directory);
-///
-/// // List directory contents
-/// let entries = vfs.readdir("/")?;
-/// for entry in entries {
-///     println!("{}: {}", if entry.is_directory { "DIR" } else { "FILE" }, entry.name);
+/// ```rust
+/// use ffx_common::vfs::{VirtualFileSystem, VfsError};
+/// fn first_file(vfs: &dyn VirtualFileSystem) -> Result<Option<Vec<u8>>, VfsError> {
+///     assert!(vfs.getattr("/")?.is_directory);
+///     for entry in vfs.readdir("/")? {
+///         if !entry.is_directory {
+///             return vfs.read(&format!("/{}", entry.name), 0, 1024).map(Some);
+///         }
+///     }
+///     Ok(None)
 /// }
-///
-/// // Read file data
-/// let data = vfs.read("/path/to/file.txt", 0, 1024)?;
+/// # use ffx_common::vfs::{DirEntry, FileAttr};
+/// # struct Sample;
+/// # impl VirtualFileSystem for Sample {
+/// #     fn getattr(&self, path: &str) -> Result<FileAttr, VfsError> {
+/// #         assert_eq!(path, "/");
+/// #         Ok(FileAttr::directory())
+/// #     }
+/// #     fn readdir(&self, _: &str) -> Result<Vec<DirEntry>, VfsError> {
+/// #         Ok(vec![DirEntry::new("note", false)])
+/// #     }
+/// #     fn read(&self, path: &str, _: u64, _: usize) -> Result<Vec<u8>, VfsError> {
+/// #         assert_eq!(path, "/note");
+/// #         Ok(b"hello".to_vec())
+/// #     }
+/// # }
+/// # assert_eq!(first_file(&Sample).unwrap().unwrap(), b"hello");
 /// ```
 pub trait VirtualFileSystem: Send + Sync {
     /// Get file/directory attributes
@@ -475,13 +487,20 @@ impl MountedPartition {
 /// * `None` - No partition matches the path
 ///
 /// # Example
-/// ```rust,ignore
-/// let partitions = vec![/* mounted partitions */];
-/// if let Some((partition, sub_path)) = find_partition(&partitions, "/Partition_1_NTFS/file.txt") {
-///     // partition.mount_name == "Partition_1_NTFS"
-///     // sub_path == "/file.txt"
-///     partition.fs.read(&sub_path, 0, 1024)?;
-/// }
+/// ```rust
+/// use ffx_common::vfs::{find_partition, MountedPartition};
+/// use ffx_common::filesystem::{BlockDevice, MemoryBlockDevice, mount_filesystem, PartitionEntry};
+/// # let mut disk = std::io::Cursor::new(vec![0u8; 8 * 1024 * 1024]);
+/// # fatfs::format_volume(&mut disk, fatfs::FormatVolumeOptions::new()).unwrap();
+/// # let device = MemoryBlockDevice::new(disk.into_inner());
+/// # let size = device.size();
+/// # let fs = mount_filesystem(Box::new(device), 0, size).unwrap();
+/// # let entry = PartitionEntry { number: 1, start_offset: 0, size, partition_type: "FAT".into(),
+/// #    name: None, bootable: false, filesystem_type: None };
+/// let partitions = [MountedPartition::new(entry, fs, "Partition_1_FAT".into())];
+/// let (partition, path) = find_partition(&partitions, "/Partition_1_FAT/file.txt").unwrap();
+/// assert_eq!(partition.mount_name, "Partition_1_FAT");
+/// assert_eq!(path, "/file.txt");
 /// ```
 pub fn find_partition<'a>(
     partitions: &'a [MountedPartition],

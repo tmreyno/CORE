@@ -95,6 +95,9 @@
 pub mod ad1; // AccessData Logical Image (FTK)
 pub mod app_paths; // App-owned runtime storage and temp path constants
 pub mod archive; // Archive formats (7z, ZIP, RAR, etc.) - READ ONLY
+#[cfg(test)]
+mod test_fixtures;
+
 pub mod commands; // Tauri command handlers (organized by feature)
 pub mod common; // Shared utilities (hash, binary, segments)
 pub mod containers; // Container abstraction layer

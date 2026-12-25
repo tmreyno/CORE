@@ -738,12 +738,11 @@ fn test_project_migration_persists_cached_documents_and_hashes() {
 }
 
 #[test]
-#[ignore = "set CORE_FFX_SEED_CFFX_PATHS to one or more local seed .cffx paths"]
-fn test_project_migration_with_seed_cffx_paths_from_env() {
-    let paths = std::env::var_os("CORE_FFX_SEED_CFFX_PATHS")
-        .expect("CORE_FFX_SEED_CFFX_PATHS must be set for this ignored smoke test");
-
-    for path in std::env::split_paths(&paths) {
+fn test_project_migration_with_seed_cffx_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::test_fixtures::project_paths(dir.path());
+    assert!(!paths.is_empty());
+    for path in paths {
         let content = crate::project::read_project_json_with_limit(&path, "seed project").unwrap();
         let project: crate::project::FFXProject = serde_json::from_str(&content).unwrap();
         let (expected_hashes, expected_evidence_paths) =

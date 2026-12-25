@@ -44,21 +44,15 @@
 //!
 //! # Usage
 //!
-//! ```rust,ignore
-//! use document::{DocumentService, DocumentFormat};
+//! ```rust
+//! use ffx_check_lib::viewer::document::DocumentService;
+//! let dir = tempfile::tempdir().unwrap();
+//! let path = dir.path().join("report.txt");
+//! std::fs::write(&path, "Case summary").unwrap();
 //!
 //! let service = DocumentService::new();
-//!
-//! // Read a document
-//! let doc = service.read("report.pdf")?;
-//! let text = doc.extract_text()?;
-//! let html = doc.to_html()?;
-//!
-//! // Write a document (using ForensicReport data)
-//! let report = ForensicReport::builder()
-//!     .case_number("2026-001")
-//!     .build()?;
-//! service.write_report(&report, "output.pdf", DocumentFormat::Pdf)?;
+//! assert_eq!(service.extract_text(&path).unwrap().lines().next(), Some("Case summary"));
+//! assert!(service.render_html(&path).unwrap().contains("Case summary"));
 //! ```
 
 pub mod binary;

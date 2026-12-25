@@ -34,17 +34,11 @@
 //!
 //! ## Usage
 //!
-//! ```rust,ignore
-//! use crate::common::lazy_loading::{LazyLoadConfig, LazyTreeEntry};
-//!
-//! // Get current config
+//! ```rust
+//! use ffx_common::lazy_loading::LazyLoadConfig;
 //! let config = LazyLoadConfig::default();
-//!
-//! // Load root entries (lazy)
-//! let root = container.get_lazy_root_children(&config)?;
-//!
-//! // Load children on expansion
-//! let children = container.get_lazy_children_at_path(path, &config)?;
+//! assert!(config.should_use_lazy_loading(config.large_container_threshold + 1));
+//! assert!(config.should_auto_expand(1));
 //! ```
 
 use parking_lot::RwLock;

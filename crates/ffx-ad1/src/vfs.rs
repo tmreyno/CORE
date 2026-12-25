@@ -21,17 +21,26 @@
 //! - Path traversal prevention
 //!
 //! ### Usage
-//! ```rust,ignore
-//! use crate::vfs::Ad1Vfs;
+//! ```rust
+//! use ffx_ad1::vfs::Ad1Vfs;
 //! use ffx_common::vfs::VirtualFileSystem;
-//!
-//! let vfs = Ad1Vfs::open("/path/to/container.ad1")?;
-//!
-//! // List root directory
-//! let entries = vfs.readdir("/")?;
-//!
-//! // Read a file
-//! let data = vfs.read("/Documents/file.txt", 0, 1024)?;
+//! # let dir = tempfile::tempdir().unwrap();
+//! # let path = dir.path().join("sample.ad1");
+//! # let mut image = vec![0u8; 1024];
+//! # image[..15].copy_from_slice(b"ADSEGMENTEDFILE");
+//! # image[512..526].copy_from_slice(b"ADLOGICALIMAGE");
+//! # // One segment with a zero-length file named x at logical offset 256.
+//! # for (offset, value) in [(24, 1u32), (28, 1), (34, 1), (40, 512),
+//! #                         (528, 4), (536, 65536), (548, 256), (812, 1)] {
+//! #     image[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+//! # }
+//! # image[816] = b'x';
+//! # std::fs::write(&path, image).unwrap();
+//! # let path = path.to_str().unwrap();
+//! let vfs = Ad1Vfs::open(path).unwrap();
+//! let entries = vfs.readdir("/").unwrap();
+//! assert_eq!(entries[0].name, "x");
+//! assert_eq!(vfs.getattr("/x").unwrap().size, 0);
 //! ```
 
 use parking_lot::RwLock;

@@ -19,8 +19,8 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use crate::common::io_adaptive::{AdaptiveBuffer, Operation};
+//! ```rust
+//! use ffx_common::io_adaptive::{AdaptiveBuffer, Operation};
 //!
 //! let file_size = 5_000_000_000; // 5 GB
 //! let buffer_size = AdaptiveBuffer::optimal_size(file_size, Operation::Hash);

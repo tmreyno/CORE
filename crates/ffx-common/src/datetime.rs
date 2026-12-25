@@ -22,8 +22,8 @@
 //!
 //! # Examples
 //!
-//! ```rust,ignore
-//! use crate::common::datetime::{now_rfc3339, now_local_display, format_duration};
+//! ```rust
+//! use ffx_common::datetime::{now_rfc3339, now_local_display, format_duration};
 //!
 //! // Get current timestamp for storage
 //! let timestamp = now_rfc3339(); // "2024-01-15T14:30:00.000Z"
@@ -34,6 +34,7 @@
 //! // Format a duration
 //! let elapsed = std::time::Duration::from_secs(3665);
 //! let formatted = format_duration(elapsed); // "1h 1m 5s"
+//! assert_eq!(formatted, "1h 1m 5s");
 //! ```
 
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -67,9 +68,9 @@ pub const FILE_SAFE_FORMAT: &str = "%Y%m%d_%H%M%S";
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// let timestamp = now_rfc3339();
-/// project.created_at = timestamp;
+/// ```rust
+/// use ffx_common::datetime::{now_rfc3339, parse_rfc3339};
+/// assert!(parse_rfc3339(&now_rfc3339()).is_ok());
 /// ```
 #[inline]
 pub fn now_rfc3339() -> String {
@@ -86,8 +87,9 @@ pub fn now_rfc3339() -> String {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// println!("Report generated at: {}", now_local_display());
+/// ```rust
+/// use ffx_common::datetime::now_local_display;
+/// assert!(!now_local_display().is_empty());
 /// ```
 #[inline]
 pub fn now_local_display() -> String {
@@ -221,8 +223,10 @@ pub fn format_duration_precise(duration: Duration) -> String {
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// let dt = parse_rfc3339("2024-01-15T14:30:00Z")?;
+/// ```rust
+/// use ffx_common::datetime::parse_rfc3339;
+/// let dt = parse_rfc3339("2024-01-15T14:30:00Z").unwrap();
+/// assert_eq!(dt, parse_rfc3339("2024-01-15T15:30:00+01:00").unwrap());
 /// ```
 pub fn parse_rfc3339(s: &str) -> Result<DateTime<Utc>, chrono::ParseError> {
     DateTime::parse_from_rfc3339(s).map(|dt| dt.with_timezone(&Utc))
