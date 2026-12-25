@@ -489,6 +489,10 @@ function makeAppendix(
 function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
   const lines: string[] = [];
 
+  // Imported references without a recorded time use the Unix epoch in the project cache.
+  const hashTime = (time?: string | null) =>
+    time && Date.parse(time) !== 0 ? time : "Not recorded";
+
   if (evidence.hashAlgorithmSummaries.length > 0) {
     lines.push("### Hash Algorithms");
     lines.push("");
@@ -498,7 +502,7 @@ function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | ---: | ---: | ---: | --- |");
     for (const summary of evidence.hashAlgorithmSummaries) {
       lines.push(
-        `| ${summary.algorithmLabel || summary.algorithm} | ${summary.count} | ${summary.evidenceFileCount} | ${summary.sourceCount} | ${summary.latestComputedAt || "-"} |`,
+        `| ${summary.algorithmLabel || summary.algorithm} | ${summary.count} | ${summary.evidenceFileCount} | ${summary.sourceCount} | ${hashTime(summary.latestComputedAt)} |`,
       );
     }
     lines.push("");
@@ -524,7 +528,7 @@ function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | --- | --- | --- | --- | --- |");
     for (const record of evidence.hashRecords.slice(0, 250)) {
       lines.push(
-        `| ${record.item || "-"} | ${record.source_id || "-"} | ${record.algorithm} | \`${record.value}\` | ${record.computed_at || "-"} | ${record.verified ?? "-"} |`,
+        `| ${record.item || "-"} | ${record.source_id || "-"} | ${record.algorithm} | \`${record.value}\` | ${hashTime(record.computed_at)} | ${record.verified == null ? "Not recorded" : record.verified ? "Match" : "Mismatch"} |`,
       );
     }
     if (evidence.hashRecords.length > 250) {

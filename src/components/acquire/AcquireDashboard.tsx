@@ -1002,9 +1002,11 @@ const ProcessPhase: Component<ProcessPhaseProps> = (p) => {
             <span class="text-xs font-semibold text-txt">Acquiring...</span>
           </Show>
           <Show when={isComplete()}>
-            <HiOutlineCheckCircle class="w-4 h-4 text-success" />
+            <Show when={p.completedCount() === p.totalTasks()} fallback={<HiOutlineExclamationTriangle class="w-4 h-4 text-warning" />}>
+              <HiOutlineCheckCircle class="w-4 h-4 text-success" />
+            </Show>
             <span class="text-xs font-semibold text-txt">
-              Complete — {p.completedCount()}/{p.totalTasks()} succeeded
+              Finished — {p.completedCount()}/{p.totalTasks()} succeeded
             </span>
           </Show>
         </div>
@@ -1126,7 +1128,7 @@ const TaskCard: Component<TaskCardProps> = (p) => {
           <span class="badge bg-accent/10 text-accent">Running</span>
         </Show>
         <Show when={isCompleted()}>
-          <span class="badge bg-success/10 text-success">Done</span>
+          <span class="badge bg-success/10 text-success">{p.task.result?.verified === true ? "Verified" : "Done (unverified)"}</span>
         </Show>
         <Show when={isFailed()}>
           <span class="badge bg-error/10 text-error">Failed</span>

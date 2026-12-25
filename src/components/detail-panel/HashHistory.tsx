@@ -34,7 +34,7 @@ export const HashHistory: Component<HashHistoryProps> = (props) => {
               // Format short date (e.g., "Jan 16, 2026")
               const shortDateStr = hasValidDate 
                 ? formatHashDate(entryDate.toISOString())
-                : "Container";
+                : "Reference";
 
               const statusLabel =
                 entry.verified === true
@@ -49,7 +49,7 @@ export const HashHistory: Component<HashHistoryProps> = (props) => {
               const tooltipParts = [
                 `Algorithm: ${entry.algorithm}`,
                 `Hash: ${entry.hash}`,
-                `Source: ${isStored ? "Stored in container" : isVerified ? "Verified copy" : isHistoryMatch ? "Computed (repeat match)" : "Computed"}`,
+                `Source: ${isStored ? "Stored reference" : isVerified ? "Verified copy" : isHistoryMatch ? "Computed (repeat match)" : "Computed"}`,
               ];
               if (hasValidDate) {
                 tooltipParts.push(`Date: ${entryDate.toLocaleString()}`);

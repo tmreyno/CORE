@@ -16,7 +16,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use tauri::Emitter;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::search;
 use crate::search::indexer::{IndexPhase, IndexProgress, IndexingState};
@@ -94,7 +94,9 @@ pub async fn search_delete_index(
 pub async fn search_get_stats(window: tauri::Window) -> Result<IndexStats, String> {
     let label = window.label().to_string();
     let idx = search::get_search_index(&label).ok_or("No search index open for this window")?;
-    Ok(idx.stats())
+    tauri::async_runtime::spawn_blocking(move || idx.stats())
+        .await
+        .map_err(|err| format!("Search statistics failed: {err}"))
 }
 
 // =============================================================================
@@ -161,6 +163,7 @@ pub async fn search_index_all(
     tauri::async_runtime::spawn_blocking(move || {
         let state = IndexingState::new();
         let mut total_indexed = 0u64;
+        let mut issues = Vec::new();
 
         for (i, container) in containerPaths.iter().enumerate() {
             // Emit progress
@@ -182,13 +185,29 @@ pub async fn search_index_all(
             );
 
             // Delete existing entries for this container
-            if let Err(e) = idx.delete_container(container) {
-                warn!("Failed to delete container entries: {}", e);
+            idx.delete_container(container)?;
+            let name = std::path::Path::new(container)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            if crate::ad1::is_ad1(container).unwrap_or(false) {
+                if let Ok(status) = crate::ad1::get_container_status_v2(container) {
+                    if !status.missing_segments.is_empty() {
+                        issues.push(format!(
+                            "{name} missing segments {:?}",
+                            status.missing_segments
+                        ));
+                    }
+                }
             }
 
             match search::indexer::index_container(&idx, container, indexContent, &state) {
                 Ok(count) => total_indexed += count,
-                Err(e) => warn!("Failed to index container {}: {}", container, e),
+                Err(e) => {
+                    // Publish the deletion even if the last container could not be opened.
+                    idx.commit()?;
+                    issues.push(format!("{name} — {e}"));
+                }
             }
         }
 
@@ -211,6 +230,9 @@ pub async fn search_index_all(
             total_indexed,
             containerPaths.len()
         );
+        if !issues.is_empty() {
+            return Err(format!("Partial index. {}", issues.join(" · ")));
+        }
         Ok(total_indexed)
     })
     .await

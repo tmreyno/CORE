@@ -34,6 +34,7 @@ export interface Aff4ExportProgress {
 }
 
 export interface Aff4ExportResult {
+  verified: boolean;
   outputPath: string;
   volumeUrn: string;
   imageUrn: string;

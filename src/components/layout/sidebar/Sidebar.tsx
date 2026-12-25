@@ -61,12 +61,14 @@ export const Sidebar: Component<SidebarProps> = (props) => {
   const mod = (m: import("../../preferences").FeatureModule) =>
     !props.isModuleEnabled || props.isModuleEnabled(m);
 
+  const visibleTab = () => !props.collapsed?.() && props.viewMode() === "tabs" && props.activeTab();
   const contextMenu = createContextMenu();
 
   return (
-    <nav aria-label="Main navigation" class="flex flex-col items-center gap-0.5 py-2 pl-2 pr-1 bg-bg-secondary border-r border-border h-full w-12 min-w-12">
+    <nav aria-label="Main navigation" class="workspace-nav flex flex-col items-center gap-0.5 py-2 px-1 overflow-y-auto overflow-x-hidden shrink-0 bg-bg-secondary border-r border-border h-full w-[72px]">
       {/* View Mode Toggle */}
       <SidebarButton
+        label={props.viewMode() === "tabs" ? "Unified" : "Tabs"}
         onClick={toggleViewMode}
         onContextMenu={(e) => contextMenu.open(e, viewModeMenuItems(props))}
         title={props.viewMode() === "tabs" ? "Switch to Unified View" : "Switch to Tab View"}
@@ -78,87 +80,90 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
       <SectionDivider />
 
-      {/* Navigation (in tab mode) */}
-      <Show when={props.viewMode() === "tabs"}>
-        <Show when={isFullEdition() && mod("caseManagement")}>
-          <SidebarButton
-            active={props.activeTab() === "dashboard"}
-            onClick={() => props.onTabChange("dashboard")}
-            onContextMenu={(e) => contextMenu.open(e, dashboardMenuItems(props))}
-            title="Project Dashboard"
-          >
-            <HiOutlineRectangleGroup class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
+      {/* Choosing a destination also leaves unified view. */}
+      <Show when={isFullEdition() && mod("caseManagement")}>
+        <SidebarButton
+          label="Project"
+          active={visibleTab() === "dashboard"}
+          onClick={() => props.onTabChange("dashboard")}
+          onContextMenu={(e) => contextMenu.open(e, dashboardMenuItems(props))}
+          title="Project Dashboard"
+        >
+          <HiOutlineRectangleGroup class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
 
-        <Show when={mod("forensicExplorer")}>
-          <SidebarButton
-            active={props.activeTab() === "evidence"}
-            onClick={() => props.onTabChange("evidence")}
-            onContextMenu={(e) => contextMenu.open(e, evidenceMenuItems(props))}
-            title="Evidence Containers"
-          >
-            <HiOutlineArchiveBox class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
+      <Show when={mod("forensicExplorer")}>
+        <SidebarButton
+          label="Evidence"
+          active={visibleTab() === "evidence"}
+          onClick={() => props.onTabChange("evidence")}
+          onContextMenu={(e) => contextMenu.open(e, evidenceMenuItems(props))}
+          title="Evidence Containers"
+        >
+          <HiOutlineArchiveBox class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
 
-        <Show when={isFullEdition() && mod("searchAnalysis")}>
-          <SidebarButton
-            active={props.activeTab() === "processed"}
-            onClick={() => props.onTabChange("processed")}
-            onContextMenu={(e) => contextMenu.open(e, processedMenuItems(props))}
-            title="Processed Databases"
-          >
-            <HiOutlineChartBar class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
+      <Show when={isFullEdition() && mod("searchAnalysis")}>
+        <SidebarButton
+          label="Databases"
+          active={visibleTab() === "processed"}
+          onClick={() => props.onTabChange("processed")}
+          onContextMenu={(e) => contextMenu.open(e, processedMenuItems(props))}
+          title="Processed Databases"
+        >
+          <HiOutlineChartBar class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
 
-        <Show when={isFullEdition() && mod("documentReview")}>
-          <SidebarButton
-            active={props.activeTab() === "casedocs"}
-            onClick={() => props.onTabChange("casedocs")}
-            onContextMenu={(e) => contextMenu.open(e, caseDocsMenuItems(props))}
-            title="Case Documents"
-          >
-            <HiOutlineClipboardDocumentList class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
+      <Show when={isFullEdition() && mod("documentReview")}>
+        <SidebarButton
+          label="Docs"
+          active={visibleTab() === "casedocs"}
+          onClick={() => props.onTabChange("casedocs")}
+          onContextMenu={(e) => contextMenu.open(e, caseDocsMenuItems(props))}
+          title="Case Documents"
+        >
+          <HiOutlineClipboardDocumentList class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
 
-        <Show when={isFullEdition() && mod("caseManagement")}>
-          <SidebarButton
-            active={props.activeTab() === "activity"}
-            onClick={() => props.onTabChange("activity")}
-            onContextMenu={(e) => contextMenu.open(e, activityMenuItems(props))}
-            title="Activity Timeline"
-          >
-            <HiOutlineClock class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
+      <Show when={isFullEdition() && mod("caseManagement")}>
+        <SidebarButton
+          label="Activity"
+          active={visibleTab() === "activity"}
+          onClick={() => props.onTabChange("activity")}
+          onContextMenu={(e) => contextMenu.open(e, activityMenuItems(props))}
+          title="Activity Timeline"
+        >
+          <HiOutlineClock class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
 
-        <Show when={isFullEdition()}>
-          <SidebarButton
-            active={props.activeTab() === "bookmarks"}
-            onClick={() => props.onTabChange("bookmarks")}
-            onContextMenu={(e) => contextMenu.open(e, bookmarkMenuItems(props))}
-            title="Bookmarks & Notes"
-            badge={(props.bookmarkCount?.() || 0) + (props.noteCount?.() || 0) || undefined}
-            badgeColor="accent"
-          >
-            <HiOutlineBookmark class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
+      <Show when={isFullEdition()}>
+        <SidebarButton
+          label="Bookmarks"
+          active={visibleTab() === "bookmarks"}
+          onClick={() => props.onTabChange("bookmarks")}
+          onContextMenu={(e) => contextMenu.open(e, bookmarkMenuItems(props))}
+          title="Bookmarks & Notes"
+          badge={(props.bookmarkCount?.() || 0) + (props.noteCount?.() || 0) || undefined}
+          badgeColor="accent"
+        >
+          <HiOutlineBookmark class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
 
-        <Show when={mod("reportExport")}>
-          <SidebarButton
-            active={props.activeTab() === "drives"}
-            onClick={() => props.onTabChange("drives")}
-            title="Drives & Volumes"
-          >
-            <HiOutlineCircleStack class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
-
-        <SectionDivider />
+      <Show when={mod("reportExport")}>
+        <SidebarButton
+          label="Drives"
+          active={visibleTab() === "drives"}
+          onClick={() => props.onTabChange("drives")}
+          title="Drives & Volumes"
+        >
+          <HiOutlineCircleStack class="w-4 h-4" />
+        </SidebarButton>
       </Show>
 
       {/* Spacer */}
@@ -169,6 +174,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
       <Show when={isFullEdition()}>
         <SidebarButton
+          label="Search"
           onClick={props.onSearch}
           onContextMenu={(e) => { if (props.hasProject?.()) contextMenu.open(e, searchMenuItems(props)); }}
           disabled={!props.hasProject?.()}
@@ -181,6 +187,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
       <Show when={isFullEdition() && props.onDeduplication && mod("searchAnalysis")}>
         <SidebarButton
+          label="Dedup"
           onClick={props.onDeduplication}
           title="File Deduplication"
           disabled={!props.hasDiscoveredFiles()}
@@ -191,6 +198,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
       <Show when={props.onCommandPalette}>
         <SidebarButton
+          label="Commands"
           onClick={props.onCommandPalette}
           title="Command Palette"
           shortcut="⌘K"
@@ -204,6 +212,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
       {/* Project Actions */}
       <Show when={mod("reportExport")}>
         <SidebarButton
+          label="Export"
           onClick={props.onExport}
           onContextMenu={(e) => { if (props.hasProject?.()) contextMenu.open(e, exportMenuItems(props)); }}
           disabled={!props.hasProject?.()}
@@ -214,6 +223,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
         <Show when={isFullEdition()}>
           <SidebarButton
+            label="Report"
             onClick={props.onReport}
             onContextMenu={(e) => { if (props.hasProject?.()) contextMenu.open(e, reportMenuItems(props)); }}
             disabled={!props.hasProject?.()}
@@ -236,6 +246,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
       />
 
       <SidebarButton
+        label="Settings"
         onClick={props.onSettings}
         onContextMenu={(e) => contextMenu.open(e, settingsMenuItems(props))}
         title="Settings"
@@ -246,6 +257,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
       <Show when={props.onHelp}>
         <SidebarButton
+          label="Help"
           onClick={props.onHelp}
           onContextMenu={(e) => contextMenu.open(e, helpMenuItems(props))}
           title="Help & Shortcuts"

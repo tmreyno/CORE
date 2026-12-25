@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, For } from 'solid-js';
-import { invoke } from '@tauri-apps/api/core';
+import { findCaseDocuments } from '../../discovery';
 import { getBasename } from '../../utils';
 import {
   HiOutlineArchiveBox,
@@ -150,7 +150,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
           <HiOutlineArchiveBox class="w-4 h-4 text-accent" />
           <span class="location-title">Evidence</span>
           <Show when={props.evidenceCount() > 0}>
-            <span class="badge-sm success">{props.evidenceCount()} files</span>
+            <span class="badge-sm success">{props.evidenceCount()} file{props.evidenceCount() === 1 ? "" : "s"}</span>
           </Show>
         </div>
         <div class="location-input-compact">
@@ -251,7 +251,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
                     onClick={async () => {
                       props.setCaseDocumentsPath(path);
                       try {
-                        const docs = await invoke<{ length: number }[]>('discover_case_documents', { evidencePath: path });
+                        const docs = await findCaseDocuments(path);
                         props.setDiscoveredCaseDocCount(Array.isArray(docs) ? docs.length : 0);
                       } catch {
                         props.setDiscoveredCaseDocCount(0);

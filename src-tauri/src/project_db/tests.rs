@@ -663,7 +663,9 @@ fn test_project_migration_persists_cached_documents_and_hashes() {
             crate::project::CachedFileHash {
                 algorithm: "MD5".to_string(),
                 hash: cached_md5.clone(),
-                verified: false,
+                verified: Some(false),
+                verified_against: None,
+                comparison_source: None,
                 computed_at: "2026-02-16T10:00:00Z".to_string(),
             },
         )]

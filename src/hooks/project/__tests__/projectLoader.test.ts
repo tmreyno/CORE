@@ -122,6 +122,20 @@ describe("projectLoader", () => {
     });
   });
 
+  it("recovers missing archive sizes from a matching legacy bookmark", () => {
+    const file = makeFile({ path: "/case/Records.zip", filename: "Records.zip", container_type: "zip" });
+    const entry = { containerPath: file.path, entryPath: "Ledger.csv", name: "Ledger.csv", size: 58, isDir: false, isArchiveEntry: true };
+    const tabs: ProjectTab[] = [{
+      id: "ledger", type: "entry", file_path: file.path, entry_container_path: file.path,
+      entry_path: entry.entryPath, name: entry.name, order: 0,
+    }];
+    const restored = restoreCenterTabs(tabs, [file], [], [], [{
+      id: "b1", name: "Ledger", target_type: "file", target_path: file.path + "::Ledger.csv",
+      created_by: "Tester", created_at: "", context: { entry },
+    }]);
+    expect(restored[0].entry?.size).toBe(58);
+  });
+
   it("restores entry tabs with saved size and AD1 address metadata", () => {
     const tabs = [
       {

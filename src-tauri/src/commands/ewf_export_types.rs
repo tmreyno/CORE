@@ -41,6 +41,8 @@ pub struct EwfExportProgress {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EwfExportResult {
+    /// Present only after a successful comparison with the original bytes.
+    pub verified_sha256: Option<String>,
     /// Path to the created E01/L01 file
     pub output_path: String,
     /// Format used (e.g., "E01", "L01")
@@ -63,6 +65,8 @@ pub struct EwfExportResult {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EwfExportOptions {
+    /// Reopen the closed image and compare its SHA-256 with the source stream (default true).
+    pub verify_after_write: Option<bool>,
     /// Source files to include in the E01
     pub source_paths: Vec<String>,
     /// Output path (base name, extension added automatically)
@@ -128,6 +132,7 @@ mod tests {
     #[test]
     fn test_export_result_serialization() {
         let result = EwfExportResult {
+            verified_sha256: None,
             output_path: "/tmp/evidence.E01".to_string(),
             format: "E01".to_string(),
             bytes_written: 1_048_576,

@@ -524,6 +524,7 @@ export function ContainerEntryViewer(props: ContainerEntryViewerProps) {
         previewLoading={previewLoading}
         detectedFormat={detectedFormat}
         onBack={props.onBack}
+        onBookmarkEntry={props.onBookmarkEntry}
         onViewModeChange={props.onViewModeChange}
         onPreview={handlePreview}
         onClosePreview={closePreview}

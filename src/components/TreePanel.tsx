@@ -230,7 +230,7 @@ export function TreePanel(props: TreePanelProps) {
   const hasTree = () => treeData().length > 0;
   
   return (
-    <aside class="flex flex-col bg-bg/50 border-l border-border w-64 min-w-[200px]" role="complementary" aria-label="File tree navigation">
+    <aside class="flex flex-col bg-bg/50 border-l border-border w-full min-w-0" role="complementary" aria-label="File tree navigation">
       <div class="flex items-center justify-between px-2 py-1 border-b border-border/50">
         <span class={`flex items-center gap-1 text-2xs leading-tight font-semibold text-txt-tertiary`}>
           <HiOutlineFolder class="w-2.5 h-2.5" /> Files
@@ -246,7 +246,9 @@ export function TreePanel(props: TreePanelProps) {
           fallback={
             <div class="flex flex-col items-center justify-center h-full text-center p-4 text-txt-muted" role="status">
               <span class="text-sm">No file tree available</span>
-              <span class="text-xs text-txt-muted mt-1">Select a UFED, AD1, or archive file</span>
+              <span class="text-xs text-txt-muted mt-1">{props.info?.raw || props.info?.e01
+                  ? "Expand the image in Evidence to browse its contents."
+                  : "Select a UFED, AD1, or archive file."}</span>
             </div>
           }
         >

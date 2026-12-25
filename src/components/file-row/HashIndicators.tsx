@@ -6,7 +6,6 @@
 
 import { Show } from "solid-js";
 import {
-  HiOutlineCheckCircle,
   HiOutlineExclamationTriangle,
   HiOutlineHashtag,
 } from "../icons";
@@ -65,12 +64,12 @@ export function HashIndicators(props: HashIndicatorsProps) {
 
       {/* Completing */}
       <Show when={completing()}>
-        <span class="chip chip-green" title="Finalizing hash...">
-          <HiOutlineCheckCircle class="w-3 h-3" />
+        <span class="chip chip-amber" title="Finalizing hash...">
+          <span>…</span>
           <span class="relative">
             <HiOutlineHashtag class="w-3 h-3 font-bold" />
             <Show when={total() > 0}>
-              <span class="count-badge bg-green-500">{total()}</span>
+              <span class="count-badge bg-amber-500">{total()}</span>
             </Show>
           </span>
         </span>
@@ -81,7 +80,7 @@ export function HashIndicators(props: HashIndicatorsProps) {
         <button
           class="chip chip-green-hover disabled:opacity-50"
           onClick={(e) => { e.stopPropagation(); props.onHash(); }}
-          title={`VERIFIED: Hash matches ${props.fileHash ? "stored hash" : "in history"}\n${total()} hash(es) • Click to re-hash`}
+          title={`VERIFIED: Hash matches stored hash\n${total()} hash(es) • Click to re-hash`}
         >
           <span class="relative"><span class="absolute -left-0.5">✓</span><span class="ml-1">✓</span></span>
           <span class="relative">

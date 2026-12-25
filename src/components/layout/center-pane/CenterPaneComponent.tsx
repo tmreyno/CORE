@@ -17,31 +17,33 @@ export const CenterPaneComponent: Component<CenterPaneProps> = (props) => {
 
   return (
     <div class="flex flex-col h-full overflow-hidden bg-bg">
-      {/* Primary Tab Bar - Container-level tabs */}
-      <PrimaryTabBar
-        containerTabs={logic.containerTabs}
-        activeTabId={props.activeTabId}
-        activeContainerTabId={() => logic.activeContainerTab()?.id}
-        hasMultipleTabs={logic.hasMultipleTabs}
-        tabCount={logic.tabCount}
-        onSelect={logic.handleTabSelect}
-        onClose={logic.handleTabClose}
-      />
-      
-      {/* Secondary Tab Bar - Entry tabs from current container */}
-      <SecondaryTabBar
-        entries={logic.entriesForActiveContainer}
-        activeTabId={props.activeTabId}
-        activeContainerTab={logic.activeContainerTab}
-        isViewingEntry={logic.isViewingEntry}
-        onSelect={logic.handleTabSelect}
-        onClose={logic.handleTabClose}
-      />
+      <Show when={props.tabs().length > 0}>
+        {/* Primary Tab Bar - Container-level tabs */}
+        <PrimaryTabBar
+          containerTabs={logic.containerTabs}
+          activeTabId={props.activeTabId}
+          activeContainerTabId={() => logic.activeContainerTab()?.id}
+          hasMultipleTabs={logic.hasMultipleTabs}
+          tabCount={logic.tabCount}
+          onSelect={logic.handleTabSelect}
+          onClose={logic.handleTabClose}
+        />
+
+        {/* Secondary Tab Bar - Entry tabs from current container */}
+        <SecondaryTabBar
+          entries={logic.entriesForActiveContainer}
+          activeTabId={props.activeTabId}
+          activeContainerTab={logic.activeContainerTab}
+          isViewingEntry={logic.isViewingEntry}
+          onSelect={logic.handleTabSelect}
+          onClose={logic.handleTabClose}
+        />
+      </Show>
 
       {/* Content area */}
       <div class="flex-1 overflow-hidden">
         <Show when={props.tabs().length > 0} fallback={
-          <div class="flex items-center justify-center h-full text-txt-muted text-sm">
+          <div class="flex overflow-auto h-full text-txt-muted text-sm">
             <Show when={props.projectName?.() || props.projectRoot?.()} fallback={
               <EmptyStateNoProject
                 onOpenProject={props.onOpenProject}
@@ -51,6 +53,7 @@ export const CenterPaneComponent: Component<CenterPaneProps> = (props) => {
               <EmptyStateProjectActive
                 projectName={props.projectName}
                 projectRoot={props.projectRoot}
+                actions={props.projectActions}
                 evidenceCount={props.evidenceCount}
               />
             </Show>

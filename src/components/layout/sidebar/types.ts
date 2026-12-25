@@ -18,6 +18,7 @@ export type LeftPanelMode = "tabs" | "unified";
 
 export interface SidebarProps {
   // Current tab
+  collapsed?: Accessor<boolean>;
   activeTab: Accessor<LeftPanelTab>;
   onTabChange: (tab: LeftPanelTab) => void;
 

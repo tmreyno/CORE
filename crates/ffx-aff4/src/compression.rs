@@ -38,8 +38,14 @@ pub fn compress_chunk(
     if compressed.len() < threshold {
         Ok((compressed, false))
     } else {
-        // Not worth compressing — store verbatim
-        Ok((data.to_vec(), true))
+        // The index signals uncompressed chunks by full chunk length.
+        // Pad only the stored representation. Stream size and hashes still
+        // cover exactly the original bytes of a short final chunk.
+        let mut stored = data.to_vec();
+        if stored.len() < chunk_size as usize {
+            stored.resize(chunk_size as usize, 0);
+        }
+        Ok((stored, true))
     }
 }
 
@@ -176,5 +182,22 @@ mod tests {
         if stored {
             assert_eq!(output, data);
         }
+    }
+
+    #[test]
+    fn incompressible_partial_chunk_has_unambiguous_index_length() {
+        let mut state = 1u32;
+        let data: Vec<u8> = (0..32767)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect();
+        let (encoded, stored) = compress_chunk(&data, Aff4Compression::Deflate, 32768).unwrap();
+        assert!(stored);
+        assert_eq!(encoded.len(), 32768);
+        assert_eq!(&encoded[..data.len()], &data);
     }
 }

@@ -132,6 +132,8 @@ impl FatDriver {
             offset: self.offset,
             position: 0,
             size: self.size,
+            buffer: Vec::new(),
+            buffer_start: 0,
         }
     }
 }
@@ -334,6 +336,8 @@ fn checked_fat_seek_position(base: u64, delta: i64) -> std::io::Result<u64> {
 
 /// I/O wrapper that implements Read + Write + Seek for fatfs
 struct FatIoWrapper {
+    buffer: Vec<u8>,
+    buffer_start: u64,
     device: Arc<dyn SeekableBlockDevice>,
     offset: u64,
     position: u64,
@@ -346,6 +350,31 @@ impl Read for FatIoWrapper {
             checked_fat_absolute_offset(self.offset, self.position).ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::InvalidInput, "FAT read offset overflow")
             })?;
+        // fatfs reads individual directory fields. Coalesce those small reads
+        // within this lookup without sharing cached data between file opens.
+        if !buf.is_empty() && buf.len() < 512 && self.position < self.size {
+            if self.position < self.buffer_start
+                || self.position - self.buffer_start >= self.buffer.len() as u64
+            {
+                self.buffer_start = self.position;
+                self.buffer
+                    .resize((self.size - self.position).min(4096) as usize, 0);
+                let read = self
+                    .device
+                    .read_at(absolute_offset, &mut self.buffer)
+                    .unwrap_or(0);
+                self.buffer.truncate(read);
+            }
+            let start = (self.position - self.buffer_start) as usize;
+            let n = buf.len().min(self.buffer.len().saturating_sub(start));
+            if n > 0 {
+                buf[..n].copy_from_slice(&self.buffer[start..start + n]);
+                self.position = checked_fat_read_position_advance(self.position, n)?;
+                return Ok(n);
+            }
+            // A failed speculative read can straddle an unavailable segment.
+            // Retry just the requested bytes and propagate any actual error.
+        }
         let bytes_read = self
             .device
             .read_at(absolute_offset, buf)

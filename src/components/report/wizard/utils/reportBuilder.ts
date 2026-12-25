@@ -25,7 +25,7 @@ import {
   buildProjectDbEvidenceAppendices,
   type ProjectDbReportEvidence,
 } from "../../../../report/api";
-import { detectEvidenceType } from "./evidenceUtils";
+import { detectEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
 
 export interface ReportBuilderParams {
   metadata: Accessor<ReportMetadata>;
@@ -47,6 +47,7 @@ export interface ReportBuilderParams {
   digitalSignatureConfirmed: Accessor<boolean>;
   approvalNotes: Accessor<string>;
   fileInfoMap: Map<string, ContainerInfo>;
+  fileStatusMap?: ReadonlyMap<string, { status: string; error?: string }>;
   fileHashMap: Map<string, FileHashInfo>;
   /** Timeline events derived from project activity log */
   projectTimeline?: Accessor<TimelineEvent[]>;
@@ -93,7 +94,14 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     if (!selectedEvidence().has(group.primaryFile.path)) continue;
 
     const info = fileInfoMap.get(group.primaryFile.path);
+    const status = params.fileStatusMap?.get(group.primaryFile.path);
     const hashInfo = fileHashMap.get(group.primaryFile.path);
+    const capacity = getDisplaySize(group, info);
+    const notes = [
+      getSegmentLabel(group, info),
+      info?.ad1?.missing_segments?.length ? `Missing segments: ${info.ad1.missing_segments.join(", ")}` : undefined,
+      status?.status === "error" && status.error ? `Evidence warning — ${status.error}` : undefined,
+    ].filter(Boolean);
 
     const ewfInfo = info?.e01 || info?.l01;
     const ad1Info = info?.ad1;
@@ -106,7 +114,7 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
       make: includeMetadata ? undefined : undefined, // EWF format doesn't have manufacturer in current schema
       model: includeMetadata ? (ewfInfo?.model ?? undefined) : undefined,
       serial_number: includeMetadata ? (ewfInfo?.serial_number ?? undefined) : undefined,
-      capacity: includeMetadata && group.totalSize > 0 ? String(group.totalSize) : undefined,
+      capacity: includeMetadata && capacity ? String(capacity) : undefined,
       // Only include timestamps if preference enabled
       acquisition_date: includeTimestamps
         ? (ewfInfo?.acquiry_date ?? ad1Info?.companion_log?.acquisition_date ?? undefined)
@@ -126,7 +134,7 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
             ]
           : [],
       verification_hashes: [],
-      notes: group.segmentCount > 1 ? `Multi-segment container with ${group.segmentCount} segments` : undefined,
+      notes: notes.join(". ") || undefined,
     });
   }
 
@@ -180,11 +188,18 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     chain_of_custody: chainOfCustody(),
     findings: findings(),
     timeline: projectTimeline ? projectTimeline() : [],
-    hash_records: [],
+    hash_records: evidenceItems.flatMap(item =>
+      item.acquisition_hashes.map(hash => ({
+        item_reference: item.description,
+        algorithm: hash.algorithm,
+        value: hash.value,
+        verified: hash.verified,
+      })),
+    ),
     tools: [
       {
-        name: "FFX - Forensic File Xplorer",
-        version: "1.0.0",
+        name: "CORE-FFX",
+        version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "unknown",
         vendor: "FFX Team",
         purpose: "Forensic image analysis and report generation",
       },

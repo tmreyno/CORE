@@ -135,27 +135,28 @@ export function StatusBar(props: StatusBarProps) {
         <Show when={(props.activityCount ?? 0) > 0 || (props.bookmarkCount ?? 0) > 0 || (props.noteCount ?? 0) > 0}>
           <div class="flex items-center gap-1.5 text-xs opacity-80 pl-2 border-l border-border/30">
             <Show when={(props.activityCount ?? 0) > 0}>
-              <span
+              <button type="button" disabled={!props.onActivityClick}
                 class={`flex items-center gap-0.5 ${props.onActivityClick ? "cursor-pointer hover:opacity-100 hover:text-accent" : ""}`}
                 title={`${props.activityCount} activity events — click to show`}
                 onClick={props.onActivityClick}
               >
                 <HiOutlineClipboardDocumentList class="w-3 h-3" /> {props.activityCount}
-              </span>
+              </button>
             </Show>
             <Show when={(props.bookmarkCount ?? 0) > 0}>
-              <span
+              <button type="button" disabled={!props.onBookmarkClick}
                 class={`flex items-center gap-0.5 ${props.onBookmarkClick ? "cursor-pointer hover:opacity-100 hover:text-accent" : ""}`}
                 title={`${props.bookmarkCount} bookmarks — click to show`}
                 onClick={props.onBookmarkClick}
               >
                 <HiOutlineBookmark class="w-3 h-3" /> {props.bookmarkCount}
-              </span>
+              </button>
             </Show>
             <Show when={(props.noteCount ?? 0) > 0}>
-              <span class="flex items-center gap-0.5" title={`${props.noteCount} notes`}>
+              <button type="button" disabled={!props.onNoteClick} onClick={props.onNoteClick}
+                class="flex items-center gap-0.5 hover:text-accent" title={`${props.noteCount} notes`}>
                 <HiOutlineDocumentText class="w-3 h-3" /> {props.noteCount}
-              </span>
+              </button>
             </Show>
           </div>
         </Show>
@@ -167,6 +168,7 @@ export function StatusBar(props: StatusBarProps) {
               status={props.autoSaveStatus || "idle"}
               enabled={props.autoSaveEnabled ?? false}
               lastSave={props.lastAutoSave}
+              onSave={props.onSaveNow}
               onToggle={props.onAutoSaveToggle}
             />
           </div>

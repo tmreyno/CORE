@@ -12,14 +12,11 @@
 import { Component, Show, For, createSignal, createMemo, onMount } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  HiOutlineArchiveBox,
   HiOutlineBookmark,
   HiOutlineDocumentText,
   HiOutlineClock,
-  HiOutlineFingerPrint,
   HiOutlineTag,
   HiOutlineUser,
-  HiOutlineShieldCheck,
   HiOutlineArrowUpTray,
   HiOutlineClipboardDocumentList,
   HiOutlineFolderOpen,
@@ -80,19 +77,17 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
   const totalEvidenceSize = createMemo(() =>
     props.discoveredFiles().reduce((sum, f) => sum + (f.size || 0), 0),
   );
-  const hashedCount = createMemo(() => {
-    let count = 0;
-    for (const [, info] of props.fileHashMap()) {
-      if (info.hash) count++;
+  // Hash history also includes nested entries and files outside the current scan.
+  const progress = createMemo(() => {
+    const hashes = props.fileHashMap();
+    let hashed = 0;
+    let verified = 0;
+    for (const file of props.discoveredFiles()) {
+      const info = hashes.get(file.path);
+      if (info?.hash) hashed++;
+      if (info?.verified === true) verified++;
     }
-    return count;
-  });
-  const verifiedCount = createMemo(() => {
-    let count = 0;
-    for (const [, info] of props.fileHashMap()) {
-      if (info.verified === true) count++;
-    }
-    return count;
+    return { hashed, verified };
   });
 
   const sessionCount = createMemo(() => props.project()?.sessions?.length ?? 0);
@@ -103,11 +98,11 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
   const currentUser = createMemo(() => props.project()?.current_user ?? "—");
   const userCount = createMemo(() => props.project()?.users?.length ?? 0);
 
-  // Recent activity (last 8 entries)
+  // Recent activity (last 3 entries)
   const recentActivity = createMemo(() => {
     const activityLog = props.project()?.activity_log;
     if (!activityLog || activityLog.length === 0) return [];
-    return activityLog.slice(0, 8);
+    return activityLog.slice(0, 3);
   });
 
   // Evidence type breakdown
@@ -129,11 +124,11 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
         fallback={
           <div class="flex-1 flex items-center justify-center text-txt-muted text-sm">
             <div class="text-center space-y-2">
-              <span class="text-3xl">📂</span>
+              <span class="text-3xl"><HiOutlineFolderOpen class="w-8 h-8 mx-auto text-accent" /></span>
               <p>No project loaded</p>
               <p class="text-xs">Open or create a project to see the dashboard</p>
               <Show when={props.onOpenProject || props.onNewProject}>
-                <div class="flex items-center justify-center gap-2 pt-2">
+                <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <Show when={props.onNewProject}>
                     <button class="btn btn-primary btn-sm" onClick={() => props.onNewProject?.()}>
                       <HiOutlinePlusCircle class="w-4 h-4" />
@@ -159,24 +154,76 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
           <Show when={projectDesc()}>
             <p class="text-xs text-txt-muted line-clamp-2">{projectDesc()}</p>
           </Show>
-          <div class="flex items-center gap-3 text-2xs text-txt-muted">
+          <div class="flex flex-wrap items-center gap-x-2 text-2xs text-txt-muted">
             <span>Created {createdAt()}</span>
-            <span>·</span>
             <span>Saved {savedAt()}</span>
           </div>
         </div>
 
-        {/* === Stats Grid === */}
+        <section class="space-y-2 text-xs">
+          <div class="flex items-center justify-between">
+            <h3 class="font-semibold text-txt">Evidence progress</h3>
+            <Show when={props.canBrowseEvidence !== false && props.onNavigateTab}>
+              <button class="text-accent hover:underline" onClick={() => props.onNavigateTab?.("evidence")}>Browse</button>
+            </Show>
+          </div>
+          <Show when={evidenceCount()} fallback={<p class="text-txt-muted">No evidence discovered yet.</p>}>
+            <progress class="block w-full h-1.5 accent-accent" aria-label="Evidence hashed" max={evidenceCount()} value={progress().hashed} />
+            <div class="flex flex-wrap justify-between gap-1 text-txt-secondary">
+              <span>{progress().hashed} of {evidenceCount()} hashed</span>
+              <span>{progress().verified} verified</span>
+            </div>
+          </Show>
+        </section>
+
+        {/* === Recent Activity === */}
+        <Show when={recentActivity().length > 0}>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-semibold text-txt-secondary uppercase tracking-wider">Recent Activity</h3>
+              <button class="text-2xs text-accent hover:underline" onClick={() => props.onNavigateTab?.("activity")}>
+                View all ({activityCount()})
+              </button>
+            </div>
+            <div class="space-y-0.5">
+              <For each={recentActivity()}>
+                {(entry) => {
+                  const time = new Date(entry.timestamp);
+                  const ago = formatTimeAgo(time);
+                  return (
+                    <div class="flex items-start gap-2 px-2 py-1.5 rounded hover:bg-bg-hover text-xs group">
+                      <HiOutlineClock class="w-3 h-3 text-txt-muted mt-0.5 flex-shrink-0" />
+                      <div class="flex-1 min-w-0">
+                        <p class="text-txt break-words line-clamp-2" title={entry.description}>{entry.description}</p>
+                        <p class="text-2xs text-txt-muted">
+                          {entry.action} · <time title={time.toLocaleString()} datetime={entry.timestamp}>{ago}</time>
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
+        </Show>
+
         <div class="grid grid-cols-2 gap-2">
-          <StatCard icon={HiOutlineArchiveBox} label="Evidence" value={evidenceCount()} accent onClick={() => props.onNavigateTab?.("evidence")} />
-          <StatCard icon={HiOutlineFingerPrint} label="Hashed" value={`${hashedCount()} / ${evidenceCount()}`} />
           <StatCard icon={HiOutlineBookmark} label="Bookmarks" value={props.bookmarkCount()} onClick={() => props.onNavigateTab?.("bookmarks")} />
-          <StatCard icon={HiOutlineDocumentText} label="Notes" value={props.noteCount()} />
+          <StatCard icon={HiOutlineDocumentText} label="Notes" value={props.noteCount()} onClick={props.onOpenNotes} />
           <StatCard icon={HiOutlineTag} label="Tags" value={tagCount()} />
-          <StatCard icon={HiOutlineShieldCheck} label="Verified" value={verifiedCount()} />
-          <StatCard icon={HiOutlineClipboardDocumentList} label="Reports" value={reportCount()} onClick={props.onReport} />
-          <StatCard icon={HiOutlineArrowUpTray} label="Export" value="" onClick={props.onExport} />
           <StatCard icon={HiOutlineUser} label="Sessions" value={sessionCount()} />
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <Show when={props.onReport}>
+            <button class="btn btn-secondary btn-sm" onClick={props.onReport}>
+              <HiOutlineClipboardDocumentList class="w-4 h-4" /> New report ({reportCount()} existing)
+            </button>
+          </Show>
+          <Show when={props.onExport}>
+            <button class="btn btn-secondary btn-sm" onClick={props.onExport}>
+              <HiOutlineArrowUpTray class="w-4 h-4" /> Export files
+            </button>
+          </Show>
         </div>
 
         {/* === Evidence Summary === */}
@@ -209,37 +256,6 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
             <span class="text-txt-muted ml-auto">({userCount()} total)</span>
           </Show>
         </div>
-
-        {/* === Recent Activity === */}
-        <Show when={recentActivity().length > 0}>
-          <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-semibold text-txt-secondary uppercase tracking-wider">Recent Activity</h3>
-              <button class="text-2xs text-accent hover:underline" onClick={() => props.onNavigateTab?.("activity")}>
-                View all ({activityCount()})
-              </button>
-            </div>
-            <div class="space-y-0.5">
-              <For each={recentActivity()}>
-                {(entry) => {
-                  const time = new Date(entry.timestamp);
-                  const ago = formatTimeAgo(time);
-                  return (
-                    <div class="flex items-start gap-2 px-2 py-1.5 rounded hover:bg-bg-hover text-xs group">
-                      <HiOutlineClock class="w-3 h-3 text-txt-muted mt-0.5 flex-shrink-0" />
-                      <div class="flex-1 min-w-0">
-                        <p class="text-txt truncate">{entry.description}</p>
-                        <p class="text-2xs text-txt-muted">
-                          {entry.action} · {ago}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                }}
-              </For>
-            </div>
-          </div>
-        </Show>
 
         {/* === DB Stats (if available) === */}
         <Show when={dbStats()}>

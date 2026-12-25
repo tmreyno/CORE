@@ -696,18 +696,6 @@ impl Session {
                     "AD1 offset 0x{:x} out of range: requires segment {} but only {} segments available",
                     offset, file_cursor + 1, segment_count
                 )))?;
-            let mut to_read = remaining;
-            if data_cursor + to_read > file_size {
-                to_read = file_size.saturating_sub(data_cursor);
-            }
-            if to_read == 0 {
-                return Err(ContainerError::ParseError(format!(
-                    "AD1 read failed: offset 0x{:x} exceeds segment {} data size ({} bytes)",
-                    offset,
-                    file_cursor + 1,
-                    file_size
-                )));
-            }
 
             let file_opt = self.files.get_mut(file_cursor).ok_or_else(|| {
                 ContainerError::SegmentError(format!(
@@ -725,6 +713,14 @@ impl Session {
                 ))
             })?;
 
+            // A short segment is a gap, not permission to substitute bytes from the next one.
+            let to_read = remaining.min(seg_span - data_cursor);
+            if to_read > file_size.saturating_sub(data_cursor) {
+                return Err(ContainerError::SegmentError(format!(
+                    "AD1 segment {} is truncated at data offset {file_size}",
+                    file_cursor + 1
+                )));
+            }
             file.seek(SeekFrom::Start(data_cursor + AD1_LOGICAL_MARGIN))
                 .map_err(|e| {
                     ContainerError::IoError(format!(
@@ -1208,8 +1204,8 @@ impl Session {
             let stored = match params.algorithm {
                 HashAlgorithm::Md5 => find_hash(&item.metadata, MD5_HASH),
                 HashAlgorithm::Sha1 => find_hash(&item.metadata, SHA1_HASH),
-                HashAlgorithm::Sha256
-                | HashAlgorithm::Sha512
+                HashAlgorithm::Sha256 => find_sha256_hash(&item.metadata),
+                HashAlgorithm::Sha512
                 | HashAlgorithm::Blake3
                 | HashAlgorithm::Blake2
                 | HashAlgorithm::Xxh3

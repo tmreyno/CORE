@@ -72,7 +72,8 @@ export type L01WritePhase =
   | "buildingTables"
   | "writingLtree"
   | "computingHash"
-  | "finalizing";
+  | "finalizing"
+  | "verifying";
 
 /**
  * Progress event emitted during L01 creation
@@ -100,6 +101,7 @@ export interface L01ExportProgress {
  * Result of a successful L01 export
  */
 export interface L01ExportResult {
+  verified: boolean;
   /** Output file path(s) created */
   outputPaths: string[];
   /** Total files written into the L01 */

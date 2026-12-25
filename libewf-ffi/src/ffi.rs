@@ -507,6 +507,12 @@ extern "C" {
     // Segment file info (modern libewf 20251220+)
     // =========================================================================
 
+    pub fn libewf_handle_get_number_of_checksum_errors(
+        handle: *mut libewf_handle_t,
+        count: *mut u32,
+        error: *mut *mut libewf_error_t,
+    ) -> c_int;
+
     /// Determines if the segment files are corrupted
     /// Returns 1 if corrupted, 0 if not, or -1 on error
     pub fn libewf_handle_segment_files_corrupted(

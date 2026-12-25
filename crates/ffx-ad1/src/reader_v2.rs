@@ -174,6 +174,9 @@ impl SessionV2 {
         let fragment_size =
             (segment_header.fragments_size as u64 * 65536).saturating_sub(AD1_LOGICAL_MARGIN);
 
+        if fragment_size == 0 {
+            return Err(Ad1Error::InvalidFormat("Invalid AD1 fragment size".into()));
+        }
         let expected_count = segment_header.segment_number;
         debug!(
             "Opening AD1: {} segments expected, fragment_size={}",
@@ -458,7 +461,17 @@ impl SessionV2 {
             let offset_in_segment = current_offset % self.fragment_size;
 
             // How much can we read from this segment?
-            let available = segment.size.saturating_sub(offset_in_segment);
+            let available = segment
+                .size
+                .min(self.fragment_size)
+                .saturating_sub(offset_in_segment);
+            if available == 0 {
+                return Err(Ad1Error::IoError(format!(
+                    "AD1 segment {} is truncated at data offset {}",
+                    segment_idx + 1,
+                    offset_in_segment
+                )));
+            }
             let to_read = remaining.min(available);
 
             // Read from this segment (add logical margin to offset)

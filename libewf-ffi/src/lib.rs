@@ -54,11 +54,13 @@
 
 pub mod error;
 pub mod ffi;
+mod integrity;
 pub mod reader;
 pub mod writer;
 
 // Re-export key types at crate root
 pub use error::{Error, Result};
+pub use integrity::check_segments as check_ewf1_segments;
 pub use reader::{
     EwfDetectedCompressionMethod, EwfDetectedFormat, EwfImageInfo, EwfReadCaseInfo, EwfReader,
 };

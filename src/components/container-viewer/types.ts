@@ -17,6 +17,7 @@ export interface ContainerEntryViewerProps {
   viewMode: EntryViewMode;
   /** Callback when user wants to go back/close this view */
   onBack?: () => void;
+  onBookmarkEntry?: (entry: SelectedEntry) => void;
   /** Callback when user toggles view mode */
   onViewModeChange?: (mode: EntryViewMode) => void;
   /** Callback when viewer metadata is available (for right panel) */

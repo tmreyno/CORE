@@ -15,7 +15,6 @@ import { getDirname } from "../../../../../utils/pathUtils";
 import {
   HiOutlineServer,
   HiOutlineCalendarDays,
-  HiOutlineCheckCircle,
   HiOutlineChevronDown,
   HiOutlineChevronUp,
   HiOutlineInformationCircle,
@@ -25,7 +24,7 @@ import {
 import { EVIDENCE_TYPES } from "../../../constants";
 import type { EvidenceType } from "../../../types";
 import { useWizard } from "../../WizardContext";
-import { getDisplayName, getDisplaySize, getAcquisitionDate, detectEvidenceType } from "../../utils/evidenceUtils";
+import { getSegmentLabel, getDisplayName, getDisplaySize, getAcquisitionDate, detectEvidenceType } from "../../utils/evidenceUtils";
 import { countEwfFields, countAd1Fields, countUfedFields } from "./fieldCounters";
 import { ContainerMetadata } from "./ContainerMetadata";
 import { StoredHashesDetail } from "./StoredHashesDetail";
@@ -35,6 +34,7 @@ export function EvidenceCard(props: EvidenceCardProps) {
   const ctx = useWizard();
   const file = props.group.primaryFile;
   const info = () => ctx.props.fileInfoMap.get(file.path);
+  const status = () => ctx.props.fileStatusMap?.get(file.path);
   const hashInfo = () => ctx.props.fileHashMap.get(file.path);
   const isSelected = () => ctx.selectedEvidence().has(file.path);
 
@@ -45,6 +45,7 @@ export function EvidenceCard(props: EvidenceCardProps) {
     return { totalSize, acqDate };
   };
 
+  const segmentLabel = () => getSegmentLabel(props.group, info());
   const displayName = () => getDisplayName(props.group);
 
   // Auto-detect evidence type if not overridden
@@ -91,9 +92,9 @@ export function EvidenceCard(props: EvidenceCardProps) {
             <span class="text-xs px-2 py-0.5 bg-accent/10 text-accent rounded-full font-medium">
               {file.container_type}
             </span>
-            <Show when={props.group.segmentCount > 1}>
+            <Show when={segmentLabel()}>
               <span class="text-xs px-2 py-0.5 bg-blue-500/10 text-blue-400 rounded-full font-medium">
-                {props.group.segmentCount} segments
+                {segmentLabel()}
               </span>
             </Show>
           </div>
@@ -104,7 +105,7 @@ export function EvidenceCard(props: EvidenceCardProps) {
             <Show when={displayInfo()?.totalSize}>
               <span class="text-xs text-txt/60 flex items-center gap-1">
                 <HiOutlineServer class="w-3 h-3" /> {formatBytes(displayInfo()!.totalSize!)}
-                <Show when={props.group.segmentCount > 1}>
+                <Show when={segmentLabel()}>
                   <span class="text-txt/40">(total)</span>
                 </Show>
               </span>
@@ -114,14 +115,16 @@ export function EvidenceCard(props: EvidenceCardProps) {
                 <HiOutlineCalendarDays class="w-3 h-3" /> {displayInfo()!.acqDate}
               </span>
             </Show>
+            <Show when={status()?.status === "error" && status()?.error}>
+              <span class="text-xs text-error break-all">{status()?.error}</span>
+            </Show>
             <Show when={hashInfo()}>
               <span class={`text-xs font-mono flex items-center gap-1 ${
                 hashInfo()!.verified === true ? 'text-success' :
                 hashInfo()!.verified === false ? 'text-error' : 'text-txt/60'
               }`}>
-                <HiOutlineCheckCircle class="w-3 h-3" /> {hashInfo()!.algorithm}
-                {hashInfo()!.verified === true && " ✓"}
-                {hashInfo()!.verified === false && " ✗"}
+                {hashInfo()!.algorithm}
+                {hashInfo()!.verified === true ? " ✓ Verified" : hashInfo()!.verified === false ? " ✗ Mismatch" : " — Unverified"}
               </span>
             </Show>
           </div>

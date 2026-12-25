@@ -316,6 +316,24 @@ describe("createSearchHandlers", () => {
       expect(fm.activeFile()).toBe(file);
     });
 
+    it.each(["E01", "AD1"])("opens the matched file inside %s", (type) => {
+      const container = makeFile("/case/image." + type, type);
+      const fm = mockFileManager([container]);
+      const onOpenEntry = vi.fn();
+      const { handleSearchResultSelect } = createSearchHandlers({
+        fileManager: fm as any, projectManager: mockProjectManager() as any, onOpenEntry,
+      });
+      const path = type === "E01" ? "/Partition1_FAT16/ROUTE.TXT" : "Receipt.txt";
+      handleSearchResultSelect({
+        id: "match", path, name: path.split("/").pop()!, size: 52, isDir: false,
+        score: 80, matchType: "content", containerPath: container.path,
+      });
+      expect(onOpenEntry).toHaveBeenCalledWith(expect.objectContaining({
+        containerPath: container.path, entryPath: path, isVfsEntry: type === "E01",
+      }));
+      expect(fm.selectAndViewFile).not.toHaveBeenCalled();
+    });
+
     it("opens the parent container for container results through the normal select-and-view path", async () => {
       const container = makeFile("/evidence/archive.zip");
       const fm = mockFileManager([container]);

@@ -9,6 +9,7 @@ import {
   groupEvidenceFiles,
   detectEvidenceType,
   getDisplayName,
+  getSegmentLabel,
   getDisplaySize,
   getAcquisitionDate,
 } from "../evidenceUtils";
@@ -77,6 +78,15 @@ describe("groupEvidenceFiles", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].segmentCount).toBe(2);
     expect(groups[0].baseName).toBe("logical");
+  });
+
+  it("keeps same-stem E01 and AD1 acquisitions distinct", () => {
+    const groups = groupEvidenceFiles(["disk.E01", "disk.ad1", "disk.ad10", "disk.ad2", "disk.ad"]
+      .map(filename => makeFile({ filename })));
+    expect(groups).toHaveLength(3);
+    expect(groups[2].primaryFile.filename).toBe("disk.ad");
+    expect(groups[1].segments.map(f => f.filename)).toEqual(["disk.ad1", "disk.ad2", "disk.ad10"]);
+    expect(getSegmentLabel(groups[1])).toBe("3 segments");
   });
 
   it("groups AD1 segments together", () => {
@@ -196,14 +206,12 @@ describe("detectEvidenceType", () => {
     expect(detectEvidenceType(makeFile({ filename: "sd_card.dd", container_type: "raw" }))).toBe("MemoryCard");
   });
 
-  it("detects SSD (when sd is not also in name)", () => {
-    // Note: "ssd" also contains "sd" which matches MemoryCard first in detection order.
-    // SSD detection only triggers when "ssd" is present without "sd" substring matching first.
-    // The SSD check requires the filename to NOT also trigger the earlier "sd" check.
-    // Since name.includes("sd") matches "ssd", use a filename where SSD is clear:
-    const result = detectEvidenceType(makeFile({ filename: "ssd_image.E01", container_type: "e01" }));
-    // "ssd" contains "sd" so it matches MemoryCard before SSD in the detection order
-    expect(result).toBe("MemoryCard");
+  it("distinguishes an SSD from an SD card", () => {
+    expect(detectEvidenceType(makeFile({ filename: "ssd_image.E01", container_type: "e01" }))).toBe("SSD");
+  });
+
+  it("does not infer physical hardware from an archive", () => {
+    expect(detectEvidenceType(makeFile({ filename: "usb_records.zip", container_type: "zip" }))).toBe("Other");
   });
 
   it("detects laptop", () => {
@@ -242,8 +250,8 @@ describe("detectEvidenceType", () => {
     expect(detectEvidenceType(makeFile({ filename: "onedrive_export.zip", container_type: "archive" }))).toBe("CloudStorage");
   });
 
-  it("defaults to HardDrive for unknown types", () => {
-    expect(detectEvidenceType(makeFile({ filename: "unknown.bin", container_type: "raw" }))).toBe("HardDrive");
+  it("does not assume a drive type for unknown media", () => {
+    expect(detectEvidenceType(makeFile({ filename: "unknown.bin", container_type: "raw" }))).toBe("Other");
   });
 });
 

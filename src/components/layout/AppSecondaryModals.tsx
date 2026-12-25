@@ -111,11 +111,14 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
             files={props.fileManager.discoveredFiles()}
             fileInfoMap={props.fileManager.fileInfoMap()}
             fileHashMap={props.hashManager.fileHashMap()}
+            fileStatusMap={props.fileManager.fileStatusMap()}
             activityLog={props.projectManager.project()?.activity_log}
             sessions={props.projectManager.project()?.sessions}
             projectName={props.projectManager.projectName() || undefined}
             projectDescription={props.projectManager.project()?.description}
             caseNumber={props.projectManager.caseNumber() || undefined}
+            projectExaminer={props.projectManager.project()?.owner_name}
+            exportsPath={props.projectManager.projectLocations()?.exports_path || undefined}
             caseName={props.projectManager.caseName() || undefined}
             caseDocumentsCache={props.projectManager.project()?.case_documents_cache?.documents}
             bookmarks={props.projectManager.project()?.bookmarks}

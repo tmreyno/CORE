@@ -148,6 +148,7 @@ pub mod rdf_types {
     pub const MAP: &str = "http://aff4.org/Schema#Map";
     pub const IMAGE_STREAM: &str = "http://aff4.org/Schema#ImageStream";
     pub const FILE_IMAGE: &str = "http://aff4.org/Schema#FileImage";
+    pub const FOLDER_IMAGE: &str = "http://aff4.org/Schema#FolderImage";
     pub const FOLDER: &str = "http://aff4.org/Schema#Folder";
     pub const ZIP_VOLUME: &str = "http://aff4.org/Schema#ZipVolume";
     pub const ZIP_SEGMENT: &str = "http://aff4.org/Schema#ZipSegment";

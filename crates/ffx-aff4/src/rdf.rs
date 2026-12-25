@@ -254,7 +254,7 @@ pub fn parse_turtle(content: &str) -> Aff4Result<RdfGraph> {
     }
 
     let mut current_subject: Option<String> = None;
-    let mut in_multiline = false;
+    let mut continued_predicate: Option<String> = None;
 
     for line in content.lines() {
         let line = line.trim();
@@ -282,64 +282,46 @@ pub fn parse_turtle(content: &str) -> Aff4Result<RdfGraph> {
             continue;
         }
 
-        // Check if this starts a new subject (line starts with <uri>)
-        if line.starts_with('<') && !in_multiline {
-            // Extract subject URI
-            if let Some(end) = line.find('>') {
-                current_subject = Some(line[1..end].to_string());
-                // Check if there's a predicate-object on the same line
-                let rest = line[end + 1..].trim();
-                if !rest.is_empty() {
-                    parse_predicate_object(rest, &current_subject, &prefixes, &mut graph);
-                }
-                in_multiline = true;
-            }
-            continue;
-        }
-
-        // Continuation of current subject
-        if in_multiline {
-            if line.ends_with('.') {
-                // End of this subject block
-                let rest = line.trim_end_matches('.').trim();
-                if !rest.is_empty() {
-                    parse_predicate_object(rest, &current_subject, &prefixes, &mut graph);
-                }
-                in_multiline = false;
+        // A comma continues an object list, a semicolon keeps the subject,
+        // and a period ends the statement. Consume only trailing separators
+        // so punctuation inside quoted literals and URIs remains intact.
+        let rest = if current_subject.is_none() {
+            let Some((subject, rest)) = split_first_token(line) else {
                 continue;
+            };
+            current_subject = Some(resolve_uri(&subject, &prefixes));
+            rest
+        } else {
+            line.to_owned()
+        };
+        let Some(subject) = current_subject.as_deref() else {
+            continue;
+        };
+        let pair = if let Some(predicate) = continued_predicate.take() {
+            Some((predicate, rest.clone()))
+        } else {
+            split_first_token(&rest).map(|(p, object)| {
+                let predicate = if p == "a" {
+                    crate::types::rdf_predicates::RDF_TYPE.to_owned()
+                } else {
+                    resolve_uri(&p, &prefixes)
+                };
+                (predicate, object)
+            })
+        };
+        if let Some((predicate, object)) = pair {
+            let value = object.trim_end_matches([',', ';', '.']).trim_end();
+            graph.add(subject, &predicate, &parse_object(value, &prefixes));
+            if rest.ends_with(',') {
+                continued_predicate = Some(predicate);
             }
-
-            let rest = line.trim_end_matches(';').trim();
-            if !rest.is_empty() {
-                parse_predicate_object(rest, &current_subject, &prefixes, &mut graph);
-            }
+        }
+        if rest.ends_with('.') {
+            current_subject = None;
         }
     }
 
     Ok(graph)
-}
-
-/// Parse a "predicate object" pair from a Turtle line.
-fn parse_predicate_object(
-    line: &str,
-    subject: &Option<String>,
-    prefixes: &HashMap<String, String>,
-    graph: &mut RdfGraph,
-) {
-    let subject = match subject {
-        Some(s) => s,
-        None => return,
-    };
-
-    let (pred_str, obj_str) = match split_first_token(line) {
-        Some(pair) => pair,
-        None => return,
-    };
-
-    let predicate = resolve_uri(&pred_str, prefixes);
-    let object = parse_object(&obj_str, prefixes);
-
-    graph.add(subject, &predicate, &object);
 }
 
 /// Split line into first token and remainder.
@@ -405,6 +387,14 @@ fn parse_object(token: &str, prefixes: &HashMap<String, String>) -> String {
 
     // String literal (possibly typed)
     if token.starts_with('"') {
+        if let Some((literal, datatype)) = token.rsplit_once("^^") {
+            if literal.ends_with('"') {
+                let uri = resolve_uri(datatype, prefixes);
+                if crate::types::Aff4HashAlgorithm::from_rdf_uri(&uri).is_some() {
+                    return format!("{}|{}", uri, parse_string_literal(literal));
+                }
+            }
+        }
         return parse_string_literal(token);
     }
 

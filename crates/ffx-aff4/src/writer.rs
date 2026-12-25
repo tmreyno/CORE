@@ -128,7 +128,11 @@ impl Aff4Writer {
         let chunk_size = config.chunk_size;
         let chunks_per_segment = config.chunks_per_segment;
 
-        let mut linear_hasher = StreamHasher::new(&config.linear_hashes);
+        let mut algorithms = config.linear_hashes.clone();
+        if algorithms.is_empty() {
+            algorithms.push(Aff4HashAlgorithm::Sha256);
+        }
+        let mut linear_hasher = StreamHasher::new(&algorithms);
         let mut map_writer = MapWriter::new();
 
         let mut bytes_written: u64 = 0;
@@ -341,7 +345,34 @@ impl Aff4Writer {
 
         zip.set_comment(volume_urn.as_str());
         let finished = zip.finish().map_err(Aff4Error::Zip)?;
-        let container_bytes = finished.metadata().map(|m| m.len()).unwrap_or(0);
+        finished.sync_all().map_err(Aff4Error::Io)?;
+        let container_bytes = finished.metadata().map_err(Aff4Error::Io)?.len();
+        drop(finished);
+        emit_progress(
+            &mut progress_fn,
+            Aff4Phase::Verifying,
+            0,
+            source_size,
+            "",
+            0,
+            0,
+        );
+        let mut reader = crate::Aff4Reader::open(&output_path)?;
+        if reader.volume_urn() != volume_urn || reader.streams().len() != 1 {
+            return Err(Aff4Error::InvalidContainer(
+                "Unexpected reopened physical volume".into(),
+            ));
+        }
+        reader.verify_written_stream(&image_urn, source_size, &linear_hashes, cancel_flag)?;
+        emit_progress(
+            &mut progress_fn,
+            Aff4Phase::Verifying,
+            source_size,
+            source_size,
+            "",
+            0,
+            0,
+        );
 
         let compression_ratio = if source_size > 0 {
             container_bytes as f64 / source_size as f64

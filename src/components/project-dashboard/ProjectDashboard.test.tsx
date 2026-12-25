@@ -55,3 +55,21 @@ describe("ProjectDashboard", () => {
     dispose();
   });
 });
+
+it("counts only current evidence and links directly to notes", () => {
+  const onOpenNotes = vi.fn();
+  const hash = { algorithm: "SHA-256", hash: "abc", verified: true };
+  const { container, dispose } = renderComponent(() => (
+    <ProjectDashboard
+      project={() => ({ name: "Example" } as import("../../types/project").FFXProject)}
+      discoveredFiles={() => [{ path: "/image", filename: "image", size: 100, container_type: "ad1" }]}
+      fileHashMap={() => new Map([["/image", hash], ["/nested", hash]])}
+      bookmarkCount={() => 0} noteCount={() => 1} onOpenNotes={onOpenNotes}
+    />
+  ));
+  expect(container.textContent).toContain("1 of 1 hashed");
+  expect(container.textContent).toContain("1 verified");
+  Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Notes"))!.click();
+  expect(onOpenNotes).toHaveBeenCalledOnce();
+  dispose();
+});

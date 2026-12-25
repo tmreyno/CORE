@@ -96,7 +96,7 @@ export function getHashState(
   if (fileHash?.verified === true) return "verified";
   if (fileHash?.verified === false) return "failed";
   if (fileHash) return "computed";
-  if (hasVerifiedMatch(fileInfo, hashHistory)) return "verified";
+  // History describes earlier attempts. Only a current result can be verified.
   if (getStoredHashCount(fileInfo) > 0) return "stored";
   if ((hashHistory?.length ?? 0) > 0) return "computed";
   return "none";

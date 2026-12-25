@@ -331,7 +331,7 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
   };
 
   const hasUnhashed = () => files().some(f => !f.hash && !f.error);
-  const completedCount = () => files().filter(f => f.hash).length;
+  const completedCount = () => files().filter(f => f.hash && !f.error).length;
   const errorCount = () => files().filter(f => f.error).length;
 
   const basename = (path: string) => {
@@ -347,7 +347,7 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
 
   return (
     <AcquireProcessShell
-      title="Verify Hashes"
+      title="Compute Hashes"
       onBack={props.onBack}
       inline={props.inline}
       shellClass=""
@@ -369,7 +369,7 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
               <Show when={completedCount() > 0}>
                 <span class="text-success flex items-center gap-0.5">
                   <HiOutlineCheck class="w-3 h-3" />
-                  {completedCount()} verified
+                  {completedCount()} hashed
                 </span>
               </Show>
               <Show when={errorCount() > 0}>
@@ -576,8 +576,8 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
           <Show when={files().length === 0 && !(props.hasProject() && props.evidenceCount() > 0)}>
             <div class="flex flex-col items-center justify-center py-16">
               <HiOutlineFingerPrint class="w-12 h-12 text-accent/15 mb-5" />
-              <p class="text-base font-medium text-txt mb-1">Verify File Integrity</p>
-              <p class="text-xs text-txt-muted mb-8">Compute and verify cryptographic hashes for forensic evidence</p>
+              <p class="text-base font-medium text-txt mb-1">Compute File Hashes</p>
+              <p class="text-xs text-txt-muted mb-8">Compare the computed hash with a trusted source hash to verify integrity.</p>
               <div class="space-y-5 text-left max-w-sm w-full">
                 <div class="flex items-start gap-3">
                   <div class="flex items-center justify-center w-6 h-6 rounded-full bg-accent/10 text-accent text-xs font-bold shrink-0 mt-0.5">1</div>

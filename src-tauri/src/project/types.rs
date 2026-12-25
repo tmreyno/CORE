@@ -120,6 +120,10 @@ pub struct ProjectTab {
     /// Entry name - for entry tabs
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_name: Option<String>,
+    /// Preserve viewer-specific tab fields (size, format, offsets, metadata,
+    /// collection state) across the frontend to native serialization boundary.
+    #[serde(flatten)]
+    pub viewer_state: HashMap<String, serde_json::Value>,
     /// Processed database path - for processed db tabs
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processed_db_path: Option<String>,
@@ -201,8 +205,12 @@ pub struct CachedDiscoveredFile {
 pub struct CachedFileHash {
     pub algorithm: String,
     pub hash: String,
-    #[serde(default, deserialize_with = "deserialize_bool_or_null")]
-    pub verified: bool,
+    #[serde(default)]
+    pub verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_against: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_source: Option<String>,
     pub computed_at: String,
 }
 

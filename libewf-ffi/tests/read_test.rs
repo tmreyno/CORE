@@ -573,52 +573,79 @@ fn test_detected_format_properties() {
 #[cfg_attr(
     not(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     )),
     ignore = "Requires libewf built with patches/libewf/ewf2-compression.patch"
 )]
 fn test_reader_v2_bzip2_round_trip() {
-    let tmp = TempDir::new().unwrap();
-    let output_path = tmp.path().join("test_bzip2");
+    check_v2_round_trip(
+        EwfCompression::Best,
+        EwfCompressionMethod::Bzip2,
+        EwfDetectedCompressionMethod::Bzip2,
+    );
+}
 
+#[test]
+fn test_reader_v2_deflate_and_uncompressed_integrity() {
+    for level in [EwfCompression::Fast, EwfCompression::None] {
+        check_v2_round_trip(
+            level,
+            EwfCompressionMethod::Deflate,
+            EwfDetectedCompressionMethod::Deflate,
+        );
+    }
+}
+
+fn check_v2_round_trip(
+    compression: EwfCompression,
+    compression_method: EwfCompressionMethod,
+    expected: EwfDetectedCompressionMethod,
+) {
+    use digest::Digest;
+    let tmp = TempDir::new().unwrap();
+    // Cross multiple 32 KiB chunks and finish with one sector.
+    let data: Vec<u8> = (0..(3 * 32768 + 512))
+        .map(|i| ((i / 32768 + i % 251) % 256) as u8)
+        .collect();
+    let md5 = hex::encode(md5::Md5::digest(&data));
+    let sha1 = hex::encode(sha1::Sha1::digest(&data));
+    let sha256 = hex::encode(sha2::Sha256::digest(&data));
     let config = EwfWriterConfig {
         format: EwfFormat::V2Encase7,
-        compression: EwfCompression::Best,
-        compression_method: EwfCompressionMethod::Bzip2,
-        media_size: Some(32 * 1024),
+        compression,
+        compression_method,
+        media_size: Some(data.len() as u64),
         case_info: EwfCaseInfo {
-            case_number: Some("BZIP2-TEST".to_string()),
+            case_number: Some("EWF2-TEST".into()),
             ..Default::default()
         },
         ..Default::default()
     };
-
-    let mut writer = EwfWriter::create(&output_path, config).unwrap();
-    let data: Vec<u8> = (0..32 * 1024).map(|i| (i % 256) as u8).collect();
-    writer.write_all(&data).unwrap();
+    let mut writer = EwfWriter::create(tmp.path().join("image"), config).unwrap();
+    for chunk in data.chunks(8191) {
+        writer.write_all(chunk).unwrap();
+    }
+    writer.set_md5_hash(&md5).unwrap();
+    writer.set_sha1_hash(&sha1).unwrap();
     writer.finalize().unwrap();
+    drop(writer);
 
-    // Read back — V2Encase7 uses .Ex01 extension
-    let ex01_path = tmp.path().join("test_bzip2.Ex01");
-    let reader = EwfReader::open(&ex01_path).unwrap();
+    let reader = EwfReader::open(tmp.path().join("image.Ex01")).unwrap();
     let info = reader.image_info().unwrap();
-
     assert_eq!(info.format, EwfDetectedFormat::V2Encase7);
-    assert!(info.format.is_v2());
-    assert_eq!(info.media_size, 32 * 1024);
-    assert_eq!(info.compression_method, EwfDetectedCompressionMethod::Bzip2);
-    assert_eq!(info.case_info.case_number.as_deref(), Some("BZIP2-TEST"));
-
-    // Read data back and verify
-    let mut read_buf = vec![0u8; 32 * 1024];
-    let n = reader.read_at(0, &mut read_buf).unwrap();
-    assert_eq!(n, 32 * 1024);
-    for (i, byte) in read_buf.iter().enumerate() {
+    assert_eq!(info.media_size, data.len() as u64);
+    assert_eq!(info.compression_method, expected);
+    assert_eq!(info.case_info.case_number.as_deref(), Some("EWF2-TEST"));
+    assert_eq!(info.md5_hash, Some(md5.clone()));
+    assert_eq!(info.sha1_hash, Some(sha1.clone()));
+    let mut buf = vec![0; data.len()];
+    assert_eq!(reader.read_at(0, &mut buf).unwrap(), data.len());
+    assert!(buf == data);
+    for (algorithm, digest) in [("md5", md5), ("sha1", sha1), ("sha256", sha256)] {
         assert_eq!(
-            *byte,
-            (i % 256) as u8,
-            "BZIP2 round-trip mismatch at byte {}",
-            i
+            reader.verify_media_hash(algorithm, |_, _| {}).unwrap(),
+            digest
         );
     }
 }
@@ -669,4 +696,76 @@ fn test_reader_large_image_round_trip() {
     }
 
     assert_eq!(offset as usize, size);
+}
+
+#[test]
+fn verification_rejects_premature_eof() {
+    let (_tmp, path) = create_test_image(
+        EwfFormat::Encase6,
+        32768,
+        EwfCaseInfo::default(),
+        false,
+        false,
+    );
+    let reader = EwfReader::open(path).unwrap();
+    // Simulate unexpected EOF after verification has obtained the declared size.
+    let result = reader.verify_media_hash("sha256", |current, total| {
+        if current == 0 {
+            reader.seek(total as i64, libc::SEEK_SET).unwrap();
+        }
+    });
+    assert!(result.unwrap_err().to_string().contains("expected 32768"));
+}
+
+#[test]
+fn verification_rejects_damaged_chunk() {
+    let tmp = TempDir::new().unwrap();
+    let data: Vec<u8> = (0..32768).map(|i| (i % 251) as u8).collect();
+    let mut writer = EwfWriter::create(
+        tmp.path().join("damage"),
+        EwfWriterConfig {
+            format: EwfFormat::Encase6,
+            compression: EwfCompression::None,
+            media_size: Some(data.len() as u64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    writer.write_all(&data).unwrap();
+    writer.finalize().unwrap();
+    drop(writer);
+    let path = tmp.path().join("damage.E01");
+    let mut image = std::fs::read(&path).unwrap();
+    let offset = image.windows(64).position(|w| w == &data[..64]).unwrap();
+    image[offset + 128] ^= 1;
+    std::fs::write(&path, image).unwrap();
+    let reader = EwfReader::open(path).unwrap();
+    reader.set_zero_on_error(true).unwrap();
+    assert!(reader.verify_media_hash("sha256", |_, _| {}).is_err());
+}
+
+#[test]
+fn segmented_media_requires_the_complete_set() {
+    use digest::Digest;
+    let tmp = TempDir::new().unwrap();
+    let data: Vec<u8> = (0..2 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let mut writer = EwfWriter::create(
+        tmp.path().join("split"),
+        EwfWriterConfig {
+            format: EwfFormat::Encase6,
+            compression: EwfCompression::None,
+            segment_size: 768 * 1024,
+            media_size: Some(data.len() as u64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    writer.write_all(&data).unwrap();
+    writer.finalize().unwrap();
+    drop(writer);
+    let first = tmp.path().join("split.E01");
+    let hash = || EwfReader::open(&first).and_then(|r| r.verify_media_hash("sha256", |_, _| {}));
+    assert_eq!(hash().unwrap(), hex::encode(sha2::Sha256::digest(&data)));
+    std::fs::remove_file(tmp.path().join("split.E02")).unwrap();
+    assert!(hash().is_err());
 }

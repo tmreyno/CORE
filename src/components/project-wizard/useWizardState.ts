@@ -13,6 +13,7 @@
 
 import { createSignal, createEffect, createMemo, on, type Accessor, type Setter } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
+import { findCaseDocuments } from "../../discovery";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
 import { getBasename, joinPath } from "../../utils/pathUtils";
@@ -156,7 +157,8 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   const [loadedStoredHashes, setLoadedStoredHashes] = createSignal<Map<string, StoredHash[]>>(
     new Map(),
   );
-  const [hashLoadingCancelled, setHashLoadingCancelled] = createSignal(false);
+  // The native read may finish after Skip, closing the wizard, or starting another case.
+  let activeHashLoad: Map<string, StoredHash[]> | undefined;
 
   // ── Derived memos ───────────────────────────────────────────────────────
 
@@ -351,9 +353,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
         setScanMessage("Looking for case documents...");
         try {
-          const docs = await invoke<{ length: number }[]>("discover_case_documents", {
-            evidencePath: defaultCaseDocs,
-          });
+          const docs = await findCaseDocuments(defaultCaseDocs);
           setDiscoveredCaseDocCount(Array.isArray(docs) ? docs.length : 0);
         } catch {
           setDiscoveredCaseDocCount(0);
@@ -583,9 +583,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         setScanning(true);
         setScanMessage("Looking for case documents...");
         try {
-          const docs = await invoke<{ length: number }[]>("discover_case_documents", {
-            evidencePath: selected,
-          });
+          const docs = await findCaseDocuments(selected);
           setDiscoveredCaseDocCount(Array.isArray(docs) ? docs.length : 0);
         } catch {
           setDiscoveredCaseDocCount(0);
@@ -613,18 +611,12 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       return;
     }
 
-    setHashLoadingCancelled(false);
     setHashLoadingProgress({ current: 0, total: files.length, currentFile: "", hashCount: 0 });
     const hashMap = new Map<string, StoredHash[]>();
+    activeHashLoad = hashMap;
     let totalHashCount = 0;
 
     for (let i = 0; i < files.length; i++) {
-      if (hashLoadingCancelled()) {
-        setLoadedStoredHashes(hashMap);
-        finalizeSetup();
-        return;
-      }
-
       const filePath = files[i];
       const filename = getBasename(filePath) || filePath;
       setHashLoadingProgress({
@@ -638,16 +630,19 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         const hashes = await invoke<StoredHash[]>("get_stored_hashes_only", {
           inputPath: filePath,
         });
+        if (activeHashLoad !== hashMap) return;
         if (hashes && hashes.length > 0) {
           hashMap.set(filePath, hashes);
           totalHashCount += hashes.length;
           setHashLoadingProgress((prev) => ({ ...prev, hashCount: totalHashCount }));
         }
       } catch (err) {
+        if (activeHashLoad !== hashMap) return;
         log.warn(`Failed to load hashes for ${filename}:`, err);
       }
     }
 
+    activeHashLoad = undefined;
     setLoadedStoredHashes(hashMap);
     finalizeSetup();
   };
@@ -684,7 +679,10 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   };
 
   const cancelHashLoading = () => {
-    setHashLoadingCancelled(true);
+    if (!activeHashLoad) return;
+    setLoadedStoredHashes(activeHashLoad);
+    activeHashLoad = undefined;
+    finalizeSetup();
   };
 
   const handleSkip = () => {
@@ -725,6 +723,8 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
           log.debug(" Effect triggered - no project root, showing folder selection");
           setStep(-1);
         } else if (!isOpen) {
+          activeHashLoad = undefined;
+          setLoadedStoredHashes(new Map());
           setDiscoveryStarted(false);
           setLocalProjectRoot("");
           setProjectName("");

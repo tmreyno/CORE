@@ -9,7 +9,6 @@
  */
 
 import { createSignal } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
 import { createE01Image, buildEwfExportOptions } from "../../api/ewfExport";
 import { formatBytes } from "../../api/archiveCreate";
 import { getErrorMessage } from "../../utils/errorUtils";
@@ -81,7 +80,7 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
       id: exportId,
       exportType: "e01",
       sourcePathsJson: JSON.stringify(capturedSources),
-      destination: common.destination(),
+      destination: outputPath,
       status: "in_progress",
       startedAt: acquisitionStartedAt,
       initiatedBy: ewfExaminerName() || "",
@@ -116,12 +115,13 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
         computeSha1: ewfComputeSha1(),
       });
 
+      ewfOptions.verifyAfterWrite = ewfVerifyAfterWrite();
       if (ewfSegmentSize() > 0) {
         ewfOptions.segmentSize = ewfSegmentSize() * 1024 * 1024;
       }
 
       // Track in DB
-      dbSync.insertExport(dbRecord);
+      await dbSync.insertExport(dbRecord);
 
       const acqRecord = startAcquisitionRecord({
         acquisitionType: "e01",
@@ -142,36 +142,17 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
             bytesProcessed: prog.bytesWritten,
             bytesTotal: prog.totalBytes,
             percent: prog.percent,
-            currentFile: prog.currentFile || undefined,
+            currentFile: prog.currentFile || prog.phase,
           }),
         );
       });
 
-      // Post-write verification: re-read the image and compare hashes
-      let verifyStatus = "";
-      if (ewfVerifyAfterWrite() && (result.md5Hash || result.sha1Hash)) {
-        const algo = result.md5Hash ? "MD5" : "SHA1";
-        const expected = result.md5Hash || result.sha1Hash;
-        const t0 = performance.now();
-        try {
-          const computed = await invoke<string>("e01_v3_verify", {
-            inputPath: result.outputPath,
-            algorithm: algo,
-          });
-          const verifyMs = (performance.now() - t0).toFixed(0);
-          if (computed === expected) {
-            verifyStatus = " | \u2713 Verified";
-            log.info(`E01 verify passed in ${verifyMs}ms (${algo})`);
-          } else {
-            verifyStatus = " | \u2717 VERIFY FAILED";
-            log.error(`E01 verify FAILED in ${verifyMs}ms — expected=${expected}, computed=${computed}`);
-            toast.error("Verification Failed", "Written image hash does not match source data hash. Check disk integrity.");
-          }
-        } catch (verifyErr) {
-          verifyStatus = " | \u26A0 Verify error";
-          log.warn(`E01 verify error: ${getErrorMessage(verifyErr)}`);
-        }
+      if (!Number.isSafeInteger(result.bytesWritten) || result.bytesWritten <= 0 ||
+          (ewfOptions.verifyAfterWrite !== false && !/^[a-f0-9]{64}$/i.test(result.verifiedSha256 ?? ""))) {
+        throw new Error("The desktop backend did not confirm SHA-256 readback.");
       }
+      const verified = ewfOptions.verifyAfterWrite !== false;
+      const verifyStatus = verified ? " | Verified (SHA-256)" : " | Verification skipped";
 
       options.onActivityUpdate?.(activity.id, completeActivity(activity));
       const hashInfo = result.md5Hash ? ` | MD5: ${result.md5Hash.substring(0, 16)}...` : "";
@@ -183,23 +164,15 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
       );
       options.onComplete?.(result.outputPath);
 
-      dbSync.updateExport({
+      await dbSync.updateExport({
         ...dbRecord,
         status: "completed",
+        optionsJson: JSON.stringify({ ...JSON.parse(dbRecord.optionsJson ?? "{}"), verifyResult: verified ? "verified" : "skipped" }),
         completedAt: new Date().toISOString(),
         totalBytes: result.bytesWritten,
         totalFiles: result.filesIncluded,
-        manifestHash: result.md5Hash || result.sha1Hash || undefined,
+        manifestHash: result.verifiedSha256 || result.md5Hash || result.sha1Hash || undefined,
       });
-
-      // Map verify status string to AcquisitionInfo verifyResult
-      const verifyResult = verifyStatus.includes("\u2713")
-        ? "verified" as const
-        : verifyStatus.includes("\u2717")
-          ? "failed" as const
-          : verifyStatus.includes("\u26A0")
-            ? "error" as const
-            : "skipped" as const;
 
       handleAcquisitionComplete({
         acquisitionType: "e01",
@@ -217,10 +190,11 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
         segmentSize: ewfSegmentSize() > 0 ? ewfSegmentSize() * 1024 * 1024 : 0,
         md5: result.md5Hash || undefined,
         sha1: result.sha1Hash || undefined,
+        sha256: result.verifiedSha256 || undefined,
         startedAt: acquisitionStartedAt,
         completedAt: new Date().toISOString(),
         durationMs: result.durationMs,
-        verifyResult,
+        verifyResult: verified ? "verified" : "skipped",
         collectionId: acqRecord.collectionId,
         itemId: acqRecord.itemId,
         hostname: options.systemStats?.hostname,
@@ -234,9 +208,9 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
       options.onActivityUpdate?.(activity.id, failActivity(activity, getErrorMessage(error)));
       log.error(`E01 creation failed: ${getErrorMessage(error)}`);
       toast.error("E01 Creation Failed", getErrorMessage(error));
-      dbSync.updateExport?.({
+      await dbSync.updateExport?.({
         ...dbRecord,
-        status: "failed",
+        status: /\bcancel(?:led|ed)\b/i.test(getErrorMessage(error)) ? "cancelled" : "failed",
         completedAt: new Date().toISOString(),
         error: getErrorMessage(error),
       });

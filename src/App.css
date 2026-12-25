@@ -572,6 +572,23 @@ body {
    ============================================================================ */
 
 /* Left Panel */
+/* Keep labeled destinations within reach on shorter laptop displays. */
+@media (max-height: 810px) {
+  .app-main .workspace-nav {
+    gap: 0;
+    padding-block: 4px;
+  }
+
+  .workspace-nav .workspace-nav-item {
+    gap: 0;
+    padding-block: 1px;
+  }
+
+  .workspace-nav .workspace-nav-divider {
+    margin-block: 2px;
+  }
+}
+
 .left-panel {
   flex-shrink: 0;
   flex-grow: 0;

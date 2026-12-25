@@ -17,11 +17,11 @@ export interface ExaminerState {
   removeCertification: (cert: string) => void;
 }
 
-export function useExaminerState(): ExaminerState {
+export function useExaminerState(projectExaminer?: string): ExaminerState {
   const savedCerts = getPreference("examinerCertifications");
 
   const [examiner, setExaminer] = createSignal<ExaminerInfo>({
-    name: getPreference("examinerName") || "",
+    name: getPreference("examinerName") || projectExaminer?.trim() || "",
     title: getPreference("examinerTitle") || undefined,
     organization: getPreference("organizationName") || undefined,
     email: getPreference("examinerEmail") || undefined,

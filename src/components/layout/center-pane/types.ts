@@ -41,6 +41,17 @@ export interface CenterTab {
   closable?: boolean;
 }
 
+export interface ProjectActions {
+  files: Accessor<DiscoveredFile[]>;
+  busy: Accessor<boolean>;
+  scanDir: Accessor<string>;
+  onScan?: () => void;
+  onSelect: (file: DiscoveredFile) => void;
+  onBrowse?: () => void;
+  onActivity?: () => void;
+  onSaved?: () => void;
+}
+
 export interface CenterPaneProps {
   // Tab management
   tabs: Accessor<CenterTab[]>;
@@ -60,6 +71,7 @@ export interface CenterPaneProps {
   // Optional: Project info for context-aware empty state
   projectName?: Accessor<string | null>;
   projectRoot?: Accessor<string | null>;
+  projectActions?: ProjectActions;
   evidenceCount?: Accessor<number>;
   
   // Children - the actual content rendered based on active tab

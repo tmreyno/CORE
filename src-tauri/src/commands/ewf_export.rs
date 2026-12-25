@@ -268,6 +268,21 @@ pub async fn ewf_create_image(
     options: EwfExportOptions,
     window: Window,
 ) -> Result<EwfExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        create_image(options, |progress| {
+            let _ = window.emit("ewf-export-progress", progress);
+        })
+    })
+    .await
+    .map_err(|e| format!("Ewf image task failed: {e}"))?
+}
+
+pub(super) fn create_image(
+    options: EwfExportOptions,
+    mut emit: impl FnMut(EwfExportProgress),
+) -> Result<EwfExportResult, String> {
+    let verify = options.verify_after_write.unwrap_or(true);
+    let write_percent = if verify { 50.0 } else { 99.0 };
     let start = std::time::Instant::now();
     validate_ewf_export_options(&options)?;
 
@@ -374,7 +389,7 @@ pub async fn ewf_create_image(
     // upper bound — compression will typically reduce it, but we can't predict the ratio).
     if let Ok(dest_meta) = nix_stat(&output_canon) {
         let avail = dest_meta.available_space;
-        if avail > 0 && total_bytes > avail {
+        if total_bytes > avail {
             let need = format_byte_size(total_bytes);
             let have = format_byte_size(avail);
             warn!(
@@ -391,19 +406,16 @@ pub async fn ewf_create_image(
     }
 
     // Emit initial progress
-    let _ = window.emit(
-        "ewf-export-progress",
-        EwfExportProgress {
-            output_path: options.output_path.clone(),
-            current_file: String::new(),
-            file_index: 0,
-            total_files: file_sizes.len(),
-            bytes_written: 0,
-            total_bytes,
-            percent: 0.0,
-            phase: "Initializing".to_string(),
-        },
-    );
+    emit(EwfExportProgress {
+        output_path: options.output_path.clone(),
+        current_file: String::new(),
+        file_index: 0,
+        total_files: file_sizes.len(),
+        bytes_written: 0,
+        total_bytes,
+        percent: 0.0,
+        phase: "Initializing".to_string(),
+    });
 
     // Build config
     let config = EwfWriterConfig {
@@ -426,6 +438,11 @@ pub async fn ewf_create_image(
     };
 
     // Create the writer
+    let pending = super::post_acquisition::PendingImage::begin(
+        &options.output_path,
+        ewf_primary_output_path(&options.output_path, format),
+        total_bytes,
+    )?;
     let mut created_outputs = CreatedEwfOutputs::new(&options.output_path, format)?;
     let mut writer = EwfWriter::create(&options.output_path, config)
         .map_err(|e| format!("Failed to create EWF writer: {}", e))?;
@@ -438,6 +455,7 @@ pub async fn ewf_create_image(
 
     // Set up streaming hashers
     use md5::Digest as _;
+    let mut source_hash = verify.then(sha2::Sha256::new);
     let mut md5_hasher: Option<md5::Md5> = if compute_md5 {
         Some(md5::Md5::new())
     } else {
@@ -468,23 +486,20 @@ pub async fn ewf_create_image(
         );
 
         // Emit file start progress
-        let _ = window.emit(
-            "ewf-export-progress",
-            EwfExportProgress {
-                output_path: options.output_path.clone(),
-                current_file: filename.clone(),
-                file_index: file_idx + 1,
-                total_files: file_sizes.len(),
-                bytes_written: global_bytes_written,
-                total_bytes,
-                percent: if total_bytes > 0 {
-                    (global_bytes_written as f64 / total_bytes as f64) * 100.0
-                } else {
-                    0.0
-                },
-                phase: format!("Writing {}", filename),
+        emit(EwfExportProgress {
+            output_path: options.output_path.clone(),
+            current_file: filename.clone(),
+            file_index: file_idx + 1,
+            total_files: file_sizes.len(),
+            bytes_written: global_bytes_written,
+            total_bytes,
+            percent: if total_bytes > 0 {
+                (global_bytes_written as f64 / total_bytes as f64) * write_percent
+            } else {
+                0.0
             },
-        );
+            phase: format!("Writing {}", filename),
+        });
 
         // Read and write file in chunks
         let file = std::fs::File::open(path_str)
@@ -506,9 +521,12 @@ pub async fn ewf_create_image(
             let read_size = checked_stream_read_size(remaining_for_file, chunk_size)?;
 
             use std::io::Read;
-            let bytes_read = file
-                .read(&mut buf[..read_size])
-                .map_err(|e| format!("Failed to read {}: {}", path_str, e))?;
+            let bytes_read = file.read(&mut buf[..read_size]).map_err(|e| {
+                format!(
+                    "Failed to read {} at byte {file_bytes_written}: {}",
+                    path_str, e
+                )
+            })?;
             if bytes_read == 0 {
                 validate_snapshot_byte_count(
                     "EWF export",
@@ -521,6 +539,9 @@ pub async fn ewf_create_image(
 
             let data = &buf[..bytes_read];
 
+            if let Some(h) = &mut source_hash {
+                h.update(data);
+            }
             // Update hashers
             if let Some(ref mut hasher) = md5_hasher {
                 hasher.update(data);
@@ -539,24 +560,32 @@ pub async fn ewf_create_image(
 
             // Emit progress every 1 MB
             if global_bytes_written % (1024 * 1024) < chunk_size as u64 {
-                let _ = window.emit(
-                    "ewf-export-progress",
-                    EwfExportProgress {
-                        output_path: options.output_path.clone(),
-                        current_file: filename.clone(),
-                        file_index: file_idx + 1,
-                        total_files: file_sizes.len(),
-                        bytes_written: global_bytes_written,
-                        total_bytes,
-                        percent: if total_bytes > 0 {
-                            (global_bytes_written as f64 / total_bytes as f64) * 100.0
-                        } else {
-                            100.0
-                        },
-                        phase: format!("Writing {}", filename),
+                emit(EwfExportProgress {
+                    output_path: options.output_path.clone(),
+                    current_file: filename.clone(),
+                    file_index: file_idx + 1,
+                    total_files: file_sizes.len(),
+                    bytes_written: global_bytes_written,
+                    total_bytes,
+                    percent: if total_bytes > 0 {
+                        (global_bytes_written as f64 / total_bytes as f64) * write_percent
+                    } else {
+                        100.0
                     },
-                );
+                    phase: format!("Writing {}", filename),
+                });
             }
+        }
+
+        let metadata = file
+            .get_ref()
+            .metadata()
+            .map_err(|e| format!("Cannot recheck {path_str}: {e}"))?;
+        if metadata.is_file() && metadata.len() != *file_size {
+            return Err(format!(
+                "Source size changed during acquisition: {path_str} (expected {file_size}, now {})",
+                metadata.len()
+            ));
         }
 
         validate_snapshot_byte_count(
@@ -591,42 +620,73 @@ pub async fn ewf_create_image(
     }
 
     // Finalize
-    let _ = window.emit(
-        "ewf-export-progress",
-        EwfExportProgress {
-            output_path: options.output_path.clone(),
-            current_file: String::new(),
-            file_index: file_sizes.len(),
-            total_files: file_sizes.len(),
-            bytes_written: global_bytes_written,
-            total_bytes,
-            percent: 99.0,
-            phase: "Finalizing container...".to_string(),
-        },
-    );
+    emit(EwfExportProgress {
+        output_path: options.output_path.clone(),
+        current_file: String::new(),
+        file_index: file_sizes.len(),
+        total_files: file_sizes.len(),
+        bytes_written: global_bytes_written,
+        total_bytes,
+        percent: write_percent,
+        phase: "Finalizing container...".to_string(),
+    });
 
     writer
-        .finalize()
-        .map_err(|e| format!("Failed to finalize EWF container: {}", e))?;
+        .close()
+        .map_err(|e| format!("Failed to finalize and close EWF container: {e}"))?;
     created_outputs.disarm();
 
+    // Keep the finalized output for diagnosis if readback fails. Never emit Complete on failure.
+    let verified_sha256 = if let Some(expected) = source_hash.map(|h| hex::encode(h.finalize())) {
+        super::post_acquisition::verify_ewf(
+            &ewf_primary_output_path(&options.output_path, format),
+            total_bytes,
+            &expected,
+            &cancel_flag,
+            |percent| {
+                emit(EwfExportProgress {
+                    output_path: options.output_path.clone(),
+                    current_file: String::new(),
+                    file_index: file_sizes.len(),
+                    total_files: file_sizes.len(),
+                    bytes_written: global_bytes_written,
+                    total_bytes,
+                    percent,
+                    phase: "Verifying SHA-256".into(),
+                })
+            },
+        )
+        .map_err(|e| {
+            format!(
+                "Verification failed for {} (output retained): {e}",
+                options.output_path
+            )
+        })?;
+        Some(expected)
+    } else {
+        None
+    };
+
+    // Unregister under the same mutex used to accept cancellation.
+    drop(_cancel_registration);
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Err("Acquisition cancelled. Finalized output retained as unverified.".into());
+    }
+    pending.finish()?;
     let duration = start.elapsed();
     let format_str = format.extension().trim_start_matches('.').to_string();
 
     // Emit completion
-    let _ = window.emit(
-        "ewf-export-progress",
-        EwfExportProgress {
-            output_path: options.output_path.clone(),
-            current_file: String::new(),
-            file_index: file_sizes.len(),
-            total_files: file_sizes.len(),
-            bytes_written: global_bytes_written,
-            total_bytes,
-            percent: 100.0,
-            phase: "Complete".to_string(),
-        },
-    );
+    emit(EwfExportProgress {
+        output_path: options.output_path.clone(),
+        current_file: String::new(),
+        file_index: file_sizes.len(),
+        total_files: file_sizes.len(),
+        bytes_written: global_bytes_written,
+        total_bytes,
+        percent: 100.0,
+        phase: "Complete".to_string(),
+    });
 
     info!(
         "E01 export complete: {} bytes written in {:.1}s",
@@ -635,6 +695,7 @@ pub async fn ewf_create_image(
     );
 
     Ok(EwfExportResult {
+        verified_sha256,
         output_path: format!("{}{}", options.output_path, format.extension()),
         format: format_str,
         bytes_written: global_bytes_written,
@@ -676,6 +737,7 @@ mod tests {
             examiner_name: None,
             description: None,
             notes: None,
+            verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
         }
@@ -864,5 +926,96 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         )
+    }
+}
+
+#[cfg(test)]
+mod readback_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn reopened_media_matches_source_without_optional_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source");
+        let out = dir.path().join("output");
+        std::fs::create_dir(&out).unwrap();
+        let data: Vec<u8> = (0..(3 * 32768 + 512)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+        let expected = hex::encode(Sha256::digest(&data));
+        for format in ["e01", "ex01"] {
+            let options = serde_json::from_value(serde_json::json!({
+                "outputPath":out.join(format),"sourcePaths":[src],"format":format,
+                "computeMd5":false,"computeSha1":false
+            }))
+            .unwrap();
+            let mut progress = Vec::new();
+            let result = create_image(options, |p| progress.push(p)).unwrap();
+            assert_eq!(result.verified_sha256.as_ref(), Some(&expected));
+            assert!(result.md5_hash.is_none() && result.sha1_hash.is_none());
+            assert!(progress.iter().any(|p| p.phase == "Verifying SHA-256"));
+            assert_eq!(progress.last().unwrap().phase, "Complete");
+            assert!(progress.windows(2).all(|p| p[0].percent <= p[1].percent));
+            let err = super::super::post_acquisition::verify_ewf(
+                Path::new(&result.output_path),
+                data.len() as u64,
+                &"0".repeat(64),
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap_err();
+            assert!(err.contains("mismatch"));
+        }
+    }
+
+    #[test]
+    fn cancelled_readback_never_completes_or_removes_closed_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source");
+        let out = dir.path().join("images");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(&src, [1; 32768]).unwrap();
+        let options = serde_json::from_value(
+            serde_json::json!({"sourcePaths":[src],"outputPath":out.join("case")}),
+        )
+        .unwrap();
+        let err = create_image(options, |p| {
+            assert_ne!(p.phase, "Complete");
+            if p.phase == "Verifying SHA-256" {
+                assert!(ewf_cancel_export(p.output_path).unwrap());
+            }
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("cancelled"), "{err}");
+        assert!(out.join("case.E01").is_file());
+    }
+
+    #[test]
+    #[ignore = "requires CORE_AUDIT_E01 pointing to a local E01 fixture"]
+    fn round_trip_decoded_fixture_sample() {
+        let reader =
+            libewf_ffi::EwfReader::open(std::env::var_os("CORE_AUDIT_E01").unwrap()).unwrap();
+        let mut data = vec![0; 4 * 1024 * 1024];
+        assert_eq!(reader.read_at(0, &mut data).unwrap(), data.len());
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("output");
+        std::fs::create_dir(&out).unwrap();
+        let src = dir.path().join("sample");
+        std::fs::write(&src, &data).unwrap();
+        for (format, method) in [("e01", "deflate"), ("ex01", "deflate"), ("ex01", "bzip2")] {
+            let options = serde_json::from_value(serde_json::json!({
+                "sourcePaths": [src],
+                "outputPath": out.join(format!("{format}-{method}")),
+                "format": format,
+                "compressionMethod": method,
+            }))
+            .unwrap();
+            let result = create_image(options, |_| {}).unwrap();
+            assert_eq!(
+                result.verified_sha256,
+                Some(hex::encode(Sha256::digest(&data)))
+            );
+        }
     }
 }

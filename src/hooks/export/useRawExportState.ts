@@ -9,7 +9,6 @@
  */
 
 import { createSignal } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
 import { createRawImage, buildRawExportOptions } from "../../api/rawExport";
 import { formatBytes } from "../../api/archiveCreate";
 import { getErrorMessage } from "../../utils/errorUtils";
@@ -79,7 +78,7 @@ export function useRawExportState(options: UseRawExportStateOptions) {
       id: exportId,
       exportType: "raw",
       sourcePathsJson: JSON.stringify(capturedSources),
-      destination: common.destination(),
+      destination: outputPath,
       status: "in_progress",
       startedAt: acquisitionStartedAt,
       initiatedBy: rawExaminerName() || "",
@@ -110,12 +109,13 @@ export function useRawExportState(options: UseRawExportStateOptions) {
         notes: rawNotes() || undefined,
       });
 
+      rawOptions.verifyAfterWrite = rawVerifyAfterWrite();
       if (rawSegmentSize() > 0) {
         rawOptions.segmentSize = rawSegmentSize() * 1024 * 1024;
       }
 
       // Track in DB
-      dbSync.insertExport(dbRecord);
+      await dbSync.insertExport(dbRecord);
 
       const acqRecord = startAcquisitionRecord({
         acquisitionType: "raw",
@@ -136,36 +136,17 @@ export function useRawExportState(options: UseRawExportStateOptions) {
             bytesProcessed: prog.bytesWritten,
             bytesTotal: prog.totalBytes,
             percent: prog.percent,
-            currentFile: prog.currentFile || undefined,
+            currentFile: prog.currentFile || prog.phase,
           }),
         );
       });
 
-      // Post-write verification: re-read the image and compare hashes
-      let verifyStatus = "";
-      if (rawVerifyAfterWrite() && (result.sha256Hash || result.md5Hash)) {
-        const algo = result.sha256Hash ? "SHA-256" : "MD5";
-        const expected = result.sha256Hash || result.md5Hash;
-        const t0 = performance.now();
-        try {
-          const computed = await invoke<string>("raw_verify", {
-            inputPath: result.outputPath,
-            algorithm: algo,
-          });
-          const verifyMs = (performance.now() - t0).toFixed(0);
-          if (computed === expected) {
-            verifyStatus = " | \u2713 Verified";
-            log.info(`Raw verify passed in ${verifyMs}ms (${algo})`);
-          } else {
-            verifyStatus = " | \u2717 VERIFY FAILED";
-            log.error(`Raw verify FAILED in ${verifyMs}ms — expected=${expected}, computed=${computed}`);
-            toast.error("Verification Failed", "Written image hash does not match source data hash. Check disk integrity.");
-          }
-        } catch (verifyErr) {
-          verifyStatus = " | \u26A0 Verify error";
-          log.warn(`Raw verify error: ${getErrorMessage(verifyErr)}`);
-        }
+      if (!Number.isSafeInteger(result.bytesWritten) || result.bytesWritten <= 0 ||
+          (rawOptions.verifyAfterWrite !== false && !/^[a-f0-9]{64}$/i.test(result.verifiedSha256 ?? ""))) {
+        throw new Error("The desktop backend did not confirm SHA-256 readback.");
       }
+      const verified = rawOptions.verifyAfterWrite !== false;
+      const verifyStatus = verified ? " | Verified (SHA-256)" : " | Verification skipped";
 
       options.onActivityUpdate?.(activity.id, completeActivity(activity));
       const hashInfo = result.sha256Hash
@@ -181,22 +162,15 @@ export function useRawExportState(options: UseRawExportStateOptions) {
       );
       options.onComplete?.(result.outputPath);
 
-      dbSync.updateExport({
+      await dbSync.updateExport({
         ...dbRecord,
         status: "completed",
+        optionsJson: JSON.stringify({ ...JSON.parse(dbRecord.optionsJson ?? "{}"), verifyResult: verified ? "verified" : "skipped" }),
         completedAt: new Date().toISOString(),
         totalBytes: result.bytesWritten,
         totalFiles: result.filesIncluded,
-        manifestHash: result.sha256Hash || result.md5Hash || result.sha1Hash || undefined,
+        manifestHash: result.verifiedSha256 || result.sha256Hash || result.md5Hash || result.sha1Hash || undefined,
       });
-
-      const verifyResult = verifyStatus.includes("\u2713")
-        ? "verified" as const
-        : verifyStatus.includes("\u2717")
-          ? "failed" as const
-          : verifyStatus.includes("\u26A0")
-            ? "error" as const
-            : "skipped" as const;
 
       handleAcquisitionComplete({
         acquisitionType: "raw",
@@ -213,11 +187,11 @@ export function useRawExportState(options: UseRawExportStateOptions) {
         segmentSize: rawSegmentSize() > 0 ? rawSegmentSize() * 1024 * 1024 : 0,
         md5: result.md5Hash || undefined,
         sha1: result.sha1Hash || undefined,
-        sha256: result.sha256Hash || undefined,
+        sha256: result.verifiedSha256 || result.sha256Hash || undefined,
         startedAt: acquisitionStartedAt,
         completedAt: new Date().toISOString(),
         durationMs: result.durationMs,
-        verifyResult,
+        verifyResult: verified ? "verified" : "skipped",
         collectionId: acqRecord.collectionId,
         itemId: acqRecord.itemId,
         hostname: options.systemStats?.hostname,
@@ -231,9 +205,9 @@ export function useRawExportState(options: UseRawExportStateOptions) {
       log.error(`Raw image creation failed: ${getErrorMessage(error)}`);
       options.onActivityUpdate?.(activity.id, failActivity(activity, getErrorMessage(error)));
       toast.error("Raw Image Creation Failed", getErrorMessage(error));
-      dbSync.updateExport?.({
+      await dbSync.updateExport?.({
         ...dbRecord,
-        status: "failed",
+        status: /\bcancel(?:led|ed)\b/i.test(getErrorMessage(error)) ? "cancelled" : "failed",
         completedAt: new Date().toISOString(),
         error: getErrorMessage(error),
       });

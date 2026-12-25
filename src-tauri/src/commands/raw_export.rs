@@ -82,6 +82,8 @@ impl Drop for CreatedRawSegments {
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawExportOptions {
+    /// Reopen the closed image and compare its SHA-256 with the source stream (default true).
+    pub verify_after_write: Option<bool>,
     /// Source file/device paths to image
     pub source_paths: Vec<String>,
     /// Output path (base, without extension — .dd will be appended)
@@ -125,6 +127,8 @@ pub struct RawExportProgress {
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawExportResult {
+    /// Present only after a successful comparison with the original bytes.
+    pub verified_sha256: Option<String>,
     pub output_path: String,
     pub bytes_written: u64,
     pub files_included: usize,
@@ -262,6 +266,21 @@ pub async fn raw_create_image(
     options: RawExportOptions,
     window: Window,
 ) -> Result<RawExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        create_image(options, |progress| {
+            let _ = window.emit("raw-export-progress", progress);
+        })
+    })
+    .await
+    .map_err(|e| format!("Raw image task failed: {e}"))?
+}
+
+pub(super) fn create_image(
+    options: RawExportOptions,
+    mut emit: impl FnMut(RawExportProgress),
+) -> Result<RawExportResult, String> {
+    let verify = options.verify_after_write.unwrap_or(true);
+    let write_percent = if verify { 50.0 } else { 99.0 };
     let start = std::time::Instant::now();
     validate_raw_export_options(&options)?;
 
@@ -283,7 +302,6 @@ pub async fn raw_create_image(
         let canon =
             std::fs::canonicalize(path_str).unwrap_or_else(|_| Path::new(path_str).to_path_buf());
         if is_system_boot_volume(&canon) {
-            cleanup_cancel_flag(&options.output_path);
             return Err(format!(
                 "Refusing to image the system boot volume ({}). Imaging the running OS disk can produce inconsistent data. \
                  Use an external boot environment or a write-blocker for system drive acquisition.",
@@ -302,7 +320,6 @@ pub async fn raw_create_image(
         let source_canon =
             std::fs::canonicalize(path_str).unwrap_or_else(|_| Path::new(path_str).to_path_buf());
         if output_canon.starts_with(&source_canon) || source_canon.starts_with(&output_canon) {
-            cleanup_cancel_flag(&options.output_path);
             return Err(format!(
                 "Output destination ({}) overlaps with source ({}). \
                  Writing the image to the same volume being imaged will corrupt the output. \
@@ -319,7 +336,6 @@ pub async fn raw_create_image(
     for path_str in &options.source_paths {
         let path = Path::new(path_str);
         if !path.exists() {
-            cleanup_cancel_flag(&options.output_path);
             return Err(format!("Source file does not exist: {}", path_str));
         }
         if path.is_dir() {
@@ -345,13 +361,16 @@ pub async fn raw_create_image(
         }
     }
 
+    if total_bytes == 0 {
+        return Err("Cannot image empty or unknown-length raw media".into());
+    }
+
     // Check destination has enough free space
     if let Ok(dest_meta) = nix_stat(&output_canon) {
         let avail = dest_meta.available_space;
-        if avail > 0 && total_bytes > avail {
+        if total_bytes > avail {
             let need = format_byte_size(total_bytes);
             let have = format_byte_size(avail);
-            cleanup_cancel_flag(&options.output_path);
             return Err(format!(
                 "Insufficient disk space on the destination volume. \
                  The source data is approximately {} but only {} is available. \
@@ -362,20 +381,17 @@ pub async fn raw_create_image(
     }
 
     // Emit initial progress
-    let _ = window.emit(
-        "raw-export-progress",
-        RawExportProgress {
-            output_path: options.output_path.clone(),
-            current_file: String::new(),
-            file_index: 0,
-            total_files: file_sizes.len(),
-            bytes_written: 0,
-            total_bytes,
-            percent: 0.0,
-            phase: "Initializing".to_string(),
-            current_segment: 1,
-        },
-    );
+    emit(RawExportProgress {
+        output_path: options.output_path.clone(),
+        current_file: String::new(),
+        file_index: 0,
+        total_files: file_sizes.len(),
+        bytes_written: 0,
+        total_bytes,
+        percent: 0.0,
+        phase: "Initializing".to_string(),
+        current_segment: 1,
+    });
 
     // Set up streaming hashers
     let compute_md5 = options.compute_md5.unwrap_or(true);
@@ -393,7 +409,7 @@ pub async fn raw_create_image(
     } else {
         None
     };
-    let mut sha256_hasher: Option<sha2::Sha256> = if compute_sha256 {
+    let mut sha256_hasher: Option<sha2::Sha256> = if compute_sha256 || verify {
         Some(sha2::Sha256::new())
     } else {
         None
@@ -407,17 +423,21 @@ pub async fn raw_create_image(
     let mut segment_bytes_written: u64 = 0;
 
     // Open first output segment
+    let pending = super::post_acquisition::PendingImage::begin(
+        &options.output_path,
+        std::path::PathBuf::from(segment_path(&options.output_path, 1)),
+        total_bytes,
+    )?;
     let mut created_segments = CreatedRawSegments::new();
     let first_seg_path = segment_path(&options.output_path, current_segment);
     ensure_raw_segment_available(&first_seg_path)?;
-    let mut output_file = std::fs::File::create(&first_seg_path)
+    let mut output_file = std::fs::File::create_new(&first_seg_path)
         .map_err(|e| format!("Failed to create output file {}: {}", first_seg_path, e))?;
     created_segments.record(&first_seg_path);
 
     for (file_idx, (path_str, file_size)) in file_sizes.iter().enumerate() {
         if cancel_flag.load(Ordering::Relaxed) {
             warn!("Raw export cancelled");
-            cleanup_cancel_flag(&options.output_path);
             return Err("Export cancelled".to_string());
         }
 
@@ -434,24 +454,21 @@ pub async fn raw_create_image(
         );
 
         // Emit file start progress
-        let _ = window.emit(
-            "raw-export-progress",
-            RawExportProgress {
-                output_path: options.output_path.clone(),
-                current_file: filename.clone(),
-                file_index: file_idx + 1,
-                total_files: file_sizes.len(),
-                bytes_written: global_bytes_written,
-                total_bytes,
-                percent: if total_bytes > 0 {
-                    (global_bytes_written as f64 / total_bytes as f64) * 100.0
-                } else {
-                    0.0
-                },
-                phase: format!("Writing {}", filename),
-                current_segment,
+        emit(RawExportProgress {
+            output_path: options.output_path.clone(),
+            current_file: filename.clone(),
+            file_index: file_idx + 1,
+            total_files: file_sizes.len(),
+            bytes_written: global_bytes_written,
+            total_bytes,
+            percent: if total_bytes > 0 {
+                (global_bytes_written as f64 / total_bytes as f64) * write_percent
+            } else {
+                0.0
             },
-        );
+            phase: format!("Writing {}", filename),
+            current_segment,
+        });
 
         // Read and write file in chunks
         let file = std::fs::File::open(path_str)
@@ -463,7 +480,6 @@ pub async fn raw_create_image(
         loop {
             if cancel_flag.load(Ordering::Relaxed) {
                 warn!("Raw export cancelled during write");
-                cleanup_cancel_flag(&options.output_path);
                 return Err("Export cancelled".to_string());
             }
 
@@ -474,9 +490,12 @@ pub async fn raw_create_image(
             let read_size = checked_stream_read_size(remaining_for_file, chunk_size)?;
 
             use std::io::Read;
-            let bytes_read = reader
-                .read(&mut buf[..read_size])
-                .map_err(|e| format!("Failed to read {}: {}", path_str, e))?;
+            let bytes_read = reader.read(&mut buf[..read_size]).map_err(|e| {
+                format!(
+                    "Failed to read {} at byte {file_bytes_written}: {}",
+                    path_str, e
+                )
+            })?;
             if bytes_read == 0 {
                 validate_snapshot_byte_count(
                     "Raw export",
@@ -507,12 +526,15 @@ pub async fn raw_create_image(
 
                 if segment_size > 0 {
                     if segment_bytes_written >= segment_size {
+                        output_file.sync_all().map_err(|e| {
+                            format!("Failed to sync segment {current_segment}: {e}")
+                        })?;
                         drop(output_file);
                         current_segment += 1;
                         segment_bytes_written = 0;
                         let next_seg = segment_path(&options.output_path, current_segment);
                         ensure_raw_segment_available(&next_seg)?;
-                        output_file = std::fs::File::create(&next_seg).map_err(|e| {
+                        output_file = std::fs::File::create_new(&next_seg).map_err(|e| {
                             format!("Failed to create segment file {}: {}", next_seg, e)
                         })?;
                         created_segments.record(&next_seg);
@@ -553,25 +575,33 @@ pub async fn raw_create_image(
 
             // Emit progress every 1 MB
             if global_bytes_written % (1024 * 1024) < chunk_size as u64 {
-                let _ = window.emit(
-                    "raw-export-progress",
-                    RawExportProgress {
-                        output_path: options.output_path.clone(),
-                        current_file: filename.clone(),
-                        file_index: file_idx + 1,
-                        total_files: file_sizes.len(),
-                        bytes_written: global_bytes_written,
-                        total_bytes,
-                        percent: if total_bytes > 0 {
-                            (global_bytes_written as f64 / total_bytes as f64) * 100.0
-                        } else {
-                            100.0
-                        },
-                        phase: format!("Writing {}", filename),
-                        current_segment,
+                emit(RawExportProgress {
+                    output_path: options.output_path.clone(),
+                    current_file: filename.clone(),
+                    file_index: file_idx + 1,
+                    total_files: file_sizes.len(),
+                    bytes_written: global_bytes_written,
+                    total_bytes,
+                    percent: if total_bytes > 0 {
+                        (global_bytes_written as f64 / total_bytes as f64) * write_percent
+                    } else {
+                        100.0
                     },
-                );
+                    phase: format!("Writing {}", filename),
+                    current_segment,
+                });
             }
+        }
+
+        let metadata = reader
+            .get_ref()
+            .metadata()
+            .map_err(|e| format!("Cannot recheck {path_str}: {e}"))?;
+        if metadata.is_file() && metadata.len() != *file_size {
+            return Err(format!(
+                "Source size changed during acquisition: {path_str} (expected {file_size}, now {})",
+                metadata.len()
+            ));
         }
 
         validate_snapshot_byte_count(
@@ -596,6 +626,9 @@ pub async fn raw_create_image(
             .flush()
             .map_err(|e| format!("Failed to flush output: {}", e))?;
     }
+    output_file
+        .sync_all()
+        .map_err(|e| format!("Failed to sync segment {current_segment}: {e}"))?;
     drop(output_file);
     created_segments.disarm();
 
@@ -605,41 +638,70 @@ pub async fn raw_create_image(
     let sha256_hex = sha256_hasher.map(|h| hex::encode(h.finalize()));
 
     // Emit finalization progress
-    let _ = window.emit(
-        "raw-export-progress",
-        RawExportProgress {
-            output_path: options.output_path.clone(),
-            current_file: String::new(),
-            file_index: file_sizes.len(),
-            total_files: file_sizes.len(),
-            bytes_written: global_bytes_written,
+    emit(RawExportProgress {
+        output_path: options.output_path.clone(),
+        current_file: String::new(),
+        file_index: file_sizes.len(),
+        total_files: file_sizes.len(),
+        bytes_written: global_bytes_written,
+        total_bytes,
+        percent: write_percent,
+        phase: "Finalizing...".to_string(),
+        current_segment,
+    });
+
+    // Keep the finalized output for diagnosis if readback fails. Never emit Complete on failure.
+    let verified_sha256 = if let Some(expected) = sha256_hex.clone().filter(|_| verify) {
+        super::post_acquisition::verify_raw(
+            &created_segments.paths,
             total_bytes,
-            percent: 99.0,
-            phase: "Finalizing...".to_string(),
-            current_segment,
-        },
-    );
+            &expected,
+            &cancel_flag,
+            |percent| {
+                emit(RawExportProgress {
+                    output_path: options.output_path.clone(),
+                    current_file: String::new(),
+                    file_index: file_sizes.len(),
+                    total_files: file_sizes.len(),
+                    bytes_written: global_bytes_written,
+                    total_bytes,
+                    percent,
+                    phase: "Verifying SHA-256".into(),
+                    current_segment,
+                })
+            },
+        )
+        .map_err(|e| {
+            format!(
+                "Verification failed for {} (output retained): {e}",
+                options.output_path
+            )
+        })?;
+        Some(expected)
+    } else {
+        None
+    };
 
-    // Clean up cancel flag
-    cleanup_cancel_flag(&options.output_path);
-
+    // Unregister under the same mutex used to accept cancellation.
+    drop(_cancel_registration);
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Err("Acquisition cancelled. Finalized output retained as unverified.".into());
+    }
+    pending.finish()?;
     let duration = start.elapsed();
 
     // Emit completion
-    let _ = window.emit(
-        "raw-export-progress",
-        RawExportProgress {
-            output_path: options.output_path.clone(),
-            current_file: String::new(),
-            file_index: file_sizes.len(),
-            total_files: file_sizes.len(),
-            bytes_written: global_bytes_written,
-            total_bytes,
-            percent: 100.0,
-            phase: "Complete".to_string(),
-            current_segment,
-        },
-    );
+    emit(RawExportProgress {
+        output_path: options.output_path.clone(),
+        current_file: String::new(),
+        file_index: file_sizes.len(),
+        total_files: file_sizes.len(),
+        bytes_written: global_bytes_written,
+        total_bytes,
+        percent: 100.0,
+        phase: "Complete".to_string(),
+        current_segment,
+    });
 
     let output_path_final = segment_path(&options.output_path, 1);
 
@@ -651,13 +713,14 @@ pub async fn raw_create_image(
     );
 
     Ok(RawExportResult {
+        verified_sha256,
         output_path: output_path_final,
         bytes_written: global_bytes_written,
         files_included: file_sizes.len(),
         segments_created: current_segment,
         md5_hash: md5_hex,
         sha1_hash: sha1_hex,
-        sha256_hash: sha256_hex,
+        sha256_hash: sha256_hex.filter(|_| compute_sha256),
         duration_ms: duration.as_millis() as u64,
     })
 }
@@ -708,6 +771,7 @@ mod tests {
             source_paths: vec!["source.bin".to_string()],
             output_path: "  ".to_string(),
             segment_size: None,
+            verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
             compute_sha256: None,
@@ -728,6 +792,7 @@ mod tests {
             source_paths: Vec::new(),
             output_path: "/tmp/case/image".to_string(),
             segment_size: None,
+            verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
             compute_sha256: None,
@@ -748,6 +813,7 @@ mod tests {
             source_paths: vec!["source.bin".to_string(); MAX_RAW_SOURCE_PATHS + 1],
             output_path: "/tmp/case/image".to_string(),
             segment_size: None,
+            verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
             compute_sha256: None,
@@ -768,6 +834,7 @@ mod tests {
             source_paths: vec!["source.bin".to_string(), " ".to_string()],
             output_path: "/tmp/case/image".to_string(),
             segment_size: None,
+            verify_after_write: None,
             compute_md5: None,
             compute_sha1: None,
             compute_sha256: None,
@@ -892,5 +959,83 @@ mod tests {
         assert_eq!(segment_path("/case/image", 1), "/case/image.dd");
         assert_eq!(segment_path("/case/image", 0), "/case/image.dd");
         assert_eq!(segment_path("/case/image", 2), "/case/image.002");
+    }
+}
+
+#[cfg(test)]
+mod readback_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn split_raw_verifies_all_segments_and_detects_same_size_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let src = dir.path().join("src");
+        let data: Vec<u8> = (0..8193).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+        for (name, verify, damage) in [
+            ("full", true, false),
+            ("skip", false, false),
+            ("damaged", true, true),
+        ] {
+            let options = serde_json::from_value(serde_json::json!({
+                "sourcePaths": [src],
+                "outputPath": out.join(name),
+                "segmentSize": 4096,
+                "computeMd5": false,
+                "computeSha1": false,
+                "computeSha256": false,
+                "verifyAfterWrite": verify,
+            }))
+            .unwrap();
+            let mut completed = false;
+            let result = create_image(options, |p| {
+                if damage && p.phase.starts_with("Finalizing") {
+                    std::fs::write(out.join("damaged.002"), [0; 4096]).unwrap();
+                }
+                if p.phase == "Complete" {
+                    completed = true;
+                }
+            });
+            if damage {
+                assert!(result.err().unwrap().contains("mismatch"));
+                assert!(!completed);
+                assert!(out.join("damaged.003").exists());
+            } else {
+                let result = result.unwrap();
+                assert!(completed);
+                assert_eq!(result.segments_created, 3);
+                assert_eq!(
+                    result.verified_sha256,
+                    verify.then(|| hex::encode(Sha256::digest(&data)))
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires CORE_AUDIT_E01 pointing to a local E01 fixture"]
+    fn round_trip_decoded_fixture_sample() {
+        let reader =
+            libewf_ffi::EwfReader::open(std::env::var_os("CORE_AUDIT_E01").unwrap()).unwrap();
+        let mut data = vec![0; 4 * 1024 * 1024];
+        assert_eq!(reader.read_at(0, &mut data).unwrap(), data.len());
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("output");
+        std::fs::create_dir(&out).unwrap();
+        let src = dir.path().join("sample");
+        std::fs::write(&src, &data).unwrap();
+
+        let options = serde_json::from_value(serde_json::json!({
+            "sourcePaths":[src],"outputPath":out.join("raw"),"segmentSize":1048576
+        }))
+        .unwrap();
+        let result = create_image(options, |_| {}).unwrap();
+        assert_eq!(
+            result.verified_sha256,
+            Some(hex::encode(Sha256::digest(&data)))
+        );
     }
 }

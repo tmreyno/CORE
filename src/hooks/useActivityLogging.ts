@@ -79,6 +79,7 @@ export function useActivityLogging(deps: UseActivityLoggingDeps): void {
   // We use a local ref for previous state because SolidJS deferred effects
   // pass `undefined` as `prev` on their first invocation, which would make
   // it impossible to distinguish "compute" from "verify".
+  const sessionStarted = Date.now();
   let prevHashMapRef: Map<string, import("../types/hash").FileHashInfo> | undefined;
 
   createEffect(on(
@@ -91,6 +92,8 @@ export function useActivityLogging(deps: UseActivityLoggingDeps): void {
 
       // Find newly added or updated entries
       hashMap.forEach((hashInfo, path) => {
+        // Restoring a previous session must not create a new computation event.
+        if (hashInfo.computedAt && Date.parse(hashInfo.computedAt) < sessionStarted) return;
         const prevInfo = prevHashMapRef?.get(path);
         const fileName = getBasename(path) || path;
 

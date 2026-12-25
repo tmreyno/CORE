@@ -41,6 +41,7 @@ export interface UseSearchIndexDeps {
 
 export function useSearchIndex(deps: UseSearchIndexDeps) {
   const [indexReady, setIndexReady] = createSignal(false);
+  const [indexError, setIndexError] = createSignal("");
   const [indexing, setIndexing] = createSignal(false);
   const [indexProgress, setIndexProgress] = createSignal<IndexProgress | null>(null);
   const [stats, setStats] = createSignal<IndexStats | null>(null);
@@ -62,6 +63,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   const bindIndex = (dbPath: string | null) => {
     const current = ++binding;
     lastIndexedCount = 0;
+    setIndexError("");
     setIndexReady(false);
     setIndexing(false);
     setStats(null);
@@ -99,15 +101,8 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
         }
 
         lastIndexedCount = fileCount;
-        // Auto-index metadata only (content extraction is opt-in via UI)
-        const paths = deps.discoveredFilePaths();
-        log.info(`Auto-indexing ${paths.length} containers (metadata only)`);
-        const current = binding;
-        setIndexing(true);
-        indexAllContainers(paths, false).catch((err) => {
-          log.warn("Auto-indexing failed:", err);
-          if (current === binding) setIndexing(false);
-        });
+        // A metadata-only pass would discard previously indexed content.
+        void indexAllDiscovered((stats()?.contentIndexedDocs ?? 0) > 0);
       }
     }
   ));
@@ -155,10 +150,16 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     if (paths.length === 0) return;
     const current = binding;
     try {
+      setIndexError("");
+      setIndexProgress(null);
       setIndexing(true);
       await indexAllContainers(paths, includeContent);
+      if (includeContent && current === binding && indexing()) await refreshStats();
     } catch (err) {
       log.warn("Failed to index all containers:", err);
+      if (current === binding) setIndexError(String(err).startsWith("Partial index.")
+        ? String(err) : "Indexing failed. Check evidence access and retry.");
+    } finally {
       if (current === binding) setIndexing(false);
     }
   };
@@ -198,6 +199,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   return {
     /** Whether the search index is open and ready for queries */
     indexReady,
+    indexError,
     /** Whether indexing is currently in progress */
     indexing,
     /** Current indexing progress (null when not indexing) */

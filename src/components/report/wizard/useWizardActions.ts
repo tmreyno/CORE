@@ -21,7 +21,6 @@ import {
 } from "../types";
 import type {
   CaseInfo,
-  CustodyRecord,
   Finding,
   ForensicReport,
   ForensicReportPackage,
@@ -31,12 +30,14 @@ import { REPORT_PRESETS, type ReportPreset } from "../constants";
 import { getPreference } from "../../preferences";
 import type { WizardStep, ReportWizardProps } from "./types";
 import type { WizardState } from "./useWizardState";
+import { nativeReport } from "./utils/nativeReport";
 import { buildForensicReport } from "./utils/reportBuilder";
 import { extractReportEvidenceFromProjectDb } from "../../../report/api";
 import { dbSync } from "../../../hooks/project/useProjectDbSync";
 import { persistCocItemsToDb, loadCocItemsFromDb } from "./cocDbSync";
 import { generateId, nowISO } from "../../../types/project";
 import type { ProjectReportRecord } from "../../../types/project";
+import { joinPath } from "../../../utils/pathUtils";
 import { logger } from "../../../utils/logger";
 import { isTauri } from "../../../utils/platform";
 
@@ -118,7 +119,7 @@ export function useWizardActions(
       }
 
       const report = buildReport();
-      const html = await invoke<string>("preview_report", { report });
+      const html = await invoke<string>("preview_report", { report: nativeReport(report) });
       state.setPreviewHtml(html);
     } catch (e) {
       log.error("Preview failed:", e);
@@ -148,7 +149,7 @@ export function useWizardActions(
       // Open save dialog
       const path = await save({
         title: "Save Report",
-        defaultPath: `${report.metadata.report_number}.${format?.extension || "pdf"}`,
+        defaultPath: joinPath(props.exportsPath || "", `${report.metadata.report_number.replace(/[\\/]/g, "_")}.${format?.extension || "pdf"}`),
         filters: format ? [{ name: format.name, extensions: [format.extension] }] : [],
       });
 
@@ -159,7 +160,7 @@ export function useWizardActions(
 
       // Generate report
       const outputPath = await invoke<string>("generate_report", {
-        report,
+        report: nativeReport(report),
         format: state.selectedFormat(),
         outputPath: path,
       });
@@ -285,6 +286,7 @@ export function useWizardActions(
       approvalNotes: state.approvalNotes,
       fileInfoMap: props.fileInfoMap,
       fileHashMap: props.fileHashMap,
+      fileStatusMap: props.fileStatusMap,
       projectTimeline: state.projectTimeline,
       projectDbEvidence: state.projectDbEvidence,
     });
@@ -382,22 +384,8 @@ export function useWizardActions(
       state.setSelectedEvidence(new Set(allPrimaries));
     }
 
-    // --- Chain of custody: seed from project sessions (skip for report types that don't use it) ---
-    const rt = state.reportType();
-    if (rt !== "chain_of_custody" &&
-        sessions && sessions.length > 0 && state.chainOfCustody().length === 0) {
-      const custodyFromSessions: CustodyRecord[] = sessions.map(session => ({
-        timestamp: session.started_at,
-        action: session.ended_at ? "Examination session" : "Active session",
-        handler: session.user || state.examiner().name || "",
-        location: session.hostname || undefined,
-        notes: session.summary || 
-          (session.duration_seconds 
-            ? `Duration: ${Math.round(session.duration_seconds / 60)} min (${session.app_version})`
-            : `App version: ${session.app_version}`),
-      }));
-      state.setChainOfCustody(custodyFromSessions);
-    }
+    // Session activity belongs in the timeline. Only explicit custody
+    // records document a transfer between people.
 
     // --- Findings: seed from bookmarks and notes ---
     if (state.findings().length === 0) {

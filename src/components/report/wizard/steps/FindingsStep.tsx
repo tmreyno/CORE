@@ -148,7 +148,7 @@ export function FindingsStep() {
         {(finding, index) => (
           <div class="border border-border rounded-lg p-2.5 space-y-2">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-mono text-txt-muted">{finding.id}</span>
+              <span class="text-xs font-mono text-txt-muted">Finding {index() + 1}</span>
               <button
                 class="text-error hover:text-error/80 text-xs"
                 onClick={() => ctx.removeFinding(index())}
@@ -179,6 +179,9 @@ export function FindingsStep() {
               </select>
             </div>
 
+            <For each={finding.artifact_paths}>
+              {(path) => <p class="text-xs text-txt-muted break-all">Source: {path}</p>}
+            </For>
             <textarea
               class="textarea text-sm min-h-[64px] resize-y"
               value={finding.description}

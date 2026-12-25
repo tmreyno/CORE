@@ -514,6 +514,7 @@ pub enum L01WritePhase {
     ComputingHash,
     /// Finalizing (done section)
     Finalizing,
+    Verifying,
 }
 
 // ─── Adler-32 Checksum ──────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ import { isTauri } from "../utils/platform";
 // =============================================================================
 
 export interface RawExportOptions {
+  verifyAfterWrite?: boolean;
   sourcePaths: string[];
   outputPath: string;
   segmentSize?: number;
@@ -39,6 +40,7 @@ export interface RawExportProgress {
 }
 
 export interface RawExportResult {
+  verifiedSha256: string | null;
   outputPath: string;
   bytesWritten: number;
   filesIncluded: number;

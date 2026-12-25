@@ -15,7 +15,9 @@ export interface ProjectDashboardProps {
   fileHashMap: Accessor<Map<string, FileHashInfo>>;
   bookmarkCount: Accessor<number>;
   noteCount: Accessor<number>;
-  onNavigateTab?: (tab: string) => void;
+  canBrowseEvidence?: boolean;
+  onOpenNotes?: () => void;
+  onNavigateTab?: (tab: "evidence" | "activity" | "bookmarks") => void;
   /** Open the export panel tab */
   onExport?: () => void;
   /** Open the report wizard */

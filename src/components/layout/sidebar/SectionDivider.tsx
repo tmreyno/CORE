@@ -11,7 +11,7 @@
 import { type Component, Show } from "solid-js";
 
 export const SectionDivider: Component<{ label?: string }> = (props) => (
-  <div class="w-full flex items-center gap-1 my-1.5">
+  <div class="workspace-nav-divider w-full flex items-center gap-1 my-1.5">
     <div class="flex-1 border-t border-border/40" />
     <Show when={props.label}>
       <span class="text-2xs font-medium text-txt-muted/60 uppercase tracking-wider">

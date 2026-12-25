@@ -22,18 +22,18 @@ interface EmptyStateNoProjectProps {
 /** Welcome screen shown when no project is loaded */
 export function EmptyStateNoProject(props: EmptyStateNoProjectProps) {
   return (
-    <div class="text-center p-8 max-w-lg">
-      <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-bg-secondary flex items-center justify-center">
+    <div class="text-center p-5 max-w-lg min-w-0 m-auto">
+      <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-bg-secondary flex flex-wrap items-center justify-center">
         <HiOutlineDocumentText class="w-8 h-8 opacity-40" />
       </div>
-      <h3 class="text-txt font-medium mb-2">No file selected</h3>
+      <h3 class="text-txt font-medium mb-2">Start or resume a project</h3>
       <p class="text-txt-muted text-sm mb-6">
-        Select an evidence container, case document, or processed database from the sidebar to view its contents here.
+        Open a saved .cffx project to continue your work, or create a project to organize evidence, notes and reports.
       </p>
       
       {/* Quick Actions */}
       <Show when={props.onNewProject || props.onOpenProject}>
-        <div class="flex items-center justify-center gap-3 mb-6">
+        <div class="flex flex-wrap items-center justify-center gap-3 mb-6">
           <Show when={props.onNewProject}>
             <button onClick={props.onNewProject} class="btn btn-primary">
               <HiOutlinePlusCircle class="w-4 h-4" />
@@ -60,7 +60,7 @@ export function EmptyStateNoProject(props: EmptyStateNoProjectProps) {
         </div>
       </Show>
       
-      <div class="flex items-center justify-center gap-6 text-xs text-txt-muted">
+      <div class="flex flex-wrap items-center justify-center gap-6 text-xs text-txt-muted">
         <span class="flex items-center gap-1.5">
           <Shortcut {...CommonShortcuts.newProject} />
           <span>New</span>

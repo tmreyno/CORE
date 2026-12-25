@@ -95,6 +95,7 @@ pub struct Aff4ExportProgress {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aff4ExportResult {
+    pub verified: bool,
     pub output_path: String,
     pub volume_urn: String,
     pub image_urn: String,
@@ -250,6 +251,19 @@ fn push_aff4_logical_entry(
             source_path.display()
         ));
     }
+    // from_source can default a failed metadata lookup to a zero-byte file.
+    // Confirm the snapshot before admitting it to the acquisition.
+    if !entry.is_directory {
+        let metadata = source_path
+            .metadata()
+            .map_err(|e| format!("Cannot inspect {}: {e}", source_path.display()))?;
+        if !metadata.is_file() || metadata.len() != entry.size {
+            return Err(format!(
+                "Invalid or changed source: {}",
+                source_path.display()
+            ));
+        }
+    }
     entries.push(entry);
     Ok(())
 }
@@ -293,22 +307,15 @@ fn collect_entries_recursive_at_depth(
     depth: usize,
 ) -> Result<(), String> {
     if depth > MAX_AFF4_TRAVERSAL_DEPTH {
-        tracing::warn!(
-            "Skipping directory {}: maximum AFF4 traversal depth {} exceeded",
-            dir.display(),
-            MAX_AFF4_TRAVERSAL_DEPTH
-        );
-        return Ok(());
+        return Err(format!(
+            "Maximum traversal depth exceeded at {}",
+            dir.display()
+        ));
     }
 
-    let mut dir_entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
-        Err(e) => {
-            tracing::warn!("Skipping unreadable directory {}: {}", dir.display(), e);
-            return Ok(());
-        }
-    };
-
+    let mut dir_entries = std::fs::read_dir(dir)
+        .and_then(|rd| rd.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("Cannot enumerate {}: {e}", dir.display()))?;
     // Sort for deterministic output
     dir_entries.sort_by_key(|e| e.file_name());
 
@@ -327,7 +334,10 @@ fn collect_entries_recursive_at_depth(
             .to_string_lossy()
             .to_string();
 
-        if path.is_dir() {
+        let metadata = dir_entry
+            .metadata()
+            .map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?;
+        if metadata.is_dir() {
             // Add directory entry
             push_aff4_logical_entry(
                 entries,
@@ -345,7 +355,7 @@ fn collect_entries_recursive_at_depth(
                 &path,
             )?;
             collect_entries_recursive_at_depth(&path, base, entries, depth + 1)?;
-        } else if path.is_file() {
+        } else if metadata.is_file() {
             push_aff4_logical_entry(
                 entries,
                 Aff4LogicalEntry::from_source(path.clone(), rel_path),
@@ -526,13 +536,17 @@ pub async fn aff4_create_image(
                     total_files: progress.total_files,
                     bytes_processed: progress.bytes_processed,
                     total_bytes: progress.total_bytes,
-                    percent: progress.percent(),
+                    percent: if progress.phase == Aff4Phase::Verifying {
+                        50.0 + progress.percent() * 0.5
+                    } else {
+                        progress.percent() * 0.5
+                    },
                 },
             );
         });
 
     // Run write operation in blocking task
-    let output_path_for_cleanup = options.output_path.clone();
+    let final_cancel = cancel_flag.clone();
     let result = tokio::task::spawn_blocking(move || {
         Aff4LogicalWriter::write_logical(
             &config,
@@ -545,7 +559,10 @@ pub async fn aff4_create_image(
     .map_err(|e| format!("AFF4 write task panicked: {}", e))?
     .map_err(|e| format!("AFF4 write error: {}", e))?;
 
-    cleanup_aff4_cancel_flag(&output_path_for_cleanup);
+    drop(_cancel_registration);
+    if final_cancel.load(Ordering::Relaxed) {
+        return Err("Acquisition cancelled. Treat any retained output as unverified.".into());
+    }
 
     let duration = start.elapsed();
     info!(
@@ -565,6 +582,7 @@ pub async fn aff4_create_image(
         .collect();
 
     Ok(Aff4ExportResult {
+        verified: true,
         output_path: result.output_path.to_string_lossy().to_string(),
         volume_urn: result.volume_urn,
         image_urn: result.image_urn,

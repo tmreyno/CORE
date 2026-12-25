@@ -18,6 +18,7 @@ export interface SidebarButtonProps {
   badge?: number | string;
   badgeColor?: "accent" | "warning" | "success";
   title: string;
+  label?: string;
   shortcut?: string;
   onClick?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
@@ -47,7 +48,7 @@ export const SidebarButton: Component<SidebarButtonProps> = (props) => {
 
   return (
     <button
-      class={`${baseClass} ${stateClass()}`}
+      class={`${props.label ? "workspace-nav-item flex-col w-full gap-0.5 shrink-0" : ""} ${baseClass} ${stateClass()}`}
       onClick={() => { if (!props.disabled) props.onClick?.(); }}
       onContextMenu={props.onContextMenu}
       disabled={props.disabled}
@@ -56,9 +57,12 @@ export const SidebarButton: Component<SidebarButtonProps> = (props) => {
       aria-current={props.active ? "page" : undefined}
     >
       {props.children}
+      <Show when={props.label}>
+        <span class="text-[10px] font-medium leading-tight">{props.label}</span>
+      </Show>
       <Show when={props.badge !== undefined && props.badge !== 0}>
         <span
-          class={`absolute -top-1 -right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-xs leading-none font-bold rounded-full animate-pulse ${badgeColorClass()}`}
+          class={`absolute -top-1 -right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-xs leading-none font-bold rounded-full  ${badgeColorClass()}`}
         >
           {props.badge}
         </span>

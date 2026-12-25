@@ -8,9 +8,9 @@
 //
 // Discovery order:
 //   1. LIBEWF_DIR env var → link directly
-//   2. Patched bundled static library on Apple Silicon
+//   2. Patched bundled static library for supported targets
 //   3. pkg-config → system-installed libewf (Homebrew, apt, etc.)
-//   4. Other prebuilt libraries and common library paths (/opt/homebrew/lib, /usr/local/lib)
+//   4. Common library paths (/opt/homebrew/lib, /usr/local/lib)
 //   5. Stub fallback → compiles stub.c providing all FFI symbols
 //      (EWF C-library features return errors at runtime; pure-Rust
 //       EWF reader and L01 writer are unaffected)
@@ -25,7 +25,6 @@ fn main() {
     let is_cross = target != host;
     let is_windows_target = target.contains("windows");
     let is_macos_target = target.contains("apple");
-    let _is_linux_target = target.contains("linux") && !target.contains("android");
 
     // --- Step 1: Explicit LIBEWF_DIR ---
     if let Ok(libewf_dir) = std::env::var("LIBEWF_DIR") {
@@ -41,52 +40,36 @@ fn main() {
         return;
     }
 
-    // Stock libewf reads EWF2 device information before selecting BZIP2.
-    // Prefer the patched archive on Apple Silicon, even with Homebrew installed.
-    let bundled_mac = target == "aarch64-apple-darwin";
-    if bundled_mac {
-        println!("cargo:rerun-if-changed=prebuilt/macos-arm64/libewf.a");
+    // Stock libewf can misread BZIP2 device information. Use only an exact
+    // target match so a host installation cannot shadow the patched archive.
+    let bundled = match target.as_str() {
+        "aarch64-apple-darwin" => Some(("macos-arm64", "libewf.a")),
+        "x86_64-unknown-linux-gnu" => Some(("linux-x64", "libewf.a")),
+        "x86_64-pc-windows-msvc" => Some(("windows-x64-msvc", "ewf.lib")),
+        _ => None,
+    };
+    if let Some((platform, name)) = bundled {
+        let dir = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .join("prebuilt")
+            .join(platform);
+        let archive = dir.join(name);
+        println!("cargo:rerun-if-changed={}", archive.display());
+        if archive.is_file() {
+            println!(
+                "cargo:warning=Using bundled libewf at {}",
+                archive.display()
+            );
+            println!("cargo:rustc-link-search=native={}", dir.display());
+            println!("cargo:rustc-link-lib=static=ewf");
+            link_system_deps_prebuilt(&dir, &target);
+            return;
+        }
     }
-    let prefer_prebuilt =
-        bundled_mac && std::path::Path::new("prebuilt/macos-arm64/libewf.a").is_file();
 
-    // --- Step 2: pkg-config (only when not cross-compiling) ---
-    // When cross-compiling, pkg-config would find host libraries, not target ones.
-    if !prefer_prebuilt && !is_cross && pkg_config::Config::new().probe("libewf").is_ok() {
+    if !is_cross && pkg_config::Config::new().probe("libewf").is_ok() {
         println!("cargo:warning=Found libewf via pkg-config");
         link_system_deps_for_target(&target);
         return;
-    }
-
-    // --- Step 3a: Pre-built libraries in repo (CI + cross-compilation) ---
-    {
-        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let manifest_path = std::path::PathBuf::from(&manifest_dir);
-
-        // Determine platform-specific prebuilt directory and library name
-        let (prebuilt_subdir, lib_name) = if is_windows_target {
-            ("windows-x64-msvc", "ewf.lib")
-        } else if bundled_mac {
-            ("macos-arm64", "libewf.a")
-        } else if _is_linux_target {
-            ("linux-x64", "libewf.a")
-        } else {
-            ("", "")
-        };
-
-        if !prebuilt_subdir.is_empty() {
-            let prebuilt_dir = manifest_path.join("prebuilt").join(prebuilt_subdir);
-            if prebuilt_dir.join(lib_name).exists() {
-                println!(
-                    "cargo:warning=Found pre-built libewf at: {}",
-                    prebuilt_dir.display()
-                );
-                println!("cargo:rustc-link-search=native={}", prebuilt_dir.display());
-                println!("cargo:rustc-link-lib=static=ewf");
-                link_system_deps_prebuilt(&prebuilt_dir, &target);
-                return;
-            }
-        }
     }
 
     // --- Step 3b: Common library paths (only for native builds) ---

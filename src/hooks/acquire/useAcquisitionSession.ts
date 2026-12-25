@@ -96,21 +96,24 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
   /** Debounced save — coalesces rapid mutations */
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let writes = Promise.resolve();
+  function persist(): Promise<void> {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    const s = session();
+    const path = sessionPath();
+    if (!s || !path || !isTauri) return Promise.resolve();
+    const updated = { ...s, modifiedAt: new Date().toISOString() };
+    setSession(updated);
+    const content = JSON.stringify(updated, null, 2);
+    const write = writes.then(() => invoke<void>("write_text_file", { path, content }));
+    writes = write.catch((err) => log.warn("Session save failed:", err));
+    return write;
+  }
+
   function scheduleSave(): void {
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      const s = session();
-      const p = sessionPath();
-      if (!s || !p) return;
-      const updated = { ...s, modifiedAt: new Date().toISOString() };
-      setSession(updated);
-      if (!isTauri) return;
-      const json = JSON.stringify(updated, null, 2);
-      invoke("write_text_file", { path: p, content: json }).catch((err) => {
-        log.warn("Session save failed:", err);
-      });
-    }, 300);
+    saveTimer = setTimeout(() => { void persist().catch(() => {}); }, 300);
   }
 
   // ─── Lifecycle ────────────────────────────────────────────────────────
@@ -178,7 +181,16 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
       throw new Error("Invalid acquisition session file");
     }
 
-    setSession(parsed);
+    setSession({
+      ...parsed,
+      acquisitions: parsed.acquisitions.map((item) => {
+        if (item.status === "in_progress") {
+          return { ...item, status: "failed" as const, verified: false,
+            error: "Interrupted acquisition. Preserve any output and verify independently or reacquire." };
+        }
+        return { ...item, verified: item.status === "completed" && item.verified === true };
+      }),
+    });
     setSessionPath(path);
     addRecentProject(path, parsed.caseName || parsed.caseNumber || getBasename(path));
     log.info(`Session loaded: ${path}`);
@@ -186,20 +198,7 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
   }
 
   function close(): void {
-    // Flush any pending save
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-      const s = session();
-      const p = sessionPath();
-      if (s && p) {
-        const updated = { ...s, modifiedAt: new Date().toISOString() };
-        if (isTauri) {
-          const json = JSON.stringify(updated, null, 2);
-          invoke("write_text_file", { path: p, content: json }).catch(() => {});
-        }
-      }
-    }
+    if (saveTimer) void persist().catch(() => {});
     setSession(null);
     setSessionPath("");
     log.info("Session closed");
@@ -207,12 +206,12 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
 
   // ─── Mutations ────────────────────────────────────────────────────────
 
-  function addAcquisition(record: SessionAcquisitionRecord): void {
+  function addAcquisition(record: SessionAcquisitionRecord): Promise<void> {
     setSession((prev) => {
       if (!prev) return prev;
       return { ...prev, acquisitions: [...prev.acquisitions, record] };
     });
-    scheduleSave();
+    return persist();
   }
 
   function updateAcquisition(id: string, updates: Partial<SessionAcquisitionRecord>): void {

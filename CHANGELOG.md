@@ -4,6 +4,15 @@ All notable changes to CORE-FFX are documented here. Format follows Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+- E01 verification checks redundant chunk tables and stored digests even when a different output hash is requested. EWF retries read all segments again. Failed retries and historical matches no longer produce a current verified badge.
+- E01, Ex01 and raw acquisition now default to closing and reopening the output for SHA-256 verification. A failed comparison stops completion. L01 and AFF4 writers also verify decoded data before returning success.
+- Ex01 writing avoids a libewf pattern-fill issue that changed zero-filled chunks on readback. EWF rejects partial final sectors before creation. Use raw or logical output for unaligned input.
+- AFF4 readback follows mapped offsets across successive groups of chunks and verifies short and empty logical files.
+- EWF verification rejects premature EOF, reported chunk checksum failures and corrupted segments. Single and batch hashing now preserve native errors. EWF writers reject incomplete or oversized media when a size is declared.
+- Linux x64 GNU builds use the patched libewf archive for EWF2 BZIP2 metadata. The Windows native build checks the BZIP2 round trip before publishing a replacement.
+- AFF4 verification recognizes logical acquisitions with multiline Turtle lists, Windows member paths and raw LZ4 blocks. Batch hashing rejects ambiguous multi-stream inputs. The `verify_streams` example checks each discovered stream separately.
+
 ## [0.1.124] - 2026-12-25
 
 ### Changed

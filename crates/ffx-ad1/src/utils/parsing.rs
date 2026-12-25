@@ -35,7 +35,6 @@ use std::path::Path;
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use filetime::FileTime;
-use tracing::trace;
 
 use crate::types::*;
 use ffx_common::binary::{read_string_at, read_u32_at, read_u64_at};
@@ -206,50 +205,34 @@ fn parse_timestamp_to_iso(value: &str) -> Option<String> {
 // Metadata Extraction
 // =============================================================================
 
-/// Find hash value in metadata
-pub(crate) fn find_hash(metadata: &[Metadata], key: u32) -> Option<String> {
-    // Debug: log all hash-related metadata entries
-    for meta in metadata {
-        if meta.category == HASH_INFO {
-            let value = bytes_to_string(&meta.data, true);
-            trace!(
-                category = meta.category,
-                key = format!("0x{:04x}", meta.key),
-                expected_key = format!("0x{:04x}", key),
-                value = %value,
-                "Found hash metadata entry"
-            );
-        }
+/// Both raw digest bytes and printable hex occur in AD1 metadata.
+/// Do not discard non-hex bytes or truncate a longer digest to fit.
+pub(crate) fn decode_digest(data: &[u8], key: u32) -> Option<String> {
+    let size = match key {
+        MD5_HASH => 16,
+        SHA1_HASH => 20,
+        SHA256_HASH => 32,
+        _ => return None,
+    };
+    if data.len() == size {
+        return Some(hex::encode(data));
     }
-
-    metadata
-        .iter()
-        .find(|meta| meta.category == HASH_INFO && meta.key == key)
-        .map(|meta| bytes_to_string(&meta.data, true))
-        .map(|value| {
-            // Clean up the hash value - remove any whitespace or non-hex characters
-            let cleaned: String = value.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-            cleaned.to_lowercase()
-        })
+    let text = std::str::from_utf8(data)
+        .ok()?
+        .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+    (text.len() == size * 2 && text.bytes().all(|c| c.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
 }
 
-/// Find SHA256 hash in metadata
-#[allow(dead_code)]
+pub(crate) fn find_hash(metadata: &[Metadata], key: u32) -> Option<String> {
+    metadata
+        .iter()
+        .filter(|m| m.category == HASH_INFO && m.key == key)
+        .find_map(|m| decode_digest(&m.data, key))
+}
+
 pub(crate) fn find_sha256_hash(metadata: &[Metadata]) -> Option<String> {
-    find_hash_by_key(metadata, SHA256_HASH)
-}
-
-/// Find hash by specific key
-#[allow(dead_code)]
-fn find_hash_by_key(metadata: &[Metadata], key: u32) -> Option<String> {
-    metadata
-        .iter()
-        .find(|meta| meta.category == HASH_INFO && meta.key == key)
-        .map(|meta| bytes_to_string(&meta.data, true))
-        .map(|value| {
-            let cleaned: String = value.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-            cleaned.to_lowercase()
-        })
+    find_hash(metadata, SHA256_HASH)
 }
 
 /// Extract timestamp from metadata by key
@@ -355,22 +338,45 @@ pub fn parse_volume_info(file: &mut File) -> Option<VolumeInfo> {
     }
 }
 
-/// Parse companion log file (.ad1.txt, .log, .csv) for case metadata.
-///
-/// Uses shared companion log finder from containers/companion.rs for file discovery,
-/// then converts to AD1-specific CompanionLogInfo struct.
-///
-/// Supports multiple companion file formats:
-/// - `filename.ad1.txt` - Standard FTK companion log
-/// - `filename.txt` - Simple text companion
-/// - `filename.ad1.log` - Alternative log format
-/// - `filename_log.txt` - FTK log naming convention
-/// - `filename.ad1.csv` - CSV export format
-///
-/// Accepts an optional shared companion log finder function.
-/// In standalone mode, returns None if no finder is provided.
+/// Standalone verification has no application-level finder. Only read
+/// sidecars explicitly associated with this segment, never embedded file hashes.
 pub fn parse_companion_log(ad1_path: &str) -> Option<CompanionLogInfo> {
-    parse_companion_log_with_finder(ad1_path, None::<fn(&str) -> Option<SharedCompanionInfo>>)
+    let file = ["txt", "log"]
+        .into_iter()
+        .find_map(|ext| File::open(format!("{ad1_path}.{ext}")).ok())?;
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let mut content = String::new();
+    if file.take(LIMIT + 1).read_to_string(&mut content).ok()? as u64 > LIMIT {
+        return None;
+    }
+    let mut info = CompanionLogInfo::default();
+    let mut notes = Vec::new();
+    for line in content.lines() {
+        if let Some((key, value)) = line.split_once(':') {
+            parse_companion_field(
+                &mut info,
+                &key.trim().to_ascii_lowercase(),
+                value.trim(),
+                &mut notes,
+            );
+        }
+    }
+    for (digest, size) in [
+        (&mut info.md5_hash, 32),
+        (&mut info.sha1_hash, 40),
+        (&mut info.sha256_hash, 64),
+    ] {
+        if digest
+            .as_ref()
+            .is_some_and(|v| v.len() != size || !v.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            *digest = None;
+        }
+    }
+    if !notes.is_empty() {
+        info.notes = Some(notes.join("\n"));
+    }
+    Some(info)
 }
 
 /// Shared companion log info (matches containers::companion::CompanionLogInfo fields)
@@ -441,9 +447,6 @@ where
 }
 
 /// Parse a single field from companion log into CompanionLogInfo
-/// NOTE: Kept for backward compatibility but no longer used since we delegate
-/// to the shared companion parser from containers/companion.rs
-#[allow(dead_code)]
 fn parse_companion_field(
     info: &mut CompanionLogInfo,
     key: &str,
@@ -594,6 +597,19 @@ fn extract_size(line: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_binary_and_text_digests_without_truncation() {
+        for (key, size) in [(MD5_HASH, 16), (SHA1_HASH, 20), (SHA256_HASH, 32)] {
+            let bytes = vec![0xab; size];
+            let expected = hex::encode(&bytes);
+            assert_eq!(decode_digest(&bytes, key).unwrap(), expected);
+            let text = format!("{}\0", expected.to_uppercase());
+            assert_eq!(decode_digest(text.as_bytes(), key).unwrap(), expected);
+            assert!(decode_digest(&bytes[..size - 1], key).is_none());
+            assert!(decode_digest(format!("{}!", expected).as_bytes(), key).is_none());
+        }
+    }
+
     use super::*;
 
     #[test]

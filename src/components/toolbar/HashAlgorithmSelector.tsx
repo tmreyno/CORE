@@ -48,8 +48,8 @@ const getAlgorithmTooltip = (alg: HashAlgorithmInfo): string => {
   if (alg.speed === "fast") parts.push("⚡ Very Fast");
   else if (alg.speed === "medium") parts.push("Medium Speed");
   else parts.push("Slower");
-  if (alg.forensic) parts.push("✓ Court-accepted");
-  if (alg.cryptographic) parts.push("🔒 Cryptographic");
+  if (alg.value === "MD5" || alg.value === "SHA-1") parts.push("Legacy acquisition comparison");
+  else if (alg.cryptographic) parts.push("🔒 Cryptographic");
   else parts.push("Non-cryptographic");
   return parts.join(" • ");
 };
@@ -77,7 +77,7 @@ export const HashAlgorithmSelector: Component<HashAlgorithmSelectorProps> = (pro
         aria-label="Hash algorithm"
         disabled={props.disabled}
       >
-        <optgroup label="📋 Forensic Standard">
+        <optgroup label="Common acquisition hashes">
           <For each={HASH_ALGORITHMS.filter(a => a.forensic)}>
             {(alg) => (
               <option value={alg.value} title={getAlgorithmTooltip(alg)}>
@@ -86,7 +86,7 @@ export const HashAlgorithmSelector: Component<HashAlgorithmSelectorProps> = (pro
             )}
           </For>
         </optgroup>
-        <optgroup label="⚡ Fast (Non-forensic)">
+        <optgroup label="Other hashes and checksums">
           <For each={HASH_ALGORITHMS.filter(a => !a.forensic)}>
             {(alg) => (
               <option value={alg.value} title={getAlgorithmTooltip(alg)}>

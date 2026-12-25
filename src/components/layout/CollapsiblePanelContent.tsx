@@ -233,7 +233,7 @@ export const CollapsiblePanelContent: Component<CollapsiblePanelContentProps> = 
                 {/* Case Documents */}
                 <Show when={section.id === "casedocs"}>
                   <CaseDocumentsPanel 
-                    evidencePath={props.caseDocumentsPath() || props.evidencePath || props.projectLocations?.case_documents_path || props.projectLocations?.evidence_path}
+                    searchPath={props.caseDocumentsPath() || props.projectLocations?.case_documents_path || props.evidencePath || props.projectLocations?.evidence_path}
                     onDocumentSelect={props.onDocumentSelect}
                     cachedDocuments={props.caseDocuments() ?? undefined}
                     onDocumentsLoaded={props.onCaseDocumentsLoaded}

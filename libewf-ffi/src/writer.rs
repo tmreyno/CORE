@@ -210,6 +210,7 @@ impl Default for EwfWriterConfig {
 pub struct EwfWriter {
     handle: *mut ffi::libewf_handle_t,
     bytes_written: u64,
+    expected_size: Option<u64>,
     finalized: bool,
 }
 
@@ -227,6 +228,19 @@ impl EwfWriter {
     /// * `config` - Writer configuration
     pub fn create<P: AsRef<Path>>(output_path: P, config: EwfWriterConfig) -> Result<Self> {
         let path = output_path.as_ref();
+
+        // libewf reports media length in whole sectors when the image is reopened.
+        if let Some(size) = config.media_size {
+            if size == 0
+                || config.bytes_per_sector == 0
+                || !size.is_multiple_of(u64::from(config.bytes_per_sector))
+            {
+                return Err(Error::InvalidParam(format!(
+                    "EWF requires a nonempty whole number of {}-byte sectors, got {size} bytes. Use a logical container or raw image for unaligned files.",
+                    config.bytes_per_sector
+                )));
+            }
+        }
 
         // Validate path
         if let Some(parent) = path.parent() {
@@ -280,6 +294,7 @@ impl EwfWriter {
             let writer = EwfWriter {
                 handle,
                 bytes_written: 0,
+                expected_size: config.media_size,
                 finalized: false,
             };
 
@@ -486,6 +501,13 @@ impl EwfWriter {
             ));
         }
 
+        if let Some(expected) = self.expected_size {
+            if data.len() as u64 > expected.saturating_sub(self.bytes_written) {
+                return Err(Error::InvalidParam(format!(
+                    "Write exceeds declared media size of {expected} bytes"
+                )));
+            }
+        }
         if data.is_empty() {
             return Ok(0);
         }
@@ -627,6 +649,14 @@ impl EwfWriter {
         if self.finalized {
             return Ok(());
         }
+        if let Some(expected) = self.expected_size {
+            if self.bytes_written != expected {
+                return Err(Error::InvalidParam(format!(
+                    "Incomplete media: wrote {} bytes, expected {expected}",
+                    self.bytes_written
+                )));
+            }
+        }
 
         unsafe {
             let mut error: *mut ffi::libewf_error_t = ptr::null_mut();
@@ -641,6 +671,24 @@ impl EwfWriter {
         Ok(())
     }
 
+    /// Finish and release the native handle before reopening the on-disk image.
+    pub fn close(mut self) -> Result<()> {
+        self.finalize()?;
+        let mut handle = std::mem::replace(&mut self.handle, ptr::null_mut());
+        unsafe {
+            let mut error = ptr::null_mut();
+            let closed = ffi::libewf_handle_close(handle, &mut error);
+            ffi::libewf_handle_free(&mut handle, ptr::null_mut());
+            if closed != 0 {
+                return Err(Error::Libewf(format!(
+                    "Close failed: {}",
+                    error::extract_error(error)
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Check if the container has been finalized
     pub fn is_finalized(&self) -> bool {
         self.finalized
@@ -651,7 +699,12 @@ impl Drop for EwfWriter {
     fn drop(&mut self) {
         unsafe {
             // Try to finalize if not already done
-            if !self.finalized && !self.handle.is_null() {
+            if !self.finalized
+                && !self.handle.is_null()
+                && self
+                    .expected_size
+                    .is_none_or(|size| size == self.bytes_written)
+            {
                 let _ = ffi::libewf_handle_write_finalize(self.handle, ptr::null_mut());
             }
 

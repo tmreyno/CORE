@@ -16,8 +16,57 @@ impl ProjectDatabase {
     // Export History Operations
     // ========================================================================
 
-    /// Insert a new export record
+    /// Reconcile only local imaging jobs whose owning process has exited.
+    /// Unknown owners (older records, another host) remain unconfirmed.
+    pub(super) fn recover_interrupted_images(&self) -> SqlResult<()> {
+        use sysinfo::{Pid, ProcessesToUpdate, System};
+        let Some(host) = System::host_name() else {
+            return Ok(());
+        };
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT id, options_json FROM export_history WHERE status='in_progress' AND export_type IN ('e01','raw','l01','aff4') AND options_json IS NOT NULL")?;
+        let jobs = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        let mut system = System::new();
+        for (id, json) in jobs {
+            let Ok(opts) = serde_json::from_str::<serde_json::Value>(&json) else {
+                continue;
+            };
+            let owner = &opts["coreOwner"];
+            if owner["host"].as_str() != Some(&host) {
+                continue;
+            }
+            let Some(pid) = owner["pid"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
+            else {
+                continue;
+            };
+            let pid = Pid::from_u32(pid);
+            system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+            if system.process(pid).is_some() {
+                continue;
+            }
+            conn.execute("UPDATE export_history SET status='failed', manifest_hash=NULL, error='Acquisition interrupted. Output is unverified. Preserve and independently verify or reacquire.' WHERE id=?1 AND status='in_progress' AND options_json=?2",params![id,json])?;
+        }
+        Ok(())
+    }
+
+    /// Insert a new export record.
     pub fn insert_export(&self, record: &DbExportRecord) -> SqlResult<()> {
+        let mut options = record.options_json.clone();
+        if record.status == "in_progress"
+            && matches!(record.export_type.as_str(), "e01" | "raw" | "l01" | "aff4")
+        {
+            if let Ok(mut value @ serde_json::Value::Object(_)) =
+                serde_json::from_str(options.as_deref().unwrap_or("{}"))
+            {
+                value["coreOwner"] = serde_json::json!({"host":sysinfo::System::host_name(),"pid":std::process::id()});
+                options = Some(value.to_string());
+            }
+        }
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO export_history (id, export_type, source_paths_json, destination, started_at, completed_at, initiated_by, status, total_files, total_bytes, archive_name, archive_format, compression_level, encrypted, manifest_hash, error, options_json)
@@ -27,7 +76,7 @@ impl ProjectDatabase {
                 record.started_at, record.completed_at, record.initiated_by, record.status,
                 record.total_files, record.total_bytes, record.archive_name, record.archive_format,
                 record.compression_level, record.encrypted, record.manifest_hash, record.error,
-                record.options_json,
+                options,
             ],
         )?;
         Ok(())
@@ -37,10 +86,10 @@ impl ProjectDatabase {
     pub fn update_export(&self, record: &DbExportRecord) -> SqlResult<()> {
         let conn = self.conn.lock();
         conn.execute(
-            "UPDATE export_history SET completed_at = ?1, status = ?2, total_files = ?3, total_bytes = ?4, manifest_hash = ?5, error = ?6 WHERE id = ?7",
+            "UPDATE export_history SET completed_at = ?1, status = ?2, total_files = ?3, total_bytes = ?4, manifest_hash = ?5, error = ?6, options_json = COALESCE(?8, options_json) WHERE id = ?7",
             params![
                 record.completed_at, record.status, record.total_files, record.total_bytes,
-                record.manifest_hash, record.error, record.id,
+                record.manifest_hash, record.error, record.id, record.options_json,
             ],
         )?;
         Ok(())

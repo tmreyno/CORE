@@ -521,6 +521,7 @@ fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectD
         .map(report_source_analysis_category_summary_from_project_db)
         .collect();
 
+    let verification_results = db.latest_verification_results()?;
     for (index, file) in files.iter().enumerate() {
         let hashes = db.get_hashes_for_file(&file.id)?;
         let file_artifacts = db.list_artifacts_for_evidence(&file.id)?;
@@ -532,11 +533,15 @@ fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectD
             file_artifacts.len(),
         ));
 
-        hash_records.extend(
-            hashes
-                .iter()
-                .map(|hash| hash_record_from_project_db(&file.filename, hash)),
-        );
+        hash_records.extend(hashes.iter().map(|hash| {
+            let mut record = hash_record_from_project_db(&file.filename, hash);
+            record.verified = match verification_results.get(&hash.id).map(String::as_str) {
+                Some("match") => Some(true),
+                Some("mismatch") => Some(false),
+                _ => None,
+            };
+            record
+        }));
     }
 
     Ok(ProjectDbReportEvidence {

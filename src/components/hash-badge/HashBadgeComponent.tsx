@@ -29,12 +29,16 @@ import {
 } from "./hashHelpers";
 import { CountBadge } from "./CountBadge";
 import {
-  HiOutlineCheckCircle,
   HiOutlineExclamationTriangle,
   HiOutlineHashtag,
 } from "../icons";
 
 export function HashBadge(props: HashBadgeProps): JSX.Element {
+  // Evaluate the current status reactively, including a failed retry.
+  return <>{renderBadge(props)}</>;
+}
+
+function renderBadge(props: HashBadgeProps): JSX.Element {
   const hashState = () =>
     getHashState({
       fileHash: props.fileHash ?? undefined,
@@ -83,12 +87,12 @@ export function HashBadge(props: HashBadgeProps): JSX.Element {
   // Completing (95%+ but not done)
   if (completing()) {
     return (
-      <span class="chip chip-green" title="Finalizing hash...">
-        <HiOutlineCheckCircle class="w-3 h-3" />
+      <span class="chip chip-amber" title="Finalizing hash...">
+        <span>…</span>
         <span class="relative">
           <HiOutlineHashtag class={`w-3 h-3 font-bold`} />
           <Show when={props.showCount !== false}>
-            <CountBadge count={totalCount()} colorClass="bg-green-500" />
+            <CountBadge count={totalCount()} colorClass="bg-amber-500" />
           </Show>
         </span>
       </span>
@@ -107,7 +111,7 @@ export function HashBadge(props: HashBadgeProps): JSX.Element {
             e.stopPropagation();
             props.onHash?.();
           }}
-          title={`VERIFIED: Hash matches ${props.fileHash ? "stored hash" : "in history"}\n${totalCount()} hash(es) • Click to re-hash`}
+          title={`VERIFIED: Hash matches stored hash\n${totalCount()} hash(es) • Click to re-hash`}
         >
           <span class="relative inline-flex items-center text-green-400">
             <span>✓</span>

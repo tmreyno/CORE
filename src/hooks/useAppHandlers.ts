@@ -50,7 +50,7 @@ export interface UseAppHandlersDeps {
   };
 
   /** UI state setters */
-  setLeftPanelTab: Setter<LeftPanelTab>;
+  setLeftPanelTab: (tab: LeftPanelTab) => void;
   setLeftCollapsed: (value: boolean | ((prev: boolean) => boolean)) => void;
   handleScanEvidence: () => void;
   setShowSearchPanel: Setter<boolean>;

@@ -189,34 +189,26 @@ pub(super) fn walk_dir_files(dir: &Path) -> Result<Vec<(String, u64)>, String> {
 
 fn walk_dir_files_at_depth(dir: &Path, depth: usize) -> Result<Vec<(String, u64)>, String> {
     if depth > MAX_WALK_DIR_DEPTH {
-        tracing::warn!(
-            "Skipping directory {}: maximum traversal depth {} exceeded",
-            dir.display(),
-            MAX_WALK_DIR_DEPTH
-        );
-        return Ok(Vec::new());
+        return Err(format!(
+            "Maximum traversal depth exceeded at {}",
+            dir.display()
+        ));
     }
-
     let mut results = Vec::new();
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) => {
-            tracing::warn!("Skipping unreadable directory {}: {}", dir.display(), e);
-            return Ok(results);
-        }
-    };
-    for entry in entries.flatten() {
+    let failure = |e| format!("Cannot enumerate {}: {e}", dir.display());
+    for entry in std::fs::read_dir(dir).map_err(failure)? {
+        let entry = entry.map_err(failure)?;
         let path = entry.path();
-        let ft = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(e) => {
-                tracing::warn!("Skipping entry {}: {}", path.display(), e);
-                continue;
-            }
-        };
+        let inspect = |e| format!("Cannot inspect {}: {e}", path.display());
+        let ft = entry.file_type().map_err(inspect)?;
         if ft.is_file() {
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            results.push((path.to_string_lossy().into_owned(), size));
+            let size = entry.metadata().map_err(inspect)?.len();
+            results.push((
+                path.to_str()
+                    .ok_or_else(|| format!("Unsupported source path: {}", path.display()))?
+                    .to_owned(),
+                size,
+            ));
         } else if ft.is_dir() {
             let sub = walk_dir_files_at_depth(&path, depth + 1)?;
             results.extend(sub);
@@ -573,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn test_walk_dir_files_skips_beyond_depth_limit() {
+    fn test_walk_dir_files_rejects_beyond_depth_limit() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut current = dir.path().to_path_buf();
         for index in 0..=MAX_WALK_DIR_DEPTH + 1 {
@@ -582,7 +574,6 @@ mod tests {
         }
         std::fs::write(current.join("too-deep.bin"), b"data").unwrap();
 
-        let files = walk_dir_files(dir.path()).unwrap();
-        assert!(files.is_empty());
+        assert!(walk_dir_files(dir.path()).is_err());
     }
 }

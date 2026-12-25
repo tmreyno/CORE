@@ -804,10 +804,10 @@ fn extract_metadata_info(metadata: &Option<Vec<MetadataEntry>>) -> MetadataInfo 
             // HASH_INFO category (0x01)
             HASH_INFO => match entry.key {
                 MD5_HASH if entry.data.len() >= 16 => {
-                    info.md5_hash = Some(hex::encode(&entry.data[0..16]));
+                    info.md5_hash = crate::utils::decode_digest(&entry.data, MD5_HASH);
                 }
                 SHA1_HASH if entry.data.len() >= 20 => {
-                    info.sha1_hash = Some(hex::encode(&entry.data[0..20]));
+                    info.sha1_hash = crate::utils::decode_digest(&entry.data, SHA1_HASH);
                 }
                 _ => {}
             },
@@ -1004,7 +1004,7 @@ pub fn verify_item_hash<P: AsRef<Path>>(path: P, item_addr: u64) -> Result<bool,
     // Find MD5 hash in metadata
     let stored_md5 = metadata.iter().find_map(|m| {
         if m.category == 0x01 && m.key == 0x5001 {
-            Some(hex::encode(&m.data))
+            crate::utils::decode_digest(&m.data, MD5_HASH)
         } else {
             None
         }

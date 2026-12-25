@@ -28,7 +28,6 @@ import {
 } from '../ui/constants';
 import type { FileStatus, FileHashInfo } from '../../hooks';
 import type { HashHistoryEntry, ContainerInfo } from '../../types';
-import { compareHashes } from '../../hooks/hashUtils';
 
 /**
  * Extract stored hashes from already-loaded ContainerInfo.
@@ -156,26 +155,6 @@ export function ContainerHeader(props: ContainerHeaderProps) {
   const historyCount = () => props.hashHistory?.length ?? 0;
   const totalHashCount = () => storedHashCount() + (hasHashResult() ? 1 : 0) + historyCount();
   
-  // Check if any COMPUTED hash matches a stored/acquired hash
-  // Only returns true when an actual verification occurred (computed vs stored comparison)
-  const hasVerifiedMatch = () => {
-    // Extract all stored hashes using helper
-    const storedHashes = extractStoredHashesFromInfo(props.fileInfo ?? null);
-    const history = props.hashHistory ?? [];
-    
-    // Find computed/verified hashes in history (NOT stored ones)
-    const computedHashes = history.filter(h => h.source === 'computed' || h.source === 'verified');
-    
-    // Check if any computed hash matches a stored hash using algorithm-aware comparison
-    for (const stored of storedHashes) {
-      const match = computedHashes.find(h => 
-        compareHashes(h.hash, stored.hash, h.algorithm, stored.algorithm)
-      );
-      if (match) return true;
-    }
-    return false;
-  };
-  
   // Hash indicator icon based on state
   const hashIndicator = () => {
     if (isHashing()) {
@@ -190,7 +169,7 @@ export function ContainerHeader(props: ContainerHeaderProps) {
         <span class="text-red-400 font-bold text-compact" title="Hash mismatch!">✗</span>
       );
     }
-    if (hasVerifiedMatch() || props.fileHash?.verified === true) {
+    if (props.fileHash?.verified === true) {
       return (
         <span class="relative inline-flex text-green-400" title="Hash verified">
           <span>✓</span>

@@ -70,6 +70,7 @@ export interface UseSearchOptions {
 }
 
 export interface SearchPanelProps {
+  searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;
   /** Whether the panel is open */
   isOpen: boolean;
   /** Close handler */

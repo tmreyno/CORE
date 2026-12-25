@@ -48,9 +48,9 @@ export const BookmarkItem: Component<BookmarkItemProps> = (props) => {
       {/* Content */}
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2">
-          <span class="text-sm font-medium text-txt truncate">
+          <button type="button" title={props.bookmark.target_path} class="text-left text-sm font-medium text-txt truncate hover:underline">
             {props.bookmark.name}
-          </span>
+          </button>
           <Icon class="w-3.5 h-3.5 text-txt-muted flex-shrink-0" />
         </div>
 

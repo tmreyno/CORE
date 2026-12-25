@@ -1,16 +1,33 @@
 # Hash Verification Model
 
-> **Architecture:** Storage-aware parallel batch hashing with per-drive concurrency, in-memory LRU caching, and 3-arm container routing  
+> **Architecture:** Storage-aware parallel batch hashing with per-drive concurrency, in-memory LRU caching, and format-specific container routing
 > **Scope:** All evidence container formats (E01, AD1, raw/dd) and ordinary files
 
 ---
+
+## Post-acquisition verification
+
+CORE hashes the bytes read during acquisition. After the writer finishes and closes the output, a fresh reader checks the decoded payload against that reference. This pass bypasses the interactive hash cache. A mismatch, cancellation or read error prevents verified success. Preserve finalized outputs from failed checks for diagnosis and keep them separate from verified evidence.
+
+| Output | What CORE compares |
+| --- | --- |
+| E01 and Ex01 | Media length and SHA-256 over the reopened media stream. Input must contain whole sectors. |
+| Raw | Total length and SHA-256 over the exact ordered files created by the writer, starting with `.dd`, then `.002` and later segments. |
+| AFF4 | Reopened stream sizes and stored hashes against acquisition records, followed by hashing the decoded contents. Logical volumes require a matching stream for each file. |
+| L01 | Decoded byte count and aggregate MD5 and SHA-1 in acquisition order, plus segment sequence, chunk tables, logical tree and stored digests. This check uses the writer's retained chunk layout. |
+
+Interactive EWF and raw exports allow an explicit skip. Queued acquisitions request verification. A write-time digest by itself does not establish successful readback. This check covers the acquired bytes. It cannot establish source stability during acquisition, power-loss durability, complete metadata fidelity or compatibility with another reader.
+
+### Reproduce the local media sample test
+
+Set `CORE_AUDIT_E01` to the first segment of a readable local image with at least 4 MiB of media. Run `cargo test --locked -p core-ffx --lib -- --ignored round_trip_decoded_fixture_sample`. The tests use temporary directories and compare an independent SHA-256 of the first 4 MiB of decoded media against E01, Ex01 with Deflate and BZIP2, and split raw output.
 
 ## Table of Contents
 
 1. [Overview](#overview)
 2. [Storage-Aware Scheduling](#storage-aware-scheduling)
 3. [Batch Hash Pipeline](#batch-hash-pipeline)
-4. [Container Routing (3-Arm)](#container-routing-3-arm)
+4. [Container Routing](#container-routing)
 5. [Hash Cache](#hash-cache)
 6. [Queue Management](#queue-management)
 7. [Progress Reporting](#progress-reporting)
@@ -96,9 +113,9 @@ Backend: batch_hash()
      b. Acquire drive semaphore permit
      c. Emit "started" progress event
      d. spawn_blocking:
-        - Check hash_cache → if hit, return cached
+        - For cacheable inputs only, check hash_cache and return a matching entry
         - Route to container-specific hash function (3-arm)
-        - Cache computed result
+        - Cache only eligible successful results
      e. Emit "completed" / "error" progress event
   7. Collect all results
   8. Return Vec<BatchHashResult>
@@ -127,28 +144,45 @@ Before invoking `batch_hash`, the frontend ensures all files have `evidence_file
 
 ---
 
-## Container Routing (3-Arm)
+## Container Routing
 
-Inside each `spawn_blocking` task, the hash function is selected based on container format:
+The batch worker chooses a byte stream before hashing. Each path reports progress in bytes.
 
-```text
-            ┌── is_ewf_type? ──→ ewf::verify_with_progress()
-            │                     (pure-Rust EWF parser)
-file path ──┤
-            ├── is_ad1_type? ──→ ad1::hash_segments_with_progress()
-            │                     (AD1 segment hashing)
-            │
-            └── else ──────────→ raw::verify_with_progress()
-                                  (byte-level sequential read)
+| Format | Implementation | Bytes covered |
+|--------|----------------|---------------|
+| E01, Ex01, L01, Lx01 | `commands::ewf::verify_ewf_media` | Decoded media across the segment set |
+| AD1 | `ad1::hash_segments_with_progress` | AD1 segments |
+| AFF4 | `aff4_verify_with_progress` | One decoded stream. Multiple streams require separate verification. |
+| Raw and other files | `raw::verify_with_progress` | File or raw segment bytes |
+
+### EWF integrity checks
+
+Single and batch EWF verification bypass the digest cache. An unchanged path, length and modification time cannot establish whether a companion segment has changed. Each attempt opens the set again. A native error ends the operation.
+
+With libewf available, every requested algorithm uses the native reader. CORE checks the declared byte count, native checksum errors, segment status and embedded MD5 and SHA-1 values before reporting completion. The selected display hash does not disable those checks. File lengths and modification times are compared at the start and end of the read.
+
+For EnCase 5–7 EWF1 and FTK images, verification checks the segment sequence and terminators, section bounds, table checksums and redundant table entries, stored chunk checksums in sectors sections and embedded digest records. These additional reads can increase verification time. The Rust-only E01 path also validates the segment structure and hashes the decoded stream against available embedded digests. Unrecognized layouts may require separate review.
+
+The UI clears the previous current hash on retry. A failed read, incomplete batch response, missing terminal event or disagreement between references cannot supply a new verified result. File history remains available for audit. Opening a saved project requires fresh EWF verification before a positive badge can reappear.
+
+Media verification covers decoded evidence and the integrity records checked above. For complete file identity, compare each segment to a trusted acquisition manifest. A valid media hash alone cannot authenticate provenance or detect every metadata-only change.
+
+The writer checks the byte count against any declared media size before finalizing. Failed or cancelled exports may leave partial files on disk. A file's presence alone does not establish that acquisition completed.
+
+Run `cargo test --locked -p libewf-ffi` to exercise incomplete writes, early EOF, damaged chunks, missing segments and EWF2 round trips. The bundled Apple Silicon and Linux x64 GNU builds use the compression patch. The Windows prebuild workflow explicitly runs the BZIP2 test against its rebuilt archive before upload. Until the checked-in Windows binary is replaced, the normal Windows suite skips that case.
+
+### AFF4 integrity checks
+
+Use `Aff4Reader::verify` for each stream URN. Verification needs at least one stored check. Inspect the linear and map check lists to identify what was verified. A hash of the complete ZIP file covers different bytes than a decoded file stream. Acquisition sidecars may describe the complete container.
+
+Run the read-only verifier from the workspace root with one or more local paths.
+
+```sh
+cargo run --locked -p ffx-aff4 --example verify_streams -- /path/to/image.aff4
 ```
 
-| Arm | Formats | Method | Notes |
-|-----|---------|--------|-------|
-| **EWF** | .E01, .Ex01, .L01 | `ewf::verify_with_progress` | Reads EWF segments, decompresses chunks |
-| **AD1** | .AD1 | `ad1::hash_segments_with_progress` | Hashes AD1 segment data |
-| **Raw** | .dd, .raw, .img, .mem, .bin, everything else | `raw::verify_with_progress` | Sequential byte read with chunked updates |
+The command checks every discovered stream, reports counts by container and exits unsuccessfully for unreadable inputs, zero discovered streams, missing reference checks or mismatches. It does not validate the completeness of the source inventory. Compare the discovered count with the acquisition records.
 
-All three arms accept a `progress_cb` closure for reporting bytes-processed/total.
 
 ---
 
@@ -200,7 +234,7 @@ struct HashCacheEntry {
 
 ### Integration Point
 
-Inside `batch_hash`'s `spawn_blocking` closure:
+The batch worker bypasses this cache for EWF and numbered segments. Other eligible inputs follow this sequence.
 
 ```text
 1. make_key(path, algorithm) → HashCacheKey
@@ -294,7 +328,7 @@ Container formats may embed hashes in their headers:
 `determineVerification()` (in `hashUtils.ts`) compares a computed hash against stored hashes:
 
 1. Look up stored hashes for the same algorithm
-2. If found → compare (case-insensitive hex) → `"match"` or `"mismatch"`
+2. Compare all references using case-insensitive hex. Any disagreement yields a mismatch.
 3. If no stored hash for this algorithm → `"no_reference"`
 
 ### Persistence

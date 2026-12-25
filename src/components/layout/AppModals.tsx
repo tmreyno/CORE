@@ -59,6 +59,7 @@ export interface AppModalsProps {
   
   // Search Panel
   showSearchPanel: Accessor<boolean>;
+  searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;
   setShowSearchPanel: Setter<boolean>;
   onSearch: (query: string, filters: SearchFilter) => Promise<SearchResult[]>;
   onSelectSearchResult: (result: SearchResult) => void;
@@ -147,6 +148,7 @@ export const AppModals: Component<AppModalsProps> = (props) => {
       {/* Search Panel (full edition only) */}
       <Show when={isFullEdition()}>
         <SearchPanel
+          searchIndex={props.searchIndex}
           isOpen={props.showSearchPanel()}
           onClose={() => props.setShowSearchPanel(false)}
           onSearch={props.onSearch}

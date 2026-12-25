@@ -21,6 +21,8 @@ import { AppHeader } from "./components/layout/AppHeader";
 import { useWorkspaceProfiles } from "./hooks/useWorkspaceProfiles";
 import type { DiscoveredFile } from "./types";
 import type { ViewerMetadata } from "./types/viewerMetadata";
+import { entryTarget } from "./components/bookmarks/entryTarget";
+import { BookmarkEditDialog } from "./components/bookmarks/BookmarkEditDialog";
 import type { SelectedEntry } from "./components/EvidenceTree";
 import { createPreferences, getPreference, getRecentProjects } from "./components/preferences";
 import { createThemeActions } from "./hooks/useTheme";
@@ -104,7 +106,7 @@ function App() {
   log.debug(`Project hooks ready: projectManager, processedDbManager, workspaceProfiles, workspaceMode, globalLoading (+${(performance.now() - t0).toFixed(1)}ms)`);
   
   // Search index lifecycle (Tantivy full-text search)
-  useSearchIndex({
+  const searchIndex = useSearchIndex({
     hasProject: () => !!projectManager.hasProject(),
     projectPath: () => projectManager.projectPath(),
     discoveredFilePaths: () => fileManager.discoveredFiles().map(f => f.path),
@@ -128,7 +130,7 @@ function App() {
   // UI State - Panels & Layout
   // ===========================================================================
   const panels = useDualPanelResize({
-    left: { initialWidth: 320, minWidth: 150, maxWidth: 600, startCollapsed: false },
+    left: { initialWidth: 344, minWidth: 292, maxWidth: 600, startCollapsed: false },
     right: { initialWidth: 320, minWidth: 150, maxWidth: 500, startCollapsed: false },
   });
   // Panel aliases for cleaner template usage
@@ -164,6 +166,12 @@ function App() {
           caseDocuments, setCaseDocuments } = project;
   
   const { leftPanelTab, setLeftPanelTab, leftPanelMode, setLeftPanelMode } = leftPanel;
+  const [bookmarkNotesTab, setBookmarkNotesTab] = createSignal<"bookmarks" | "notes">("bookmarks");
+  const showPanel = (tab: import("./components/layout/Sidebar").LeftPanelTab) => {
+    setLeftCollapsed(false);
+    setLeftPanelMode("tabs");
+    setLeftPanelTab(tab);
+  };
   
   // Viewer metadata for right panel (emitted by ContainerEntryViewer)
   const [viewerMetadata, setViewerMetadata] = createSignal<ViewerMetadata | null>(null);
@@ -311,8 +319,7 @@ function App() {
   // When Acquire browse mode activates, ensure the sidebar is visible and show evidence tab
   createEffect(on(acquireView, (view) => {
     if (isAcquireEdition() && view === "browse") {
-      setLeftCollapsed(false);
-      setLeftPanelTab("evidence");
+      showPanel("evidence");
     }
   }));
 
@@ -406,8 +413,7 @@ function App() {
   /** Opens the export tab and switches the left panel to the drives/sources view */
   const openExportWithDrives = () => {
     centerPaneTabs.openExportTab();
-    setLeftCollapsed(false);
-    setLeftPanelTab("drives");
+    showPanel("drives");
   };
 
   /** Register acquisition output so container metadata pre-populates evidence collection forms */
@@ -533,7 +539,9 @@ function App() {
   });
   
   // Autosave status for StatusBar indicator
+  const [manualSavePending, setManualSavePending] = createSignal(false);
   const autoSaveStatus = createMemo((): import("./components/StatusBar").AutoSaveStatus => {
+    if (manualSavePending()) return "saving";
     if (projectManager.modified()) return "modified";
     if (projectManager.lastAutoSave()) return "saved";
     return "idle";
@@ -634,6 +642,7 @@ function App() {
   
   // Search handlers from useAppActions
   const { handleSearch, handleSearchResultSelect } = createSearchHandlers({
+    onOpenEntry: entry => entryNav.handleSelectEntry(entry),
     fileManager,
     projectManager,
     onOpenEvidenceFile: centerPaneTabs.openEvidenceFile,
@@ -641,14 +650,17 @@ function App() {
 
   // ── Text selection actions (from viewer right-click) ──────────────────
 
+  const [bookmarkEntry, setBookmarkEntry] = createSignal<SelectedEntry>();
   const handleBookmarkSelection = (selectedText: string, entryPath: string, entryName: string) => {
+    const entry = centerPaneTabs.activeTab()?.entry;
+    const target = entry && entry.entryPath === entryPath ? entryTarget(entry) : undefined;
     const truncated = selectedText.length > 60 ? selectedText.slice(0, 60) + "…" : selectedText;
     projectManager.addBookmark({
       target_type: "file",
-      target_path: entryPath,
+      target_path: target?.target_path ?? entryPath,
       name: truncated,
       notes: selectedText,
-      context: { selectedText, entryName },
+      context: { ...target?.context, selectedText, entryName },
     });
     toast.success("Selection bookmarked", truncated);
   };
@@ -828,16 +840,38 @@ function App() {
         return false;
       }
 
+      // The project manager owns persistence. Release the workspace only once
+      // closing succeeds so a failed or cancelled close leaves work intact.
+      batch(() => {
+        centerPaneTabs.closeAllTabs();
+        centerPaneTabs.clearRecentlyClosed();
+        setOpenTabs([]);
+        fileManager.clearAll();
+        hashManager.clearAll();
+        processedDbManager.clearAll();
+        setCaseDocumentsPath(null);
+        setCaseDocuments(null);
+        setTreeExpansionState(null);
+        setSelectedContainerEntry(null);
+        setEntryContentViewMode("auto");
+        setCurrentViewMode("info");
+        setBookmarkNotesTab("bookmarks");
+        setBookmarkEntry(undefined);
+      });
+
       if (closeResult.flushTimedOut) {
         toast.warning(
           "Project Closed With Pending Writes",
           "Background project DB writes were still finishing when the project close completed.",
         );
       } else if (reason === "close-project") {
-        toast.success("Project Closed", "The current project was saved and closed.");
+        toast.success("Project Closed");
       }
 
       finishProjectCloseModal();
+      if (reason === "close-project" && isFullEdition()) {
+        setShowWelcomeModal(true);
+      }
       return true;
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -915,10 +949,18 @@ function App() {
     }
     await handleLoadProject(path);
   };
-  const handleSaveProject = () =>
-    globalLoading.run("Saving project…", () => _handleSaveProject());
-  const handleSaveProjectAs = () =>
-    globalLoading.run("Saving project…", () => _handleSaveProjectAs());
+  // A native accelerator and a WebView key event can arrive for one keystroke.
+  const runManualSave = async (save: () => Promise<void>) => {
+    if (manualSavePending()) return;
+    setManualSavePending(true);
+    try {
+      await globalLoading.run("Saving project…", save);
+    } finally {
+      setManualSavePending(false);
+    }
+  };
+  const handleSaveProject = () => runManualSave(_handleSaveProject);
+  const handleSaveProjectAs = () => runManualSave(_handleSaveProjectAs);
   const handleProjectSetupComplete = async (locations: import("./components").ProjectLocations) => {
     if (projectActionBusy()) {
       notifyProjectActionBusy();
@@ -962,7 +1004,13 @@ function App() {
     setShowProjectWizard(true);
   };
   const handleScanEvidence = () =>
-    globalLoading.run("Scanning for evidence…", () => fileManager.scanForFiles());
+    globalLoading.run("Scanning for evidence…", async () => {
+      const projectId = projectManager.project()?.project_id;
+      await fileManager.scanForFiles();
+      if (projectId && projectId === projectManager.project()?.project_id && fileManager.statusKind() === "ok") {
+        projectManager.markModified();
+      }
+    });
   const handleCloseProject = () => closeCurrentProject("close-project");
   
   // ===========================================================================
@@ -976,7 +1024,7 @@ function App() {
     projectManager,
     centerPaneTabs,
     toast,
-    setLeftPanelTab,
+    setLeftPanelTab: showPanel,
     setLeftCollapsed,
     handleScanEvidence,
     setShowSearchPanel,
@@ -1064,6 +1112,8 @@ function App() {
     toast,
     projectManager,
     buildSaveOptions: getSaveOptions,
+    onSave: handleSaveProject,
+    onSaveAs: handleSaveProjectAs,
     acquireView,
     setAcquireView,
     isAcquireEdition,
@@ -1094,12 +1144,12 @@ function App() {
     onHashActive: handleHashActive,
     hasHashTarget: () => !!activeHashEntry() || !!fileManager.activeFile(),
     onCycleTheme: () => themeActions.cycleTheme(),
-    onShowDashboard: () => { setLeftCollapsed(false); setLeftPanelTab("dashboard"); },
-    onShowEvidence: () => { setLeftCollapsed(false); setLeftPanelTab("evidence"); },
-    onShowProcessed: () => { setLeftCollapsed(false); setLeftPanelTab("processed"); },
-    onShowCaseDocs: () => { setLeftCollapsed(false); setLeftPanelTab("casedocs"); },
-    onShowActivity: () => { setLeftCollapsed(false); setLeftPanelTab("activity"); },
-    onShowBookmarks: () => { setLeftCollapsed(false); setLeftPanelTab("bookmarks"); },
+    onShowDashboard: () => showPanel("dashboard"),
+    onShowEvidence: () => showPanel("evidence"),
+    onShowProcessed: () => showPanel("processed"),
+    onShowCaseDocs: () => showPanel("casedocs"),
+    onShowActivity: () => showPanel("activity"),
+    onShowBookmarks: () => showPanel("bookmarks"),
     onCloseActiveTab: () => {
       const tabId = centerPaneTabs.activeTabId();
       if (tabId) centerPaneTabs.closeTab(tabId);
@@ -1127,7 +1177,9 @@ function App() {
     tour,
     preferences,
     getSaveOptions,
-    setShowWelcomeModal,
+    setShowWelcomeModal: (show) => {
+      if (!show || (!showProjectWizard() && !projectActionBusy() && !projectManager.hasProject())) setShowWelcomeModal(show);
+    },
   });
   log.debug(`Lifecycle hook ready (+${(performance.now() - t0).toFixed(1)}ms)`);
 
@@ -1149,9 +1201,9 @@ function App() {
     onGenerateReport: () => { if (projectManager.hasProject()) setShowReportWizard(true); },
     onScanEvidence: () => handleScanEvidence(),
     onToggleQuickActions: () => setShowQuickActions((prev) => !prev),
-    onShowEvidence: () => { setLeftCollapsed(false); setLeftPanelTab("evidence"); },
-    onShowCaseDocs: () => { setLeftCollapsed(false); setLeftPanelTab("casedocs"); },
-    onShowProcessed: () => { setLeftCollapsed(false); setLeftPanelTab("processed"); },
+    onShowEvidence: () => showPanel("evidence"),
+    onShowCaseDocs: () => showPanel("casedocs"),
+    onShowProcessed: () => showPanel("processed"),
     onEvidenceCollection: () => { if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollection(); },
     onSearchEvidence: () => setShowSearchPanel(true),
     onSettings: () => setShowSettingsPanel(true),
@@ -1177,9 +1229,9 @@ function App() {
     onHashSelected: () => hashManager.hashSelectedFiles(),
     onHashActive: handleHashActive,
     onStartTour: () => tour.start(),
-    onShowDashboard: () => { setLeftCollapsed(false); setLeftPanelTab("dashboard"); },
-    onShowActivity: () => { setLeftCollapsed(false); setLeftPanelTab("activity"); },
-    onShowBookmarks: () => { setLeftCollapsed(false); setLeftPanelTab("bookmarks"); },
+    onShowDashboard: () => showPanel("dashboard"),
+    onShowActivity: () => showPanel("activity"),
+    onShowBookmarks: () => showPanel("bookmarks"),
     onViewInfo: () => setCurrentViewMode("info"),
     onViewHex: () => setCurrentViewMode("hex"),
     onViewText: () => setCurrentViewMode("text"),
@@ -1338,6 +1390,22 @@ function App() {
       </a>
       
       {/* All Modals and Overlays */}
+      <Show when={bookmarkEntry()} keyed>
+        {(entry) => (
+          <BookmarkEditDialog
+            creating
+            bookmark={{ id: "", created_at: "", created_by: "", target_type: "file", name: entry.name, ...entryTarget(entry) }}
+            onCancel={() => setBookmarkEntry(undefined)}
+            onSave={(_, updates) => {
+              projectManager.addBookmark({ target_type: "file", name: entry.name, ...entryTarget(entry), ...updates });
+              setBookmarkEntry(undefined);
+              setBookmarkNotesTab("bookmarks");
+              showPanel("bookmarks");
+              toast.success("Bookmark saved", updates.name);
+            }}
+          />
+        )}
+      </Show>
       <AppModals
         commandPaletteActions={commandPaletteActions()}
         showCommandPalette={showCommandPalette}
@@ -1352,6 +1420,7 @@ function App() {
         onUpdatePreference={(key, value) => preferences.updatePreference(key, value)}
         onUpdateShortcut={(action, shortcut) => preferences.updateShortcut(action, shortcut)}
         onResetToDefaults={preferences.resetToDefaults}
+        searchIndex={searchIndex}
         showSearchPanel={showSearchPanel}
         setShowSearchPanel={setShowSearchPanel}
         onSearch={handleSearch}
@@ -1660,88 +1729,88 @@ function App() {
         </main>
       }>
       <main class="app-main">
-        {/* Left Panel */}
-        <Show when={!leftCollapsed()}>
-          <aside class="left-panel flex flex-row" style={{ width: `${leftWidth()}px` }}>
-            {/* Vertical Icon Sidebar — hidden in Acquire browse mode */}
-            <Show when={!isAcquireBrowse()}>
-            <Sidebar
-              activeTab={leftPanelTab}
-              onTabChange={setLeftPanelTab}
-              viewMode={leftPanelMode}
-              onViewModeChange={setLeftPanelMode}
-              busy={fileManager.busy}
-              hasEvidence={() => !!fileManager.scanDir()}
-              hasDiscoveredFiles={() => fileManager.discoveredFiles().length > 0}
-              hasProject={() => !!projectManager.hasProject()}
-              bookmarkCount={projectManager.bookmarkCount}
-              noteCount={projectManager.noteCount}
-              isModuleEnabled={workspaceMode.isModuleEnabled}
-              onExport={() => openExportWithDrives()}
-              onReport={() => { if (projectManager.hasProject()) { setInitialReportType(undefined); setShowReportWizard(true); } }}
-              onReportType={(type: string) => { if (projectManager.hasProject()) { setInitialReportType(type as import("./components/report/types").ReportType); setShowReportWizard(true); } }}
-              onExportSelected={() => openExportWithDrives()}
-              onClearBookmarks={() => {
-                const count = projectManager.bookmarkCount();
-                if (count === 0) return;
-                if (confirm(`Remove all ${count} bookmarks? This cannot be undone.`)) {
-                  projectManager.clearBookmarks();
-                  toast.success("Bookmarks Cleared", `Removed ${count} bookmarks`);
-                }
-              }}
-              onExportBookmarks={async () => {
-                const proj = projectManager.project();
-                if (!proj?.bookmarks?.length) return;
-                if (!isTauri) {
-                  toast.error(
-                    "Bookmark Export Unavailable",
-                    "Bookmark export file saving is available in the desktop app.",
-                  );
-                  return;
-                }
+        <Show when={!isAcquireBrowse()}>
+        <Sidebar
+          activeTab={leftPanelTab}
+          onTabChange={showPanel}
+          collapsed={leftCollapsed}
+          viewMode={leftPanelMode}
+          onViewModeChange={(mode) => { setLeftCollapsed(false); setLeftPanelMode(mode); }}
+          busy={fileManager.busy}
+          hasEvidence={() => !!fileManager.scanDir()}
+          hasDiscoveredFiles={() => fileManager.discoveredFiles().length > 0}
+          hasProject={() => !!projectManager.hasProject()}
+          bookmarkCount={projectManager.bookmarkCount}
+          noteCount={projectManager.noteCount}
+          isModuleEnabled={workspaceMode.isModuleEnabled}
+          onExport={() => openExportWithDrives()}
+          onReport={() => { if (projectManager.hasProject()) { setInitialReportType(undefined); setShowReportWizard(true); } }}
+          onReportType={(type: string) => { if (projectManager.hasProject()) { setInitialReportType(type as import("./components/report/types").ReportType); setShowReportWizard(true); } }}
+          onExportSelected={() => openExportWithDrives()}
+          onClearBookmarks={() => {
+            const count = projectManager.bookmarkCount();
+            if (count === 0) return;
+            if (confirm(`Remove all ${count} bookmarks? This cannot be undone.`)) {
+              projectManager.clearBookmarks();
+              toast.success("Bookmarks Cleared", `Removed ${count} bookmarks`);
+            }
+          }}
+          onExportBookmarks={async () => {
+            const proj = projectManager.project();
+            if (!proj?.bookmarks?.length) return;
+            if (!isTauri) {
+              toast.error(
+                "Bookmark Export Unavailable",
+                "Bookmark export file saving is available in the desktop app.",
+              );
+              return;
+            }
 
-                try {
-                  const path = await save({
-                    title: "Export Bookmarks",
-                    defaultPath: `bookmarks.json`,
-                    filters: [{ name: "JSON", extensions: ["json"] }],
-                  });
-                  if (!path) return;
-                  const content = JSON.stringify(proj.bookmarks, null, 2);
-                  await invoke("write_text_file", { path, content });
-                  toast.success("Bookmarks Exported", `${proj.bookmarks.length} bookmarks saved`);
-                } catch (err) {
-                  toast.error("Export Failed", err instanceof Error ? err.message : String(err));
-                }
-              }}
-              onSearch={() => setShowSearchPanel(true)}
-              onSettings={() => setShowSettingsPanel(true)}
-              onCommandPalette={() => setShowCommandPalette(true)}
-              onHelp={() => setShowShortcutsModal(true)}
-              onEvidenceCollection={() => {
-                if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollection();
-              }}
-              onEvidenceCollectionList={() => { if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollectionList(); }}
-              onScanEvidence={() => handleScanEvidence()}
-              onSelectAllEvidence={() => fileManager.toggleSelectAll()}
-              onLoadAllInfo={() => fileManager.loadAllInfo()}
-              onRefreshProcessed={() => { /* Refresh processed databases */ }}
-              onRefreshCaseDocs={() => { /* Refresh case documents */ }}
-              onToggleSidebar={() => setLeftCollapsed((prev) => !prev)}
-              onToggleRightPanel={() => setRightCollapsed((prev) => !prev)}
-              onToggleQuickActions={() => setShowQuickActions((prev) => !prev)}
-              onOpenHelpTab={() => centerPaneTabs.openHelpTab()}
-              onShowPerformance={() => setShowPerformancePanel(true)}
-              theme={themeActions.theme}
-              resolvedTheme={themeActions.resolvedTheme}
-              cycleTheme={themeActions.cycleTheme}
-            />
-            </Show>
-            
+            try {
+              const path = await save({
+                title: "Export Bookmarks",
+                defaultPath: `bookmarks.json`,
+                filters: [{ name: "JSON", extensions: ["json"] }],
+              });
+              if (!path) return;
+              const content = JSON.stringify(proj.bookmarks, null, 2);
+              await invoke("write_text_file", { path, content });
+              toast.success("Bookmarks Exported", `${proj.bookmarks.length} bookmarks saved`);
+            } catch (err) {
+              toast.error("Export Failed", err instanceof Error ? err.message : String(err));
+            }
+          }}
+          onSearch={() => setShowSearchPanel(true)}
+          onSettings={() => setShowSettingsPanel(true)}
+          onCommandPalette={() => setShowCommandPalette(true)}
+          onHelp={() => setShowShortcutsModal(true)}
+          onEvidenceCollection={() => {
+            if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollection();
+          }}
+          onEvidenceCollectionList={() => { if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollectionList(); }}
+          onScanEvidence={() => handleScanEvidence()}
+          onSelectAllEvidence={() => fileManager.toggleSelectAll()}
+          onLoadAllInfo={() => fileManager.loadAllInfo()}
+          onRefreshProcessed={() => { /* Refresh processed databases */ }}
+          onRefreshCaseDocs={() => { /* Refresh case documents */ }}
+          onToggleSidebar={() => setLeftCollapsed((prev) => !prev)}
+          onToggleRightPanel={() => setRightCollapsed((prev) => !prev)}
+          onToggleQuickActions={() => setShowQuickActions((prev) => !prev)}
+          onOpenHelpTab={() => centerPaneTabs.openHelpTab()}
+          onShowPerformance={() => setShowPerformancePanel(true)}
+          theme={themeActions.theme}
+          resolvedTheme={themeActions.resolvedTheme}
+          cycleTheme={themeActions.cycleTheme}
+        />
+        </Show>
+        <Show when={!leftCollapsed()}>
+          <aside class="left-panel" style={{ width: `${isAcquireBrowse() ? leftWidth() : leftWidth() - 72}px` }}>
             {/* Panel Content Area — extracted to LeftPanelContent component */}
             <LeftPanelContent
               leftPanelMode={leftPanelMode}
               leftPanelTab={leftPanelTab}
+              bookmarkNotesTab={bookmarkNotesTab}
+              setBookmarkNotesTab={setBookmarkNotesTab}
               discoveredFiles={fileManager.discoveredFiles}
               activeFile={fileManager.activeFile}
               busy={fileManager.busy}
@@ -1789,9 +1858,10 @@ function App() {
               onDocumentSelect={entryNav.handleCaseDocumentSelect}
               projectManager={projectManager}
               toast={toast}
-              onNavigateTab={(tab) => setLeftPanelTab(tab as import("./components/layout/sidebar/types").LeftPanelTab)}
-              onExport={() => openExportWithDrives()}
-              onReport={() => { if (projectManager.hasProject()) { setInitialReportType(undefined); setShowReportWizard(true); } }}
+              onNavigateTab={showPanel}
+              canBrowseEvidence={workspaceMode.isModuleEnabled("forensicExplorer")}
+              onExport={workspaceMode.isModuleEnabled("reportExport") ? () => openExportWithDrives() : undefined}
+              onReport={workspaceMode.isModuleEnabled("reportExport") ? () => { setInitialReportType(undefined); setShowReportWizard(true); } : undefined}
               onExportSources={handleExportSources}
               onSourceAdd={handleSourceAdd}
               onSourceRemove={handleSourceRemove}
@@ -1843,7 +1913,19 @@ function App() {
             onOpenProject={handleLoadProject}
             onNewProject={handleNewProject}
             projectName={projectManager.projectName}
-            projectRoot={projectManager.rootPath}
+            projectRoot={() => projectManager.projectLocations()?.project_root || projectManager.rootPath()}
+            projectActions={{
+              files: fileManager.discoveredFiles,
+              busy: fileManager.busy,
+              scanDir: fileManager.scanDir,
+              onSelect: entryNav.handleSelectEvidenceFile,
+              onScan: isTauri ? () => { showPanel("evidence"); void handleScanEvidence(); } : undefined,
+              onBrowse: isAcquireBrowse() || workspaceMode.isModuleEnabled("forensicExplorer")
+                ? () => showPanel("evidence") : undefined,
+              onActivity: isFullEdition() && workspaceMode.isModuleEnabled("caseManagement")
+                ? () => showPanel("activity") : undefined,
+              onSaved: isFullEdition() ? () => showPanel("bookmarks") : undefined,
+            }}
             evidenceCount={() => fileManager.discoveredFiles().length}
           >
             {/* Content based on active tab type and view mode */}
@@ -1867,6 +1949,7 @@ function App() {
                       }}
                       onViewModeChange={setEntryContentViewMode}
                       onMetadata={setActiveViewerMetadata}
+                      onBookmarkEntry={projectManager.hasProject() ? setBookmarkEntry : undefined}
                       onBookmarkSelection={handleBookmarkSelection}
                       onNoteFromSelection={handleNoteFromSelection}
                       onSearchSelection={handleSearchSelection}
@@ -1881,6 +1964,7 @@ function App() {
                       onBack={() => centerPaneTabs.closeTab(tab().id)}
                       onViewModeChange={setEntryContentViewMode}
                       onMetadata={setActiveViewerMetadata}
+                      onBookmarkEntry={projectManager.hasProject() ? setBookmarkEntry : undefined}
                       onBookmarkSelection={handleBookmarkSelection}
                       onNoteFromSelection={handleNoteFromSelection}
                       onSearchSelection={handleSearchSelection}
@@ -2039,6 +2123,7 @@ function App() {
         selectedCount={fileManager.selectedCount()}
         systemStats={fileManager.systemStats()}
         progressItems={activityProgressItems()}
+        onSaveNow={handleSaveProject}
         autoSaveStatus={autoSaveStatus()}
         autoSaveEnabled={projectManager.autoSaveEnabled()}
         lastAutoSave={projectManager.lastAutoSave()}
@@ -2054,9 +2139,10 @@ function App() {
             projectManager.stopAutoSave();
           }
         }}
-        onEvidenceClick={() => { setLeftCollapsed(false); setLeftPanelTab("evidence"); }}
-        onBookmarkClick={() => { setLeftCollapsed(false); setLeftPanelTab("bookmarks"); }}
-        onActivityClick={() => { setLeftCollapsed(false); setLeftPanelTab("activity"); }}
+        onEvidenceClick={() => showPanel("evidence")}
+        onBookmarkClick={() => { setBookmarkNotesTab("bookmarks"); showPanel("bookmarks"); }}
+        onNoteClick={() => { setBookmarkNotesTab("notes"); showPanel("bookmarks"); }}
+        onActivityClick={() => showPanel("activity")}
         onPerformanceClick={() => setShowPerformancePanel(true)}
       />
       

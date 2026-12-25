@@ -121,7 +121,7 @@ export function useL01ExportState(options: UseL01ExportStateOptions) {
 
       // Track in DB
       dbRecord = { ...dbRecord, optionsJson: JSON.stringify(l01Options) };
-      dbSync.insertExport(dbRecord);
+      await dbSync.insertExport(dbRecord);
 
       const acqRecord = startAcquisitionRecord({
         acquisitionType: "l01",
@@ -142,25 +142,13 @@ export function useL01ExportState(options: UseL01ExportStateOptions) {
             bytesProcessed: prog.bytesWritten,
             bytesTotal: prog.totalBytes,
             percent: prog.percent,
-            currentFile: prog.currentFile || undefined,
+            currentFile: prog.currentFile || prog.phase,
           }),
         );
       });
 
-      // Post-write verification: the L01 writer computes MD5 and SHA-1 inline
-      // during write from the raw source data. These are the canonical image
-      // hashes written into the hash/digest sections of the L01 container.
-      // Note: e01_v3_verify is incompatible with L01 (uses E01 segment discovery
-      // and E01 sector-based data size calculation, both wrong for logical format).
-      let verifyStatus = "";
-      if (result.md5Hash || result.sha1Hash) {
-        const algo = result.md5Hash ? "MD5" : "SHA-1";
-        verifyStatus = " | \u2713 Verified";
-        log.info(`L01 write-time hash (${algo}): ${result.md5Hash || result.sha1Hash}`);
-        if (result.md5Hash && result.sha1Hash) {
-          log.info(`L01 write-time hash (SHA-1): ${result.sha1Hash}`);
-        }
-      }
+      if (result.verified !== true) throw new Error("L01 readback was not confirmed.");
+      const verifyStatus = " | Verified (MD5 and SHA-1)";
 
       options.onActivityUpdate?.(activity.id, completeActivity(activity));
       const hashInfo = result.md5Hash ? ` | MD5: ${result.md5Hash.substring(0, 16)}...` : "";
@@ -175,22 +163,15 @@ export function useL01ExportState(options: UseL01ExportStateOptions) {
       );
       options.onComplete?.(outputPath);
 
-      dbSync.updateExport({
+      await dbSync.updateExport({
         ...dbRecord,
         status: "completed",
+        optionsJson: JSON.stringify({ ...JSON.parse(dbRecord.optionsJson ?? "{}"), verifyResult: "verified" }),
         completedAt: new Date().toISOString(),
         totalFiles: result.totalFiles,
         totalBytes: result.totalDataBytes,
         manifestHash: result.md5Hash || undefined,
       });
-
-      const verifyResult = verifyStatus.includes("\u2713")
-        ? "verified" as const
-        : verifyStatus.includes("\u2717")
-          ? "failed" as const
-          : verifyStatus.includes("\u26A0")
-            ? "error" as const
-            : "skipped" as const;
 
       handleAcquisitionComplete({
         acquisitionType: "l01",
@@ -212,7 +193,7 @@ export function useL01ExportState(options: UseL01ExportStateOptions) {
         startedAt: dbRecord.startedAt,
         completedAt: new Date().toISOString(),
         durationMs: result.durationMs,
-        verifyResult,
+        verifyResult: "verified",
         collectionId: acqRecord.collectionId,
         itemId: acqRecord.itemId,
         hostname: options.systemStats?.hostname,
@@ -226,9 +207,9 @@ export function useL01ExportState(options: UseL01ExportStateOptions) {
       options.onActivityUpdate?.(activity.id, failActivity(activity, getErrorMessage(error)));
       log.error(`L01 creation failed: ${getErrorMessage(error)}`);
       toast.error("L01 Creation Failed", getErrorMessage(error));
-      dbSync.updateExport?.({
+      await dbSync.updateExport?.({
         ...dbRecord,
-        status: "failed",
+        status: /\bcancel(?:led|ed)\b/i.test(getErrorMessage(error)) ? "cancelled" : "failed",
         completedAt: new Date().toISOString(),
         error: getErrorMessage(error),
       });

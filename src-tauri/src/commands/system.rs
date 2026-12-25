@@ -527,7 +527,7 @@ pub async fn write_text_file(path: String, content: String) -> Result<(), String
         .unwrap_or_else(|e| Err(format!("Task failed: {}", e)))
 }
 
-fn write_text_file_blocking(path: String, content: String) -> Result<(), String> {
+pub(super) fn write_text_file_blocking(path: String, content: String) -> Result<(), String> {
     use std::path::Path;
 
     info!(
@@ -542,8 +542,21 @@ fn write_text_file_blocking(path: String, content: String) -> Result<(), String>
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
     }
 
-    std::fs::write(file_path, content.as_bytes())
-        .map_err(|e| format!("Failed to write file: {e}"))?;
+    if path.ends_with(".acquisition.json") {
+        // ENOSPC or a crash must leave the previous session readable.
+        use std::io::Write;
+        let mut temp =
+            tempfile::NamedTempFile::new_in(file_path.parent().unwrap_or(Path::new(".")))
+                .map_err(|e| format!("Cannot stage session: {e}"))?;
+        temp.write_all(content.as_bytes())
+            .and_then(|_| temp.as_file().sync_all())
+            .map_err(|e| format!("Cannot save session: {e}"))?;
+        temp.persist(file_path)
+            .map_err(|e| format!("Cannot replace session: {e}"))?;
+    } else {
+        std::fs::write(file_path, content.as_bytes())
+            .map_err(|e| format!("Failed to write file: {e}"))?;
+    }
 
     info!(path = %path, bytes = content.len(), "Text file written");
     Ok(())

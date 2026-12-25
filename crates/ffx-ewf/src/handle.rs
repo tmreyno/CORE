@@ -383,8 +383,11 @@ impl EwfHandle {
                         );
                         continue;
                     } else {
-                        trace!("No more segments after 'next', stopping");
-                        break;
+                        return Err(ContainerError::SegmentError(format!(
+                            "Incomplete EWF image: missing segment {} after segment {}",
+                            seg_idx + 2,
+                            seg_idx + 1
+                        )));
                     }
                 }
                 _ => {}
@@ -392,7 +395,15 @@ impl EwfHandle {
 
             segments[seg_idx].sections.push(seg_section);
 
-            if section_desc.next_offset == 0 || section_desc.next_offset == current_global_offset {
+            if section_desc.next_offset > segment_sizes[seg_idx] {
+                return Err(ContainerError::SegmentError(format!(
+                    "Truncated EWF segment {}: next section at {} exceeds file size {}",
+                    seg_idx + 1,
+                    section_desc.next_offset,
+                    segment_sizes[seg_idx]
+                )));
+            }
+            if section_desc.next_offset == 0 || section_desc.next_offset == offset_in_seg {
                 trace!("Section chain ended");
                 break;
             }
@@ -626,6 +637,18 @@ impl EwfHandle {
         let start = usize::try_from(offset / chunk_size)?;
         let end = usize::try_from((offset + actual_length as u64).div_ceil(chunk_size))?;
         let mut skip = (offset % chunk_size) as usize;
+        // FAT directory lookups make many tiny reads in the same cached chunk.
+        // Copy only the requested range instead of cloning the entire chunk.
+        if end - start == 1 {
+            if let Some(chunk) = self.chunk_cache.get(start) {
+                return chunk
+                    .get(skip..skip + actual_length)
+                    .map(<[u8]>::to_vec)
+                    .ok_or_else(|| {
+                        ContainerError::ParseError(format!("Short cached EWF chunk {start}"))
+                    });
+            }
+        }
         // Copy directly into the requested range. Retain at most one decoded
         // chunk in addition to the output, even for large forensic exports.
         let mut data = Vec::new();
@@ -716,9 +739,11 @@ impl EwfHandle {
             chunk_size
         };
 
-        let Some(location) = self.chunk_table.get(chunk_index) else {
-            return Ok(vec![0; expected]);
-        };
+        let location = self.chunk_table.get(chunk_index).ok_or_else(|| {
+            ContainerError::SegmentError(format!(
+                "Incomplete EWF image: no location for chunk {chunk_index}"
+            ))
+        })?;
         if location.offset == 0 && location.sectors_base == 0 {
             return Ok(vec![0; expected]);
         }

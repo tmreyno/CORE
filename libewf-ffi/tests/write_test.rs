@@ -440,3 +440,23 @@ fn test_bzip2_requires_v2_format() {
         err_msg
     );
 }
+
+#[test]
+fn incomplete_media_cannot_be_finalized() {
+    let tmp = TempDir::new().unwrap();
+    let mut writer = EwfWriter::create(
+        tmp.path().join("short"),
+        EwfWriterConfig {
+            media_size: Some(65536),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    writer.write_all(&[1; 32768]).unwrap();
+    assert!(writer.finalize().is_err());
+    assert!(!writer.is_finalized());
+    assert!(writer.write_all(&[2; 32769]).is_err());
+    assert_eq!(writer.bytes_written(), 32768);
+    writer.write_all(&[2; 32768]).unwrap();
+    writer.finalize().unwrap();
+}

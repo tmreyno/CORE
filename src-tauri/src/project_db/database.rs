@@ -100,6 +100,7 @@ impl ProjectDatabase {
         }
 
         db.check_migrations()?;
+        db.recover_interrupted_images()?;
         info!("  DB check_migrations took {:?} total", t0.elapsed());
 
         info!(

@@ -375,7 +375,7 @@ impl L01Writer {
         let segment_size = self.config.segment_size;
         let use_segments = segment_size > 0;
 
-        if use_segments {
+        let result = if use_segments {
             // ── Multi-segment write path ──
             self.write_multi_segment(
                 &output_path,
@@ -428,7 +428,30 @@ impl L01Writer {
                 total_files,
                 total_dirs,
             )
-        }
+        }?;
+        drop(merged_compressed);
+        let mut report = |done| {
+            emit_progress(
+                &mut progress_fn,
+                &output_path,
+                "",
+                total_files,
+                total_files,
+                done,
+                total_bytes,
+                L01WritePhase::Verifying,
+            )
+        };
+        report(0);
+        super::readback::verify(
+            &result,
+            &merged_table.chunks,
+            chunk_size,
+            &ltree_compressed,
+            cancel_flag,
+            report,
+        )?;
+        Ok(result)
     }
 
     /// Write all data to a single L01 file (no segment splitting).
@@ -589,6 +612,7 @@ impl L01Writer {
         )?;
 
         writer.flush()?;
+        writer.get_ref().sync_all()?;
         drop(writer);
         created_outputs.disarm();
 
@@ -901,6 +925,7 @@ impl L01Writer {
             }
 
             writer.flush()?;
+            writer.get_ref().sync_all()?;
             drop(writer);
             output_paths.push(seg_path.to_string_lossy().to_string());
         }
@@ -1145,7 +1170,10 @@ fn is_l01_segment_extension(extension: &str) -> bool {
 }
 
 /// Write table data (header + entries + checksum) without section header
-fn write_table_data<W: Write>(writer: &mut W, table: &ChunkTable) -> Result<(), L01WriteError> {
+pub(super) fn write_table_data<W: Write>(
+    writer: &mut W,
+    table: &ChunkTable,
+) -> Result<(), L01WriteError> {
     // Table header (24 bytes)
     let mut header = [0u8; 24];
     header[0..4].copy_from_slice(&sections::table_chunk_count(table.chunks.len())?.to_le_bytes());
@@ -1213,6 +1241,11 @@ fn emit_progress(
             0.0
         };
 
+        let percent = if matches!(phase, L01WritePhase::Verifying) {
+            50.0 + percent * 0.49
+        } else {
+            percent * 0.5
+        };
         f(L01WriteProgress {
             path: output_path.to_string_lossy().to_string(),
             current_file: current_file.to_string(),
@@ -1242,33 +1275,23 @@ fn emit_progress_cell(
     phase: L01WritePhase,
 ) {
     if let Ok(mut guard) = progress_cell.try_borrow_mut() {
-        if let Some(ref mut f) = *guard {
-            let percent = if total_bytes > 0 {
-                (bytes_written as f64 / total_bytes as f64) * 100.0
-            } else if total_files > 0 {
-                (files_processed as f64 / total_files as f64) * 100.0
-            } else {
-                0.0
-            };
-
-            f(L01WriteProgress {
-                path: output_path.to_string_lossy().to_string(),
-                current_file: current_file.to_string(),
-                files_processed,
-                total_files,
-                bytes_written,
-                total_bytes,
-                percent,
-                phase,
-            });
-        }
+        emit_progress(
+            &mut guard,
+            output_path,
+            current_file,
+            files_processed,
+            total_files,
+            bytes_written,
+            total_bytes,
+            phase,
+        );
     }
 }
 
 // ── Constants re-exported from sections for use in size calculations ──
 const HASH_SECTION_DATA_SIZE: usize = 20;
 const DIGEST_SECTION_DATA_SIZE: usize = 24;
-const DATA_SECTION_DATA_SIZE: usize = 72;
+pub(super) const DATA_SECTION_DATA_SIZE: usize = 72;
 
 #[cfg(test)]
 mod tests {
@@ -1365,5 +1388,34 @@ mod tests {
             0x8000_0000
         );
         assert_eq!(u32::from_le_bytes(data[28..32].try_into().unwrap()), 500);
+    }
+
+    #[test]
+    fn rejects_truncated_closed_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("input");
+        std::fs::write(&src, [7; 32768]).unwrap();
+        let output_path = dir.path().join("output.L01");
+        let mut writer = L01Writer::new(L01WriterConfig {
+            output_path: output_path.clone(),
+            ..Default::default()
+        });
+        writer.add_file("input".into(), 32768, src, 0);
+        let target = output_path.clone();
+        let result = writer.write(
+            None,
+            Some(Box::new(move |p| {
+                if matches!(p.phase, L01WritePhase::Verifying) {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&target)
+                        .unwrap()
+                        .set_len(8)
+                        .unwrap();
+                }
+            })),
+        );
+        assert!(result.is_err());
+        assert_eq!(output_path.metadata().unwrap().len(), 8);
     }
 }

@@ -31,6 +31,21 @@ describe("useSearchIndex project binding", () => {
     await tick();
   });
 
+  it("retains content indexing on reopen and refreshes stats without a progress event", async () => {
+    mockInvoke.mockImplementation(async (command) => {
+      if (command === "search_open_index") return { ...original, contentIndexedDocs: 2 };
+      if (command === "search_get_stats") return { ...original, contentIndexedDocs: 4 };
+    });
+    const { hook, dispose } = setup("/case/content.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", {
+      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+    });
+    expect(hook.indexing()).toBe(false);
+    expect(hook.stats()?.contentIndexedDocs).toBe(4);
+  });
+
   it("rebinds on Save As and indexes the same files at the new path", async () => {
     mockInvoke.mockImplementation(async (command, args) => {
       if (command === "search_open_index") {

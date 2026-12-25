@@ -349,6 +349,18 @@ describe("useKeyboardHandler", () => {
   // Cmd+S: Save
   // -----------------------------------------------------------------------
   describe("Cmd+S — save", () => {
+    it("does not replay a save when the state read by that action changes", () => {
+      const [pending, setPending] = createSignal(false);
+      const onSave = vi.fn(() => { pending(); });
+      const { dispose } = setup({ onSave });
+      fireKey(meta("s"));
+      setPending(true);
+      setPending(false);
+      fireKey(meta("s", { repeat: true }));
+      expect(onSave).toHaveBeenCalledOnce();
+      dispose();
+    });
+
     it("calls saveProjectAs when no project path exists", async () => {
       const { deps, dispose } = setup();
       fireKey(meta("s"));

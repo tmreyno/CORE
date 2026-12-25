@@ -40,6 +40,7 @@ import { isTauri } from "../utils/platform";
  * - "none" → No compression method
  */
 export interface EwfExportOptions {
+  verifyAfterWrite?: boolean;
   /** Source file paths to include */
   sourcePaths: string[];
   /** Output path (base name without extension) */
@@ -97,6 +98,7 @@ export interface EwfExportProgress {
  * Result of an E01 export operation
  */
 export interface EwfExportResult {
+  verifiedSha256: string | null;
   /** Path to the created E01 file */
   outputPath: string;
   /** Format used (e.g., "E01") */

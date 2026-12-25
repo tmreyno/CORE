@@ -4,69 +4,90 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { Show, type Accessor } from "solid-js";
-import {
-  HiOutlineCheckCircle,
-  HiOutlineArchiveBox,
-  HiOutlineFolder,
-} from "../../icons";
-import { Shortcut, CommonShortcuts } from "../../ui/Kbd";
+import { For, Show, createMemo, createSignal, type Accessor } from "solid-js";
+import { HiOutlineArchiveBox, HiOutlineBookmark, HiOutlineClock, HiOutlineFolderOpen } from "../../icons";
+import { formatBytes } from "../../../utils";
+import type { ProjectActions } from "./types";
 
 interface EmptyStateProjectActiveProps {
   projectName?: Accessor<string | null>;
   projectRoot?: Accessor<string | null>;
   evidenceCount?: Accessor<number>;
+  actions?: ProjectActions;
 }
 
-/** Shown when a project is loaded but no file is selected */
+/** Shown when a project is loaded but no file is selected. */
 export function EmptyStateProjectActive(props: EmptyStateProjectActiveProps) {
+  const [query, setQuery] = createSignal("");
+  const matches = createMemo(() => {
+    const term = query().trim().toLowerCase();
+    const files = props.actions?.files() ?? [];
+    return term ? files.filter(file => file.path.toLowerCase().includes(term)) : files;
+  });
+
   return (
-    <div class="text-center p-8 max-w-lg">
-      <div class="w-20 h-20 mx-auto mb-6 rounded-full bg-accent/10 flex items-center justify-center">
-        <HiOutlineCheckCircle class="w-10 h-10 text-accent" />
-      </div>
-      <h3 class="text-txt font-semibold text-lg mb-1">
-        {props.projectName?.() || "Project Ready"}
-      </h3>
-      <p class="text-txt-muted text-sm mb-6">
-        <Show when={props.projectRoot?.()} fallback="Project loaded successfully">
-          <span class="font-mono text-xs bg-bg-secondary px-2 py-1 rounded">
-            {props.projectRoot!()}
-          </span>
-        </Show>
-      </p>
-      
-      {/* Evidence count */}
-      <Show when={props.evidenceCount && props.evidenceCount() > 0}>
-        <div class="flex items-center justify-center gap-2 mb-6 text-sm">
-          <HiOutlineArchiveBox class="w-5 h-5 text-accent" />
-          <span class="text-txt">
-            <span class="font-semibold">{props.evidenceCount!()}</span> evidence file{props.evidenceCount!() !== 1 ? 's' : ''} discovered
-          </span>
-        </div>
-      </Show>
-      
-      <div class="p-4 bg-bg-secondary rounded-lg mb-6">
-        <div class="flex items-center gap-3 text-left">
-          <HiOutlineFolder class="w-6 h-6 text-accent shrink-0" />
-          <div>
-            <p class="text-txt text-sm font-medium">Select a file to begin</p>
-            <p class="text-txt-muted text-xs">
-              Choose an evidence container, case document, or processed database from the sidebar
-            </p>
+    <div class="w-full min-w-0 max-w-xl m-auto p-5 space-y-5">
+      <header>
+        <p class="text-xs text-accent font-semibold">Current project</p>
+        <h2 class="text-txt font-semibold text-xl break-words">{props.projectName?.() || "Project ready"}</h2>
+        <p class="font-mono text-xs break-all">{props.projectRoot?.()}</p>
+      </header>
+      <Show when={props.actions?.onBrowse}>
+        <section class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-semibold text-txt">Evidence ({props.evidenceCount?.() ?? 0})</h3>
+            <button class="btn btn-secondary btn-sm" onClick={() => props.actions?.onBrowse?.()}>
+              <HiOutlineFolderOpen class="w-4 h-4" /> Browse evidence
+            </button>
           </div>
-        </div>
-      </div>
-      
-      <div class="flex items-center justify-center gap-6 text-xs text-txt-muted">
-        <span class="flex items-center gap-1.5">
-          <Shortcut {...CommonShortcuts.open} />
-          <span>Open File</span>
-        </span>
-        <span class="flex items-center gap-1.5">
-          <Shortcut {...CommonShortcuts.commandPalette} />
-          <span>Commands</span>
-        </span>
+          <Show when={props.evidenceCount?.()} fallback={
+            <div class="p-4 rounded-lg bg-bg-secondary space-y-2">
+              <p class="text-txt">No evidence discovered yet.</p>
+              <Show when={props.actions?.onScan} fallback={<p>Open the desktop app to scan for evidence.</p>}>
+                <Show when={props.actions?.scanDir().trim()} fallback={<p>Choose an evidence folder in the toolbar to scan it.</p>}>
+                  <p class="font-mono text-xs break-all">{props.actions?.scanDir()}</p>
+                  <button class="btn btn-primary" disabled={props.actions?.busy()} onClick={() => props.actions?.onScan?.()}>
+                    Scan for evidence
+                  </button>
+                </Show>
+              </Show>
+            </div>
+          }>
+            <input type="search" class="w-full bg-bg-secondary text-txt border border-border rounded-md px-3 py-2"
+              aria-label="Find evidence by name or path" placeholder="Find evidence by name or path"
+              value={query()} onInput={event => setQuery(event.currentTarget.value)} />
+            <div class="border border-border rounded-lg overflow-hidden divide-y divide-border">
+              <For each={matches().slice(0, 5)} fallback={<p class="p-3">No matching files. Try another name or path.</p>}>
+                {file => (
+                  <button class="flex w-full items-center text-left gap-3 p-3 hover:bg-bg-hover focus-visible:bg-bg-hover"
+                    title={file.path} disabled={props.actions?.busy()} onClick={() => props.actions?.onSelect(file)}>
+                    <HiOutlineArchiveBox class="w-4 h-4 shrink-0 text-accent" />
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate text-txt font-medium">{file.filename}</span>
+                      <span class="block truncate text-xs">{file.path}</span>
+                    </span>
+                    <span class="text-xs">{formatBytes(file.size)}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={matches().length > 5}>
+              <p class="text-xs">Showing 5 of {matches().length}. Refine your search or browse all evidence.</p>
+            </Show>
+          </Show>
+        </section>
+      </Show>
+      <div class="flex flex-wrap gap-2">
+        <Show when={props.actions?.onSaved}>
+          <button class="btn btn-secondary btn-sm" onClick={() => props.actions?.onSaved?.()}>
+            <HiOutlineBookmark class="w-4 h-4" /> Bookmarks &amp; notes
+          </button>
+        </Show>
+        <Show when={props.actions?.onActivity}>
+          <button class="btn btn-secondary btn-sm" onClick={() => props.actions?.onActivity?.()}>
+            <HiOutlineClock class="w-4 h-4" /> Activity timeline
+          </button>
+        </Show>
       </div>
     </div>
   );

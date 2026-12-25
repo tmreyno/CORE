@@ -52,7 +52,8 @@ export interface AcquisitionSession {
 export interface SessionAcquisitionRecord {
   id: string;
   type: "e01" | "l01" | "raw" | "aff4" | "archive" | "file_copy" | "memory" | "triage";
-  status: "in_progress" | "completed" | "failed";
+  status: "in_progress" | "completed" | "failed" | "cancelled";
+  verified?: boolean;
   outputPath: string;
   sources: string[];
 

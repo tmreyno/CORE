@@ -375,6 +375,20 @@ impl ProjectDatabase {
         rows.collect()
     }
 
+    /// Keep report status tied to the particular hash record that was checked.
+    pub(crate) fn latest_verification_results(&self) -> SqlResult<HashMap<String, String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT hash_id, result FROM (
+                SELECT hash_id, result, ROW_NUMBER() OVER (
+                    PARTITION BY hash_id ORDER BY verified_at DESC, id DESC
+                ) AS position FROM verifications
+             ) WHERE position = 1",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     /// Summarize hash verification results by status.
     pub fn summarize_verifications_by_result(&self) -> SqlResult<Vec<DbVerificationResultSummary>> {
         let conn = self.conn.lock();

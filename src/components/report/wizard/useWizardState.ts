@@ -241,7 +241,7 @@ export function useWizardState(props: ReportWizardProps): WizardState {
     setNewCert,
     addCertification,
     removeCertification,
-  } = useExaminerState();
+  } = useExaminerState(props.projectExaminer);
 
   // ==========================================================================
   // METADATA STATE - Initialized from report type defaults + numbering prefs

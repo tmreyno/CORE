@@ -237,12 +237,12 @@ describe("getHashState", () => {
     expect(getHashState(undefined, fileHash, [])).toBe("computed");
   });
 
-  it("returns 'verified' when stored match found in history", () => {
+  it("keeps historical matches separate from current verification", () => {
     const info = {
       e01: { stored_hashes: [{ algorithm: "MD5", hash: "abc" }] },
     } as any;
     const history = [{ algorithm: "md5", hash: "abc" }] as HashHistoryEntry[];
-    expect(getHashState(info, undefined, history)).toBe("verified");
+    expect(getHashState(info, undefined, history)).toBe("stored");
   });
 
   it("returns 'stored' when stored hashes exist without match", () => {

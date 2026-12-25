@@ -46,6 +46,7 @@ export interface BookmarkGroupProps {
 }
 
 export interface BookmarkEditDialogProps {
+  creating?: boolean;
   bookmark: ProjectBookmark;
   onSave: (bookmarkId: string, updates: Partial<Pick<ProjectBookmark, "name" | "color" | "tags" | "notes">>) => void;
   onCancel: () => void;

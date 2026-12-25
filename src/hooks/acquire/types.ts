@@ -125,6 +125,7 @@ export interface AcquisitionTaskProgress {
 }
 
 export interface AcquisitionTaskResult {
+  verified?: boolean;
   outputPath: string;
   outputSize: number;
   hashes: Record<string, string>;

@@ -98,6 +98,7 @@ export interface ReportWizardProps {
   /** Map of file path to container info */
   fileInfoMap: Map<string, ContainerInfo>;
   /** Map of file path to hash info */
+  fileStatusMap?: ReadonlyMap<string, { status: string; error?: string }>;
   fileHashMap: Map<string, { algorithm: string; hash: string; verified?: boolean | null }>;
   /** Project activity log entries (for auto-populating timeline) */
   activityLog?: ActivityLogEntry[];
@@ -111,6 +112,8 @@ export interface ReportWizardProps {
   caseNumber?: string;
   /** Project-level case name (pre-fills CaseInfo.case_name when set) */
   caseName?: string;
+  projectExaminer?: string;
+  exportsPath?: string;
   /** Cached case documents (for extracting case number) */
   caseDocumentsCache?: CachedCaseDocument[];
   /** Project bookmarks (for auto-populating findings) */

@@ -13,6 +13,9 @@ export default defineConfig(async ({ mode }) => {
   const updaterToken = env.VITE_GITHUB_UPDATE_TOKEN || process.env.VITE_GITHUB_UPDATE_TOKEN || "";
 
   return {
+    // Linked core-shared packages have their own node_modules. In a packaged
+    // build, providers and dynamically mounted views must share Solid's owner.
+    resolve: { dedupe: ["solid-js"] },
     plugins: [
       solid({
         // Process solid-icons JSX files with Solid's transform

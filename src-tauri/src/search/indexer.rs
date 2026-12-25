@@ -21,7 +21,7 @@ use crate::common::{
     extract_normalized_artifact, read_range_fully, ArtifactExtractionOptions, EvidenceByteSource,
     LocalFileByteSource, NormalizedArtifact,
 };
-use crate::containers::open_container_entry_source;
+use crate::containers::{open_container_entry_source_with_options, ContainerEntrySourceOptions};
 use crate::ewf;
 use crate::raw;
 use crate::viewer::document::binary::{
@@ -139,6 +139,7 @@ struct CrawledEntry {
     category: String,
     /// Is this entry text-eligible for content extraction?
     text_eligible: bool,
+    data_addr: Option<u64>,
 }
 
 // =============================================================================
@@ -149,7 +150,7 @@ struct CrawledEntry {
 fn crawl_ad1(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
     let root = ad1::get_root_children_v2(container_path).map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
-    crawl_ad1_recursive(container_path, &root, &mut entries)?;
+    crawl_ad1_recursive(container_path, &root, &mut entries, 0)?;
     Ok(entries)
 }
 
@@ -157,8 +158,15 @@ fn crawl_ad1_recursive(
     container_path: &str,
     items: &[ad1::TreeEntry],
     entries: &mut Vec<CrawledEntry>,
+    depth: usize,
 ) -> Result<(), String> {
+    if depth > MAX_SEARCH_CRAWL_DEPTH {
+        return Err("AD1 folder depth exceeds the search limit".into());
+    }
     for item in items {
+        if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
+            return Err("AD1 entry count exceeds the search limit".into());
+        }
         let ext = Path::new(&item.name)
             .extension()
             .and_then(|e| e.to_str())
@@ -167,6 +175,7 @@ fn crawl_ad1_recursive(
         let category = classify_extension(&ext);
 
         entries.push(CrawledEntry {
+            data_addr: item.data_addr,
             doc_id: format!("{}:{}", container_path, item.path),
             container_path: container_path.to_string(),
             container_type: "ad1".to_string(),
@@ -181,14 +190,14 @@ fn crawl_ad1_recursive(
         });
 
         // Recurse into children
-        if item.is_dir && item.child_count.unwrap_or(0) > 0 {
-            if let Ok(children) = ad1::get_children_at_addr_v2(
-                container_path,
-                item.data_addr.unwrap_or(0),
-                &item.path,
-            ) {
-                crawl_ad1_recursive(container_path, &children, entries)?;
-            }
+        if item.is_dir && item.first_child_addr.is_some_and(|addr| addr != 0) {
+            let parent = item
+                .item_addr
+                .filter(|&addr| addr != 0)
+                .ok_or_else(|| format!("Missing AD1 directory address for {}", item.path))?;
+            let children = ad1::get_children_at_addr_v2(container_path, parent, &item.path)
+                .map_err(|error| error.to_string())?;
+            crawl_ad1_recursive(container_path, &children, entries, depth + 1)?;
         }
     }
     Ok(())
@@ -209,6 +218,7 @@ fn crawl_l01(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
         let category = classify_extension(&ext);
 
         entries.push(CrawledEntry {
+            data_addr: None,
             doc_id: format!("{}:{}", container_path, entry.path),
             container_path: container_path.to_string(),
             container_type: "l01".to_string(),
@@ -245,6 +255,7 @@ fn crawl_archive(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
             .to_string();
 
         entries.push(CrawledEntry {
+            data_addr: None,
             doc_id: format!("{}:{}", container_path, item.path),
             container_path: container_path.to_string(),
             container_type: "archive".to_string(),
@@ -349,6 +360,7 @@ fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem>(
         let category = classify_extension(&ext);
 
         entries.push(CrawledEntry {
+            data_addr: None,
             doc_id: format!("{}:{}", container_path, full_path),
             container_path: container_path.to_string(),
             container_type: container_type.to_string(),
@@ -449,6 +461,7 @@ fn make_disk_entry(path: &Path) -> Option<CrawledEntry> {
         .unwrap_or(0);
 
     Some(CrawledEntry {
+        data_addr: None,
         doc_id: format!("disk:{}", path.display()),
         container_path: "disk".to_string(),
         container_type: "disk".to_string(),
@@ -1059,11 +1072,14 @@ fn open_entry_byte_source(
 ) -> Result<Box<dyn EvidenceByteSource>, String> {
     match entry.container_type.as_str() {
         "disk" => Ok(Box::new(LocalFileByteSource::new(&entry.entry_path))),
-        container_type => open_container_entry_source(
+        container_type => open_container_entry_source_with_options(
             container_path,
             &entry.entry_path,
             container_type,
-            size_hint(entry.size),
+            ContainerEntrySourceOptions {
+                known_size: size_hint(entry.size),
+                data_addr: entry.data_addr,
+            },
         )
         .map_err(|e| format!("Container entry source: {}", e)),
     }
@@ -1603,6 +1619,7 @@ mod tests {
             metadata: BTreeMap::new(),
         };
         let entry = CrawledEntry {
+            data_addr: None,
             doc_id: "case:/Windows/System32/drivers/CONTOSO.SYS".to_string(),
             container_path: "/cases/windows.E01".to_string(),
             container_type: "e01".to_string(),
@@ -1630,6 +1647,7 @@ mod tests {
         let size = std::fs::metadata(path).unwrap().len();
 
         CrawledEntry {
+            data_addr: None,
             doc_id: format!("disk:{}", path.display()),
             container_path: "disk".to_string(),
             container_type: "disk".to_string(),

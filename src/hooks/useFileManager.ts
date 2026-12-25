@@ -399,6 +399,8 @@ export function useFileManager() {
     try {
       log.debug("Invoking scan_directory_streaming");
       const count = await invoke<number>("scan_directory_streaming", { dirPath: targetDir, recursive: recursiveScan() });
+      // Short scans can finish before the first scheduled batch.
+      flushScanBuffer();
       log.debug(`Scan complete, found ${count} files`);
       setOk(`Found ${count} evidence file(s) • ${formatBytes(discoveredFiles().reduce((s, f) => s + f.size, 0))}`);
       
@@ -410,7 +412,7 @@ export function useFileManager() {
         // Auto-load only stored hashes (fast info) after scan
         loadStoredHashesInBackground();
       } else {
-        setOk(`Found ${count} file(s) • Hashes pre-loaded`);
+        setOk(`Found ${count} evidence file${count === 1 ? "" : "s"}`);
       }
     } catch (err) {
       setError(normalizeError(err));

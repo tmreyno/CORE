@@ -370,13 +370,15 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
 
     const map = new Map<string, FileHashInfo>();
     for (const [filePath, hashInfo] of Object.entries(cachedHashes)) {
+      // A saved project cannot attest that companion segments are unchanged.
+      const historical = /\.(?:[el]x?01|ad1)$/i.test(filePath) && hashInfo.verified === true;
       map.set(filePath, {
         algorithm: hashInfo.algorithm,
         hash: hashInfo.hash,
-        verified: hashInfo.verified,
+        verified: historical ? null : hashInfo.verified,
         computedAt: hashInfo.computed_at,
-        verifiedAgainst: hashInfo.verified_against,
-        comparisonSource: hashInfo.comparison_source,
+        verifiedAgainst: historical ? undefined : hashInfo.verified_against,
+        comparisonSource: historical ? undefined : hashInfo.comparison_source,
       });
     }
     setFileHashMap(map);

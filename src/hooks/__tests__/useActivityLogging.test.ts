@@ -155,6 +155,23 @@ describe("useActivityLogging", () => {
   // Hash computation tracking
   // ---------------------------------------------------------------------------
   describe("hash/compute tracking", () => {
+    it("does not log restored hashes as new computations", async () => {
+      await testWithRoot(async () => {
+        const [fileHashMap, setHashes] = createSignal(new Map<string, FileHashInfo>());
+        useActivityLogging({
+          fileManager: { activeFile: () => null, discoveredFiles: () => [], scanDir: () => "/case" },
+          hashManager: { fileHashMap },
+          projectManager: { logActivity },
+        });
+        await flush();
+        setHashes(new Map([["/case/disk.E01", {
+          algorithm: "MD5", hash: "abc", computedAt: "2020-01-01T00:00:00Z",
+        }]]));
+        await flush();
+        expect(logActivity).not.toHaveBeenCalled();
+      });
+    });
+
     it("logs when a new hash is computed", async () => {
       await testWithRoot(async (dispose) => {
         const [activeFile] = createSignal<DiscoveredFile | null>(null);

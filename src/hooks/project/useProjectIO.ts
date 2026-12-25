@@ -521,7 +521,7 @@ export function createProjectIO(
       project_id: existingProject?.project_id || generateId(),
       name: existingProject?.name || name,
       description: existingProject?.description,
-      root_path: rootPath,
+      root_path: existingProject?.locations?.project_root || rootPath,
       created_at: existingProject?.created_at || now,
       saved_at: now,
       created_by_version: existingProject?.created_by_version || appVersion,
@@ -596,7 +596,9 @@ export function createProjectIO(
       owner_name: existingProject?.owner_name,
       case_number: existingProject?.case_number,
       case_name: existingProject?.case_name,
-      locations: existingProject?.locations,
+      locations: existingProject?.locations && evidenceCache
+        ? { ...existingProject.locations, evidence_file_count: evidenceCache.discovered_files.length }
+        : existingProject?.locations,
       db_path: existingProject?.db_path,
       preview_cache: existingProject?.preview_cache,
       merge_sources: existingProject?.merge_sources,

@@ -483,11 +483,14 @@ function writeAcquisitionLog(info: AcquisitionInfo): void {
   }
 
   // Verification results
-  if (info.verifyResult && info.verifyResult !== "skipped") {
+  if (info.verifyResult) {
     lines.push("Image Verification Results:");
     switch (info.verifyResult) {
       case "verified":
-        lines.push("  Status: VERIFIED — image hash matches source data");
+        lines.push("  Status: VERIFIED — reopened evidence matches the data read during acquisition");
+        break;
+      case "skipped":
+        lines.push("  Status: SKIPPED — no post-acquisition verification performed");
         break;
       case "failed":
         lines.push("  Status: FAILED — image hash does NOT match source data");

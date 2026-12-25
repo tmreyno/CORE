@@ -35,9 +35,9 @@ export const NoteItem: Component<NoteItemProps> = (props) => {
       {/* Title row */}
       <div class="flex items-center gap-2 min-w-0">
         <Dynamic component={Icon} class="w-3.5 h-3.5 text-txt-muted shrink-0" />
-        <span class="text-sm text-txt truncate flex-1 font-medium">
+        <button type="button" class="text-left text-sm text-txt truncate flex-1 font-medium">
           {props.note.title}
-        </span>
+        </button>
         <Show when={props.note.priority && props.note.priority !== "normal"}>
           <span class={`text-2xs font-medium ${getPriorityColor(props.note.priority)}`}>
             {getPriorityLabel(props.note.priority)}
@@ -53,14 +53,24 @@ export const NoteItem: Component<NoteItemProps> = (props) => {
         </p>
       </Show>
 
+      <Show when={targetName()}>
+        <button
+          type="button"
+          class="mt-1 flex max-w-full items-center gap-1 text-xs text-accent hover:underline"
+          title={props.note.target_path}
+          disabled={!props.onNavigate}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onNavigate?.(props.note);
+          }}
+        >
+          <HiOutlineArrowTopRightOnSquare class="w-3.5 h-3.5 shrink-0" />
+          <span class="truncate">Open {targetName()}</span>
+        </button>
+      </Show>
+
       {/* Meta row */}
       <div class="flex items-center gap-2 mt-1 pl-5.5">
-        <Show when={targetName()}>
-          <span class="text-2xs text-txt-muted truncate max-w-[140px]" title={props.note.target_path}>
-            {targetName()}
-          </span>
-          <span class="text-2xs text-txt-muted">·</span>
-        </Show>
         <span class="text-2xs text-txt-muted">
           {formatNoteDate(props.note.modified_at || props.note.created_at)}
         </span>
@@ -68,15 +78,6 @@ export const NoteItem: Component<NoteItemProps> = (props) => {
         {/* Action buttons */}
         <Show when={showActions()}>
           <div class="flex items-center gap-1 ml-auto">
-            <Show when={props.note.target_path && props.onNavigate}>
-              <button
-                onClick={(e) => { e.stopPropagation(); props.onNavigate?.(props.note); }}
-                class="p-0.5 rounded hover:bg-bg-secondary transition-colors"
-                title="Go to target"
-              >
-                <HiOutlineArrowTopRightOnSquare class="w-3.5 h-3.5 text-txt-muted" />
-              </button>
-            </Show>
             <button
               onClick={(e) => { e.stopPropagation(); props.onEdit?.(props.note); }}
               class="p-0.5 rounded hover:bg-bg-secondary transition-colors"

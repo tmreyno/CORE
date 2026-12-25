@@ -130,6 +130,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
   const [currentTaskId, setCurrentTaskId] = createSignal<string | null>(null);
 
   // Track the cancel function for the currently running task
+  let cancelledId: string | null = null;
   let cancelCurrentFn: (() => Promise<void>) | null = null;
 
   // ─── Task management (selection phase) ──────────────────────────────────
@@ -193,6 +194,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
       // Skip if already completed/failed/cancelled (e.g. from a previous run)
       if (task.status !== "pending") continue;
 
+      cancelledId = null;
       setCurrentTaskId(task.id);
       const startedAt = new Date().toISOString();
       updateTask(task.id, { status: "running", startedAt });
@@ -212,7 +214,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
       updateTask(task.id, { collectionId });
 
       // Create DB export record (in-progress) — skip in Acquire edition
-      const exportId = `${task.type}-${Date.now()}`;
+      const exportId = `${task.id}-${Date.now()}`;
       const exportRecord: DbExportRecord = {
         id: exportId,
         exportType: mapAcquisitionType(task),
@@ -226,12 +228,17 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
         encrypted: false,
         archiveFormat: task.config.format || task.type,
       };
-      if (!isAcquireEdition()) {
-        dbSync.insertExport(exportRecord);
-      }
-
       try {
+        if (!isAcquireEdition()) await dbSync.insertExport(exportRecord);
+        await opts.sessionWriter?.addAcquisition({
+          id: exportId, type: mapAcquisitionType(task), sources: [task.source],
+          outputPath: exportRecord.destination, format: task.config.format || task.type,
+          status: "in_progress", verified: false, startedAt, totalBytes: 0, compressed: false,
+        });
+        if (cancelledId === task.id) throw new Error("Acquisition cancelled");
         const result = await executeTask(task);
+        cancelCurrentFn = null;
+        if (cancelledId === task.id) throw new Error("Acquisition cancelled");
         const completedAt = new Date().toISOString();
         const durationMs = new Date(completedAt).getTime() - new Date(startedAt).getTime();
 
@@ -243,9 +250,10 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
 
         // Update DB export record — skip in Acquire edition
         if (!isAcquireEdition()) {
-          dbSync.updateExport({
+          await dbSync.updateExport({
             ...exportRecord,
             status: "completed",
+            optionsJson: JSON.stringify({ verifyResult: result.verified ? "verified" : "skipped" }),
             totalBytes: result.outputSize,
             completedAt,
             manifestHash: result.hashes.sha256 || result.hashes.sha1 || result.hashes.md5 || "",
@@ -261,6 +269,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
             outputPath: result.outputPath,
             format: task.config.format || task.type,
             status: "completed",
+            verified: result.verified === true,
             startedAt,
             completedAt,
             durationMs,
@@ -275,7 +284,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
             evidenceNumber: task.config.evidenceNumber,
             examiner: task.config.examiner || opts.examiner?.(),
           };
-          opts.sessionWriter.addAcquisition(sessionRecord);
+          opts.sessionWriter.updateAcquisition(exportId, sessionRecord);
           opts.sessionWriter.addActivity({
             action: "acquisition_completed",
             description: `${taskLabel(task.type)} completed: ${result.outputPath}`,
@@ -285,6 +294,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
         // Write companion file + update evidence collection
         handleAcquisitionComplete({
           acquisitionType: mapAcquisitionType(task),
+          verifyResult: result.verified ? "verified" : "skipped",
           outputPath: result.outputPath,
           sources: [task.source],
           format: task.config.format || task.type,
@@ -315,19 +325,20 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
         opts.onTaskComplete?.(tasks().find((t) => t.id === task.id)!);
       } catch (err: unknown) {
         const errorMsg = err instanceof Error ? err.message : String(err);
+        const status = cancelledId === task.id || /\bcancel(?:led|ed)\b/i.test(errorMsg) ? "cancelled" : "failed";
         const completedAt = new Date().toISOString();
 
         updateTask(task.id, {
-          status: "failed",
+          status,
           completedAt,
           error: errorMsg,
         });
 
         // Update DB export record — skip in Acquire edition
         if (!isAcquireEdition()) {
-          dbSync.updateExport({
+          await dbSync.updateExport({
             ...exportRecord,
-            status: "failed",
+            status,
             completedAt,
             error: errorMsg,
           });
@@ -335,13 +346,14 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
 
         // Write failure to session file in Acquire edition
         if (opts.sessionWriter) {
-          opts.sessionWriter.addAcquisition({
+          opts.sessionWriter.updateAcquisition(exportId, {
+            verified: false,
             id: exportId,
             type: mapAcquisitionType(task),
             sources: [task.source],
             outputPath: buildOutputPath(task),
             format: task.config.format || task.type,
-            status: "failed",
+            status,
             startedAt,
             completedAt,
             totalBytes: 0,
@@ -349,8 +361,8 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
             compressed: false,
           });
           opts.sessionWriter.addActivity({
-            action: "acquisition_failed",
-            description: `${taskLabel(task.type)} failed: ${errorMsg}`,
+            action: `acquisition_${status}`,
+            description: `${taskLabel(task.type)} ${status}: ${errorMsg}`,
           });
         }
       } finally {
@@ -364,14 +376,11 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
   }
 
   async function cancel() {
-    if (cancelCurrentFn) {
-      await cancelCurrentFn();
-    }
-    // Mark current task as cancelled
     const id = currentTaskId();
-    if (id) {
-      updateTask(id, { status: "cancelled", completedAt: new Date().toISOString() });
-    }
+    if (!id || !tasks().some((task) => task.id === id && task.status === "running")) return;
+    // Capture intent before IPC. Its reply can arrive after the queue advances.
+    cancelledId = id;
+    await cancelCurrentFn?.();
   }
 
   // ─── Task execution per type ────────────────────────────────────────────
@@ -493,6 +502,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
     };
 
     const ewfOpts: EwfExportOptions = {
+      verifyAfterWrite: true,
       sourcePaths: [task.source],
       outputPath,
       format: "e01",
@@ -517,10 +527,16 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
       });
     });
 
+    if (!Number.isSafeInteger(result.bytesWritten) || result.bytesWritten <= 0 ||
+        !result.verifiedSha256 || !/^[a-f0-9]{64}$/i.test(result.verifiedSha256)) {
+      throw new Error("Acquisition readback was not confirmed.");
+    }
     return {
+      verified: true,
       outputPath: result.outputPath,
       outputSize: result.bytesWritten,
       hashes: {
+        sha256: result.verifiedSha256,
         ...(result.md5Hash ? { md5: result.md5Hash } : {}),
         ...(result.sha1Hash ? { sha1: result.sha1Hash } : {}),
       },
@@ -543,6 +559,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
     };
 
     const rawOpts: RawExportOptions = {
+      verifyAfterWrite: true,
       sourcePaths: [task.source],
       outputPath,
       segmentSize: task.config.segmentSize,
@@ -566,13 +583,18 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
       });
     });
 
+    if (!Number.isSafeInteger(result.bytesWritten) || result.bytesWritten <= 0 ||
+        !result.verifiedSha256 || !/^[a-f0-9]{64}$/i.test(result.verifiedSha256)) {
+      throw new Error("Acquisition readback was not confirmed.");
+    }
     return {
+      verified: true,
       outputPath: result.outputPath,
       outputSize: result.bytesWritten,
       hashes: {
+        sha256: result.verifiedSha256,
         ...(result.md5Hash ? { md5: result.md5Hash } : {}),
         ...(result.sha1Hash ? { sha1: result.sha1Hash } : {}),
-        ...(result.sha256Hash ? { sha256: result.sha256Hash } : {}),
       },
       durationMs: result.durationMs,
       totalFiles: result.filesIncluded,
@@ -622,7 +644,9 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
       });
     });
 
+    if (result.verified !== true) throw new Error("Acquisition readback was not confirmed.");
     return {
+      verified: true,
       outputPath: result.outputPath,
       outputSize: result.containerBytes,
       hashes: result.linearHashes || {},
@@ -664,7 +688,9 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
       });
     });
 
+    if (result.verified !== true) throw new Error("Acquisition readback was not confirmed.");
     return {
+      verified: true,
       outputPath: result.outputPaths[0] || outputPath,
       outputSize: result.totalDataBytes,
       hashes: {

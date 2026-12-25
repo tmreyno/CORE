@@ -69,6 +69,7 @@ mod project_tests {
             entry_path: None,
             entry_container_path: None,
             entry_name: None,
+            viewer_state: Default::default(),
             processed_db_path: None,
             processed_db_type: None,
             scroll_position: None,

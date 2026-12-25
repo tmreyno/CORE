@@ -10,7 +10,7 @@
  */
 
 import { Show, type Accessor } from "solid-js";
-import { HiOutlineDocument, HiOutlineArrowLeft, HiOutlineEye } from "../icons";
+import { HiOutlineBookmark, HiOutlineDocument, HiOutlineArrowLeft, HiOutlineEye } from "../icons";
 import { formatBytes } from "../../utils";
 import type { SelectedEntry } from "../EvidenceTree";
 import type { ContentDetectResult, EntryViewMode } from "./types";
@@ -22,6 +22,7 @@ export interface ViewerHeaderProps {
   previewLoading: Accessor<boolean>;
   detectedFormat: Accessor<ContentDetectResult | null>;
   onBack?: () => void;
+  onBookmarkEntry?: (entry: SelectedEntry) => void;
   onViewModeChange?: (mode: EntryViewMode) => void;
   onPreview: () => void;
   onClosePreview: () => void;
@@ -29,13 +30,13 @@ export interface ViewerHeaderProps {
 
 export function ViewerHeader(props: ViewerHeaderProps) {
   return (
-    <div class="panel-header gap-3">
+    <div class="panel-header gap-2 flex-wrap">
       <Show when={props.onBack}>
         <button class="btn-text" onClick={props.onBack} title="Back to file list">
           <HiOutlineArrowLeft class="w-3 h-3" /> Back
         </button>
       </Show>
-      <div class="row flex-1 min-w-0">
+      <div class="row flex-1 min-w-24 overflow-hidden">
         <span
           class="text-sm text-txt truncate flex items-center gap-1.5"
           title={props.entry.entryPath}
@@ -67,6 +68,12 @@ export function ViewerHeader(props: ViewerHeaderProps) {
           </span>
         </Show>
       </div>
+
+      <Show when={props.onBookmarkEntry && !props.entry.isDir}>
+        <button class="btn-text shrink-0" title="Bookmark this file" onClick={() => props.onBookmarkEntry?.(props.entry)}>
+          <HiOutlineBookmark class="w-4 h-4" /> Bookmark
+        </button>
+      </Show>
 
       {/* View mode toggle */}
       <Show when={props.onViewModeChange}>

@@ -92,7 +92,7 @@ impl Aff4LogicalWriter {
         );
 
         // Create output file and ZIP writer
-        let out_file = std::fs::File::create(&output_path).map_err(Aff4Error::Io)?;
+        let out_file = std::fs::File::create_new(&output_path).map_err(Aff4Error::Io)?;
         let mut zip = ZipWriter::new(out_file);
         let options = SimpleFileOptions::default().large_file(true);
 
@@ -264,7 +264,50 @@ impl Aff4LogicalWriter {
         );
 
         zip.set_comment(volume_urn.as_str());
-        zip.finish().map_err(Aff4Error::Zip)?;
+        let file = zip.finish().map_err(Aff4Error::Zip)?;
+        file.sync_all().map_err(Aff4Error::Io)?;
+        drop(file);
+
+        let mut reader = crate::Aff4Reader::open(&output_path)?;
+        if reader.volume_urn() != volume_urn
+            || file_count == 0
+            || reader.streams().len() != file_count
+        {
+            return Err(Aff4Error::InvalidContainer(
+                "Reopened logical volume or file count differs from source".into(),
+            ));
+        }
+        let mut verified = 0;
+        for (index, entry) in entries.iter().filter(|e| !e.is_directory).enumerate() {
+            emit_progress(
+                &mut progress_fn,
+                Aff4Phase::Verifying,
+                verified,
+                bytes_processed,
+                &entry.original_path,
+                index,
+                file_count,
+            );
+            if cancel_flag.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                return Err(Aff4Error::Cancelled);
+            }
+            reader.verify_written_stream(
+                &file_urn(&volume_urn, &entry.original_path),
+                entry.size,
+                &entry.hashes,
+                cancel_flag,
+            )?;
+            verified += entry.size;
+        }
+        emit_progress(
+            &mut progress_fn,
+            Aff4Phase::Verifying,
+            verified,
+            bytes_processed,
+            "",
+            file_count,
+            file_count,
+        );
 
         // Collect all per-file hashes into result
         let all_hashes: HashMap<Aff4HashAlgorithm, String> = HashMap::new();
@@ -811,5 +854,44 @@ mod tests {
             "unexpected error: {}",
             err
         );
+    }
+}
+
+#[cfg(test)]
+mod readback_tests {
+    use super::*;
+    #[test]
+    fn verifies_empty_small_and_multiple_bevies_in_one_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes: Vec<u8> = (0..(1024 * 1024 + 123))
+            .map(|i| ((i / 32768 + i % 251) % 256) as u8)
+            .collect();
+        let mut entries = Vec::new();
+        for (name, data) in [
+            ("empty", &bytes[..0]),
+            ("small", &bytes[..37]),
+            ("large", bytes.as_slice()),
+        ] {
+            let src = dir.path().join(name);
+            std::fs::write(&src, data).unwrap();
+            entries.push(Aff4LogicalEntry::from_source(src, name.into()));
+        }
+        let config = Aff4WriterConfig {
+            output_path: dir.path().join("multi"),
+            chunks_per_segment: 2,
+            compression: Aff4Compression::Deflate,
+            ..Default::default()
+        };
+        let result = Aff4LogicalWriter::write_logical(&config, &mut entries, None, None).unwrap();
+        let mut reader = crate::Aff4Reader::open(&result.output_path).unwrap();
+        let mut buf = [0; 100];
+        let urn = file_urn(&result.volume_urn, "large");
+        assert_eq!(reader.read_at(&urn, 65529, &mut buf).unwrap(), 100);
+        assert_eq!(buf, bytes[65529..65629]);
+        let mut wrong = entries[2].hashes.clone();
+        wrong.insert(Aff4HashAlgorithm::Sha256, "00".repeat(32));
+        assert!(reader
+            .verify_written_stream(&urn, bytes.len() as u64, &wrong, None)
+            .is_err());
     }
 }

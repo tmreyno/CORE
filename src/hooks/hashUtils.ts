@@ -431,18 +431,13 @@ export function determineVerification(
   verifiedAgainst: string | undefined;
   comparisonSource: "stored" | "history" | undefined;
 } {
-  // Check against stored hashes first (container/companion)
-  // Step 1: Find a stored hash for the SAME algorithm (regardless of value)
-  const storedForAlgorithm = storedHashes.find((stored) =>
-    algorithmsMatch(stored.algorithm, algorithm),
-  );
-
-  if (storedForAlgorithm) {
-    // Step 2: Compare values — verified: true if match, false if mismatch
-    const valuesMatch = storedForAlgorithm.hash.toLowerCase() === computedHash.toLowerCase();
+  // A matching companion must never hide a conflicting embedded value (or vice versa).
+  const references = storedHashes.filter((stored) => algorithmsMatch(stored.algorithm, algorithm));
+  if (references.length > 0) {
+    const conflict = references.find((stored) => stored.hash.toLowerCase() !== computedHash.toLowerCase());
     return {
-      verified: valuesMatch,
-      verifiedAgainst: storedForAlgorithm.hash,
+      verified: computedHash.length > 0 && !conflict,
+      verifiedAgainst: (conflict ?? references[0]).hash,
       comparisonSource: "stored",
     };
   }

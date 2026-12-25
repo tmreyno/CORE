@@ -39,6 +39,9 @@ pub mod device; // Raw device access, privilege detection, physical disk ops
 pub mod discovery;
 pub mod ewf;
 pub mod ewf_export; // EWF/E01 export (write) commands using libewf-ffi
+#[cfg(test)]
+mod interruption_tests;
+mod post_acquisition;
 
 pub mod aff4_export; // AFF4 forensic container export (pure-Rust writer)
 mod ewf_export_types;

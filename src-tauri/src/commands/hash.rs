@@ -6,8 +6,7 @@
 
 //! Parallel batch hashing operations for multiple files.
 
-use std::collections::{hash_map::DefaultHasher, HashMap};
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::Emitter;
@@ -20,7 +19,6 @@ use crate::common::{
     EvidenceSourceRef, HashAlgorithm, LocalFileByteSource,
 };
 use crate::containers::{open_container_entry_source_with_options, ContainerEntrySourceOptions};
-use crate::ewf;
 use crate::raw;
 use ffx_aff4::Aff4Reader;
 
@@ -568,11 +566,16 @@ fn aff4_verify_with_progress(
 ) -> Result<String, String> {
     let mut reader = Aff4Reader::open(path).map_err(|e| format!("Failed to open AFF4: {e}"))?;
     let info = reader.info();
-    let stream = info
-        .streams
-        .first()
-        .ok_or_else(|| "AFF4 container has no image streams".to_string())?
-        .clone();
+    let stream = match info.streams.as_slice() {
+        [stream] => stream,
+        [] => return Err("AFF4 container has no image streams".into()),
+        streams => {
+            return Err(format!(
+                "AFF4 contains {} streams. Verify each stream individually.",
+                streams.len()
+            ))
+        }
+    };
 
     let total = stream.size;
     let chunk_size: usize = 1024 * 1024; // 1 MB read chunks
@@ -662,11 +665,11 @@ fn progress_counter_value(value: u64) -> usize {
 fn batch_hash_cache_scope(container_type: &str) -> String {
     let normalized = container_type.trim().to_lowercase();
     if is_ewf_type(&normalized) {
-        "decoded-ewf".to_string()
+        "decoded-ewf-v2".to_string()
     } else if is_ad1_type(&normalized) {
         "ad1-segments".to_string()
     } else if is_aff4_type(&normalized) {
-        "decoded-aff4".to_string()
+        "decoded-aff4-v2".to_string()
     } else if normalized.is_empty() {
         "raw-file:disk".to_string()
     } else {
@@ -682,61 +685,11 @@ fn batch_hash_cache_scope_for_path(container_type: &str, path: &str) -> Option<S
         return None;
     }
 
-    let base_scope = batch_hash_cache_scope(container_type);
-    if is_ad1_type(container_type) {
-        if let Ok(segment_paths) = ad1::get_segment_paths(path) {
-            return Some(segmented_batch_hash_cache_scope(
-                &base_scope,
-                &segment_paths,
-            ));
-        }
-    } else if is_ewf_type(container_type) {
-        let lower_path = path.to_ascii_lowercase();
-        let segments = if lower_path.ends_with(".l01") || lower_path.ends_with(".lx01") {
-            crate::common::segments::discover_l01_segments(path)
-        } else {
-            crate::common::segments::discover_e01_segments(path)
-        };
-        if let Ok(segment_paths) = segments {
-            return Some(segmented_batch_hash_cache_scope(
-                &base_scope,
-                &segment_paths,
-            ));
-        }
+    // The same path, length and timestamp can describe changed evidence bytes.
+    if is_ad1_type(container_type) || is_ewf_type(container_type) {
+        return None;
     }
-
-    Some(base_scope)
-}
-
-fn segmented_batch_hash_cache_scope(
-    base_scope: &str,
-    segment_paths: &[std::path::PathBuf],
-) -> String {
-    if segment_paths.len() <= 1 {
-        return base_scope.to_string();
-    }
-
-    let mut fingerprint = DefaultHasher::new();
-    segment_paths.len().hash(&mut fingerprint);
-    for segment_path in segment_paths {
-        segment_path.to_string_lossy().hash(&mut fingerprint);
-        match std::fs::metadata(segment_path) {
-            Ok(metadata) => {
-                metadata.len().hash(&mut fingerprint);
-                if let Ok(modified) = metadata.modified() {
-                    if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-                        duration.as_secs().hash(&mut fingerprint);
-                        duration.subsec_nanos().hash(&mut fingerprint);
-                    }
-                }
-            }
-            Err(_) => {
-                "missing".hash(&mut fingerprint);
-            }
-        }
-    }
-
-    format!("{base_scope}:segments-{:#016x}", fingerprint.finish())
+    Some(batch_hash_cache_scope(container_type))
 }
 
 fn hash_batch_file(
@@ -756,20 +709,7 @@ fn hash_batch_file(
     }
 
     let hash = if is_ewf_type(container_type) {
-        // libewf handles media boundaries natively. Use the Rust parser if
-        // libewf is unavailable or does not support the requested algorithm.
-        let native = libewf_ffi::is_available()
-            .then(|| libewf_verify_with_progress(path, algorithm, &mut progress));
-        match native {
-            Some(Ok(hash)) => hash,
-            other => {
-                if let Some(Err(error)) = other {
-                    debug!(%error, "libewf verify failed, falling back to pure-Rust parser");
-                }
-                ewf::verify_with_progress(path, algorithm, &mut progress)
-                    .map_err(|e| e.to_string())?
-            }
-        }
+        super::ewf::verify_ewf_media(path, algorithm, &mut progress)?
     } else if is_ad1_type(container_type) {
         ad1::hash_segments_with_progress(path, algorithm, &mut progress)
             .map_err(|e| e.to_string())?
@@ -883,30 +823,6 @@ fn validate_batch_hash_overrides(
     }
 
     Ok(normalized)
-}
-
-/// Verify an EWF container using the libewf C library (via libewf-ffi).
-///
-/// This uses the battle-tested libewf C library for all I/O — multi-segment
-/// handling, decompression, and media boundary truncation are handled natively
-/// by libewf.  The resulting hash represents the original source data.
-///
-/// Supports MD5, SHA-1, and SHA-256.  For other algorithms the caller should
-/// fall back to the pure-Rust `ewf::verify_with_progress` path.
-fn libewf_verify_with_progress(
-    path: &str,
-    algorithm: &str,
-    progress_cb: &mut dyn FnMut(u64, u64),
-) -> Result<String, String> {
-    use libewf_ffi::EwfReader;
-
-    let reader = EwfReader::open(path).map_err(|e| format!("libewf open failed: {e}"))?;
-
-    reader
-        .verify_media_hash(algorithm, |current, total| {
-            progress_cb(current, total);
-        })
-        .map_err(|e| format!("libewf verify failed: {e}"))
 }
 
 /// Spawn a progress reporter thread that periodically emits batch-progress events.
@@ -1813,6 +1729,43 @@ mod tests {
     }
 
     #[test]
+    fn batch_hash_rejects_ambiguous_aff4_streams() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logical.aff4");
+        let mut zip = ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for (name, text) in [
+            ("container.description", "aff4://volume/"),
+            ("version.txt", "major=1\nminor=1\n"),
+            ("information.turtle", "<aff4://volume/file1> a aff4:FileImage.\n<aff4://volume/file2> a aff4:FileImage.\n"),
+        ] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        drop(zip.finish().unwrap());
+        let err = aff4_verify_with_progress(path.to_str().unwrap(), "sha256", &mut |_, _| {
+            panic!("unexpected progress")
+        })
+        .unwrap_err();
+        assert!(err.contains("2 streams"), "{err}");
+    }
+
+    #[test]
+    fn native_ewf_open_failure_reaches_the_caller() {
+        if !libewf_ffi::is_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.E01");
+        let err = crate::commands::ewf::verify_ewf_media(
+            path.to_str().unwrap(),
+            "SHA-256",
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("libewf open failed"), "{err}");
+    }
+
+    #[test]
     fn aff4_read_chunk_size_clamps_to_chunk_size_before_usize_conversion() {
         assert_eq!(
             aff4_read_chunk_size(u64::MAX, 0, 1024 * 1024).unwrap(),
@@ -1883,11 +1836,14 @@ mod tests {
 
     #[test]
     fn batch_hash_cache_scope_separates_container_semantics() {
-        assert_eq!(batch_hash_cache_scope("E01"), "decoded-ewf");
-        assert_eq!(batch_hash_cache_scope("ewf"), "decoded-ewf");
-        assert_eq!(batch_hash_cache_scope("application/x-ewf"), "decoded-ewf");
+        assert_eq!(batch_hash_cache_scope("E01"), "decoded-ewf-v2");
+        assert_eq!(batch_hash_cache_scope("ewf"), "decoded-ewf-v2");
+        assert_eq!(
+            batch_hash_cache_scope("application/x-ewf"),
+            "decoded-ewf-v2"
+        );
         assert_eq!(batch_hash_cache_scope("ad1"), "ad1-segments");
-        assert_eq!(batch_hash_cache_scope("AFF4"), "decoded-aff4");
+        assert_eq!(batch_hash_cache_scope("AFF4"), "decoded-aff4-v2");
         assert_eq!(batch_hash_cache_scope("raw"), "raw-file:raw");
         assert_eq!(batch_hash_cache_scope(" "), "raw-file:disk");
     }
@@ -1940,76 +1896,71 @@ mod tests {
     }
 
     #[test]
-    fn segmented_batch_hash_cache_scope_changes_when_companion_segment_changes() {
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let first = temp_dir.path().join("case.ad1");
-        let second = temp_dir.path().join("case.ad2");
-        std::fs::write(&first, b"segment one").unwrap();
-        std::fs::write(&second, b"segment two").unwrap();
-        let segment_paths = vec![first, second.clone()];
-
-        let before = segmented_batch_hash_cache_scope("ad1-segments", &segment_paths);
-        std::fs::write(&second, b"segment two changed").unwrap();
-        let after = segmented_batch_hash_cache_scope("ad1-segments", &segment_paths);
-
-        assert_ne!(before, after);
+    fn segmented_reverification_bypasses_metadata_cache() {
+        for kind in ["AD1", "ad1", "E01", "Ex01", "EWF", "L01", "Lx01"] {
+            assert_eq!(
+                batch_hash_cache_scope_for_path(kind, &format!("case.{kind}")),
+                None
+            );
+        }
     }
 
     #[test]
-    fn batch_hash_cache_scope_for_e01_includes_companion_segment_metadata() {
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let first = temp_dir.path().join("image.E01");
-        let second = temp_dir.path().join("image.E02");
-        std::fs::write(&first, b"segment one").unwrap();
-        std::fs::write(&second, b"segment two").unwrap();
+    fn batch_reverification_detects_changed_ewf_with_original_timestamps() {
+        use libewf_ffi::{EwfCompression, EwfFormat, EwfWriter, EwfWriterConfig};
+        use std::io::{Read, Seek, SeekFrom, Write};
+        if !libewf_ffi::is_available() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("image");
+        let data = vec![42u8; 2 * 1024 * 1024];
+        let mut writer = EwfWriter::create(
+            &base,
+            EwfWriterConfig {
+                format: EwfFormat::Encase6,
+                compression: EwfCompression::None,
+                segment_size: 768 * 1024,
+                media_size: Some(data.len() as u64),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        writer.write_all(&data).unwrap();
+        writer.close().unwrap();
 
-        let before = batch_hash_cache_scope_for_path("E01", first.to_str().unwrap());
-        std::fs::write(&second, b"segment two changed").unwrap();
-        let after = batch_hash_cache_scope_for_path("E01", first.to_str().unwrap());
-
-        assert!(before
-            .as_ref()
-            .unwrap()
-            .starts_with("decoded-ewf:segments-"));
-        assert_ne!(before, after);
-    }
-
-    #[test]
-    fn batch_hash_cache_scope_for_l01_includes_companion_segment_metadata() {
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let first = temp_dir.path().join("logical.L01");
-        let second = temp_dir.path().join("logical.L02");
-        std::fs::write(&first, b"segment one").unwrap();
-        std::fs::write(&second, b"segment two").unwrap();
-
-        let before = batch_hash_cache_scope_for_path("L01", first.to_str().unwrap());
-        std::fs::write(&second, b"segment two changed").unwrap();
-        let after = batch_hash_cache_scope_for_path("L01", first.to_str().unwrap());
-
-        assert!(before
-            .as_ref()
-            .unwrap()
-            .starts_with("decoded-ewf:segments-"));
-        assert_ne!(before, after);
-    }
-
-    #[test]
-    fn batch_hash_cache_scope_for_lx01_includes_companion_segment_metadata() {
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let first = temp_dir.path().join("logical.Lx01");
-        let second = temp_dir.path().join("logical.Lx02");
-        std::fs::write(&first, b"segment one").unwrap();
-        std::fs::write(&second, b"segment two").unwrap();
-
-        let before = batch_hash_cache_scope_for_path("Lx01", first.to_str().unwrap());
-        std::fs::write(&second, b"segment two changed").unwrap();
-        let after = batch_hash_cache_scope_for_path("Lx01", first.to_str().unwrap());
-
-        assert!(before
-            .as_ref()
-            .unwrap()
-            .starts_with("decoded-ewf:segments-"));
-        assert_ne!(before, after);
+        let first = base.with_extension("E01");
+        let hash = |cb: &mut dyn FnMut(u64, u64)| {
+            hash_batch_file("E01", first.to_str().unwrap(), "sha256", cb)
+        };
+        let original = hash(&mut |_, _| {}).unwrap();
+        assert_eq!(original.len(), 64);
+        let second = base.with_extension("E02");
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(second)
+            .unwrap();
+        let before = file.metadata().unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        let offset = bytes
+            .windows(128)
+            .position(|window| window == &data[..128])
+            .unwrap();
+        file.seek(SeekFrom::Start(offset as u64)).unwrap();
+        file.write_all(&[0]).unwrap();
+        file.sync_all().unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), before.len());
+        assert_eq!(
+            file.metadata().unwrap().modified().unwrap(),
+            before.modified().unwrap()
+        );
+        drop(file);
+        let mut complete = false;
+        assert!(hash(&mut |done, total| complete |= done == total).is_err());
+        assert!(!complete);
     }
 
     #[test]

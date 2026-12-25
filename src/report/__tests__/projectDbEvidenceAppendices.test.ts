@@ -358,6 +358,23 @@ function makeEvidence(): ProjectDbReportEvidence {
 }
 
 describe("buildProjectDbEvidenceAppendices", () => {
+  it("distinguishes verified comparisons from undated imported hashes", () => {
+    const evidence = makeEvidence();
+    const epoch = "1970-01-01T00:00:00.000Z";
+    evidence.hashAlgorithmSummaries[0].latestComputedAt = epoch;
+    const hash = { item: "Disk.E01", algorithm: "MD5", value: "a".repeat(32) };
+    evidence.hashRecords = [
+      { ...hash, computed_at: epoch },
+      { ...hash, computed_at: "2026-12-25T00:00:00Z", verified: true },
+      { ...hash, computed_at: "2026-12-26T00:00:00Z", verified: false },
+    ];
+    const summary = buildProjectDbEvidenceAppendices(evidence)[0].content;
+    expect(summary).not.toContain("1970");
+    expect(summary).toContain("Not recorded | Not recorded");
+    expect(summary).toContain("2026-12-25T00:00:00Z | Match");
+    expect(summary).toContain("2026-12-26T00:00:00Z | Mismatch");
+  });
+
   it("builds hash, artifact, source analysis, and annotation appendices", () => {
     const appendices = buildProjectDbEvidenceAppendices(makeEvidence());
 

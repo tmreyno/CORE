@@ -536,12 +536,16 @@ function syncDeleteFormSubmission(id: string): void {
 // Export History
 // =============================================================================
 
-function syncInsertExport(record: DbExportRecord): void {
-  syncInvoke("project_db_insert_export", { record });
+async function syncInsertExport(record: DbExportRecord): Promise<void> {
+  await asyncInvoke<void>("project_db_insert_export", { record }).catch((err) => {
+    log.warn("Export history insert failed", err);
+  });
 }
 
-function syncUpdateExport(record: DbExportRecord): void {
-  syncInvoke("project_db_update_export", { record });
+async function syncUpdateExport(record: DbExportRecord): Promise<void> {
+  await asyncInvoke<void>("project_db_update_export", { record }).catch((err) => {
+    log.warn("Export history update failed", err);
+  });
 }
 
 // =============================================================================

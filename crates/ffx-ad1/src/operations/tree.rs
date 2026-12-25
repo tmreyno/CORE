@@ -158,7 +158,7 @@ pub fn read_entry_data_by_addr(
     data_addr: u64,
     size: u64,
 ) -> Result<Vec<u8>, ContainerError> {
-    let mut session = Session::open(path)?;
+    let mut session = Session::open_lazy(path)?;
 
     // Create a temporary item with the address info
     let temp_item = Item {
@@ -184,7 +184,7 @@ pub fn read_entry_chunk_by_addr(
     offset: u64,
     size: usize,
 ) -> Result<Vec<u8>, ContainerError> {
-    let mut session = Session::open(path)?;
+    let mut session = Session::open_lazy(path)?;
 
     let temp_item = Item {
         id: 0,

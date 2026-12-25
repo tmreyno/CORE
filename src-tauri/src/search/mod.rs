@@ -276,6 +276,10 @@ impl SearchIndex {
             writer
                 .commit()
                 .map_err(|e| format!("Failed to commit index: {}", e))?;
+            // A search immediately after indexing must see this commit.
+            self.reader
+                .reload()
+                .map_err(|e| format!("Failed to refresh search index: {e}"))?;
         }
         Ok(())
     }
@@ -869,7 +873,6 @@ mod tests {
         .unwrap();
 
         idx.commit().unwrap();
-        idx.reader.reload().unwrap();
 
         let stats = idx.stats();
         assert_eq!(stats.num_docs, 1);

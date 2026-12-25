@@ -12,6 +12,7 @@
  * - Context menu item builders (getFileContextMenuItems, getSaveContextMenuItems)
  */
 
+import { getContainerBrowserMode } from "../components/EvidenceTree/containerDetection";
 import type { Accessor, Setter } from "solid-js";
 import type { ContextMenuItem, SearchFilter, SearchResult, TabViewMode } from "../components";
 import type { DiscoveredFile } from "../types";
@@ -71,6 +72,7 @@ export interface AppActionsDeps {
 // =============================================================================
 
 type EvidenceOpenDeps = {
+  onOpenEntry?: (entry: import("../components/EvidenceTree/types").SelectedEntry) => void;
   onOpenEvidenceFile?: (file: DiscoveredFile) => void;
 };
 
@@ -210,7 +212,18 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
       // Result is inside a container - find container and select entry
       const containerFile = fileManager.discoveredFiles().find(f => f.path === result.containerPath);
       if (containerFile) {
-        openEvidenceAfterSelection(fileManager.selectAndViewFile, containerFile, onOpenEvidenceFile);
+        const mode = getContainerBrowserMode(containerFile.container_type);
+        if (deps.onOpenEntry && !result.isDir && result.path && result.path !== containerFile.path &&
+            (mode === "ad1" || mode === "vfs" || mode === "archive")) {
+          deps.onOpenEntry({
+            containerPath: containerFile.path, entryPath: result.path,
+            name: result.name, size: result.size, isDir: false,
+            containerType: containerFile.container_type,
+            isVfsEntry: mode === "vfs", isArchiveEntry: mode === "archive",
+          });
+        } else {
+          openEvidenceAfterSelection(fileManager.selectAndViewFile, containerFile, onOpenEvidenceFile);
+        }
         announce(`Found ${result.name} in ${getBasename(containerFile.path)}`);
       }
     } else {

@@ -19,13 +19,14 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
   const [tagsInput, setTagsInput] = createSignal((props.bookmark.tags || []).join(", "));
 
   const handleSave = () => {
+    if (!name().trim()) return;
     const tags = tagsInput()
       .split(",")
       .map((t) => t.trim())
       .filter((t) => t.length > 0);
 
     props.onSave(props.bookmark.id, {
-      name: name(),
+      name: name().trim(),
       color: color() || undefined,
       tags: tags.length > 0 ? tags : undefined,
       notes: notes() || undefined,
@@ -40,14 +41,14 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
       }}
     >
       <div
-        class="bg-bg-panel border border-border rounded-xl shadow-xl w-[400px] max-w-[90vw] animate-fade-in"
+        class="bg-bg-panel border border-border rounded-xl shadow-xl w-[400px] max-w-[90vw] max-h-[90vh] overflow-y-auto animate-fade-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div class="flex items-center justify-between px-5 py-4 border-b border-border">
           <div class="flex items-center gap-2">
             <HiOutlinePencilSquare class="w-5 h-5 text-accent" />
-            <h3 class="text-sm font-semibold text-txt">Edit Bookmark</h3>
+            <h3 class="text-sm font-semibold text-txt">{props.creating ? "Add Bookmark" : "Edit Bookmark"}</h3>
           </div>
           <button onClick={props.onCancel} class="icon-btn-sm">
             <HiOutlineXMark class="w-4 h-4" />
@@ -110,6 +111,7 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
           {/* Notes */}
           <div class="form-group">
             <label class="label">Notes</label>
+            <p class="text-xs text-txt-muted mb-1">Add notes or tags to include this bookmark in report findings.</p>
             <textarea
               class="textarea"
               rows="3"
@@ -126,7 +128,7 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
             Cancel
           </button>
           <button class="btn btn-primary" onClick={handleSave} disabled={!name().trim()}>
-            Save
+            {props.creating ? "Save Bookmark" : "Save"}
           </button>
         </div>
       </div>

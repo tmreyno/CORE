@@ -12,9 +12,9 @@
 
 use crate::error::{self, Error, Result};
 use crate::ffi;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 /// Buffer size for sequential media reads (8 MB).
@@ -281,6 +281,7 @@ pub struct EwfReadCaseInfo {
 /// ```
 pub struct EwfReader {
     handle: *mut ffi::libewf_handle_t,
+    segments: Vec<PathBuf>,
     /// Cached media size (avoids repeated FFI calls)
     media_size: u64,
 }
@@ -339,6 +340,7 @@ impl EwfReader {
                 &mut error,
             );
 
+            let mut segments = Vec::new();
             if rc == 1 && glob_count > 0 && !glob_filenames.is_null() {
                 // Open using globbed filenames
                 let rc = ffi::libewf_handle_open(
@@ -349,6 +351,16 @@ impl EwfReader {
                     &mut error,
                 );
 
+                // Save the exact ordered paths used by the native handle.
+                if rc == 1 {
+                    for &name in std::slice::from_raw_parts(glob_filenames, glob_count as usize) {
+                        if !name.is_null() {
+                            segments.push(PathBuf::from(
+                                CStr::from_ptr(name).to_string_lossy().as_ref(),
+                            ));
+                        }
+                    }
+                }
                 // Free globbed filenames regardless of open result
                 ffi::libewf_glob_free(glob_filenames, glob_count, ptr::null_mut());
 
@@ -361,6 +373,7 @@ impl EwfReader {
                     )));
                 }
             } else {
+                segments.push(path.to_path_buf());
                 // Glob failed or returned no files — fall back to direct open
                 if !error.is_null() {
                     let mut err_ptr = error;
@@ -396,7 +409,11 @@ impl EwfReader {
                 return Err(Error::Libewf(format!("Failed to get media size: {}", msg)));
             }
 
-            Ok(Self { handle, media_size })
+            Ok(Self {
+                handle,
+                media_size,
+                segments,
+            })
         }
     }
 
@@ -920,78 +937,182 @@ impl EwfReader {
     where
         F: FnMut(u64, u64),
     {
+        self.try_verify_media_hash(algorithm, |done, total| {
+            progress_callback(done, total);
+            Ok(())
+        })
+    }
+
+    /// Like verify_media_hash, but the caller can cancel between read buffers.
+    pub fn try_verify_media_hash<F>(
+        &self,
+        algorithm: &str,
+        mut progress_callback: F,
+    ) -> Result<String>
+    where
+        F: FnMut(u64, u64) -> Result<()>,
+    {
         use digest::Digest;
-        use md5::Md5;
-        use sha1::Sha1;
-        use sha2::Sha256;
-
-        let total = self.media_size;
-        if total == 0 {
-            return Err(Error::InvalidParam("Media size is 0".to_string()));
-        }
-
-        // Seek to beginning
-        self.seek(0, libc::SEEK_SET)?;
-
-        let algo = algorithm.to_lowercase();
-        let algo = algo.as_str();
-
-        // We support the three most common forensic algorithms.
-        // For other algorithms the caller should fall back to the pure-Rust path.
-        enum Hasher {
-            Md5(Md5),
-            Sha1(Sha1),
-            Sha256(Sha256),
-        }
-
-        let mut hasher = match algo {
-            "md5" => Hasher::Md5(Md5::new()),
-            "sha1" | "sha-1" => Hasher::Sha1(Sha1::new()),
-            "sha256" | "sha-256" => Hasher::Sha256(Sha256::new()),
+        let mut sha256 = sha2::Sha256::new();
+        let algorithm = algorithm.to_ascii_lowercase();
+        let requested = match algorithm.as_str() {
+            "md5" => "md5",
+            "sha1" | "sha-1" => "sha1",
+            "sha256" | "sha-256" => "sha256",
             _ => {
                 return Err(Error::InvalidParam(format!(
-                    "Unsupported algorithm for libewf verify: {}. \
-                     Supported: md5, sha1, sha256",
-                    algorithm
-                )));
+                    "Unsupported algorithm for libewf verify: {algorithm}"
+                )))
             }
         };
+        self.check_media(requested, &mut progress_callback, |block| {
+            if requested == "sha256" {
+                sha256.update(block);
+            }
+        })
+        .map(|digest| digest.unwrap_or_else(|| hex_encode(&sha256.finalize())))
+    }
 
+    /// Feed other digest algorithms through the same checked native read.
+    /// Discard the consumer's result on every error, including cancellation.
+    pub fn verify_media_with(
+        &self,
+        mut progress: impl FnMut(u64, u64),
+        consume: impl FnMut(&[u8]),
+    ) -> Result<()> {
+        self.check_media(
+            "",
+            |done, total| {
+                progress(done, total);
+                Ok(())
+            },
+            consume,
+        )
+        .map(|_| ())
+    }
+
+    fn check_media(
+        &self,
+        requested: &str,
+        mut progress_callback: impl FnMut(u64, u64) -> Result<()>,
+        mut consume: impl FnMut(&[u8]),
+    ) -> Result<Option<String>> {
+        use digest::Digest;
+        let total = self.media_size;
+        if total == 0 {
+            return Err(Error::InvalidParam("Media size is 0".into()));
+        }
+        let expected_md5 = self.get_md5_hash();
+        let expected_sha1 = self.get_sha1_hash();
+        let mut md5 = (requested == "md5" || expected_md5.is_some()).then(md5::Md5::new);
+        let mut sha1 = (requested == "sha1" || expected_sha1.is_some()).then(sha1::Sha1::new);
+        let snapshot = || {
+            self.segments
+                .iter()
+                .map(|p| {
+                    let meta = std::fs::metadata(p)?;
+                    Ok((meta.len(), meta.modified()?))
+                })
+                .collect::<std::io::Result<Vec<_>>>()
+        };
+        let before = snapshot()?;
+        if matches!(
+            self.format()?,
+            EwfDetectedFormat::Encase5
+                | EwfDetectedFormat::Encase6
+                | EwfDetectedFormat::Encase7
+                | EwfDetectedFormat::FtkImager
+        ) {
+            crate::integrity::check_segments(
+                &self.segments,
+                expected_md5.as_deref(),
+                expected_sha1.as_deref(),
+                || progress_callback(0, total),
+            )?;
+        }
+        self.seek(0, libc::SEEK_SET)?;
         let mut buffer = vec![0u8; VERIFY_BUFFER_SIZE];
         let mut bytes_read_total: u64 = 0;
 
         // Report 0% immediately
-        progress_callback(0, total);
+        progress_callback(0, total)?;
 
         loop {
             let remaining = total - bytes_read_total;
             if remaining == 0 {
                 break;
             }
-            let to_read = (remaining as usize).min(VERIFY_BUFFER_SIZE);
+            let to_read = remaining.min(VERIFY_BUFFER_SIZE as u64) as usize;
             let n = self.read(&mut buffer[..to_read])?;
             if n == 0 {
-                break;
+                return Err(Error::Libewf(format!(
+                    "Unexpected EOF: hashed {bytes_read_total} media bytes, expected {total}"
+                )));
             }
 
-            match &mut hasher {
-                Hasher::Md5(h) => Digest::update(h, &buffer[..n]),
-                Hasher::Sha1(h) => Digest::update(h, &buffer[..n]),
-                Hasher::Sha256(h) => Digest::update(h, &buffer[..n]),
+            self.check_read_errors()?;
+            let data = &buffer[..n];
+            if let Some(h) = &mut md5 {
+                h.update(data);
             }
+            if let Some(h) = &mut sha1 {
+                h.update(data);
+            }
+            consume(data);
 
             bytes_read_total += n as u64;
-            progress_callback(bytes_read_total, total);
+            if bytes_read_total < total {
+                progress_callback(bytes_read_total, total)?;
+            }
         }
 
-        // Finalize
-        let hash_hex = match hasher {
-            Hasher::Md5(h) => hex_encode(&h.finalize()),
-            Hasher::Sha1(h) => hex_encode(&h.finalize()),
-            Hasher::Sha256(h) => hex_encode(&h.finalize()),
-        };
+        let actual_md5 = md5.map(|h| hex_encode(&h.finalize()));
+        let actual_sha1 = sha1.map(|h| hex_encode(&h.finalize()));
+        if expected_md5.is_some() && actual_md5 != expected_md5 {
+            return Err(Error::Libewf("Embedded MD5 mismatch".into()));
+        }
+        if expected_sha1.is_some() && actual_sha1 != expected_sha1 {
+            return Err(Error::Libewf("Embedded SHA-1 mismatch".into()));
+        }
+        if snapshot()? != before {
+            return Err(Error::Libewf("Segment changed during verification".into()));
+        }
+        progress_callback(total, total)?;
+        Ok(match requested {
+            "md5" => actual_md5,
+            "sha1" => actual_sha1,
+            _ => None,
+        })
+    }
 
-        Ok(hash_hex)
+    fn check_read_errors(&self) -> Result<()> {
+        // libewf can deliver a full buffer even after a chunk checksum failure.
+        unsafe {
+            let mut error = ptr::null_mut();
+            let mut count = 0;
+            if ffi::libewf_handle_get_number_of_checksum_errors(self.handle, &mut count, &mut error)
+                != 1
+            {
+                return Err(Error::Libewf(format!(
+                    "Cannot check media checksums: {}",
+                    error::extract_error(error)
+                )));
+            }
+            if count != 0 {
+                return Err(Error::Libewf(format!("Media has {count} checksum errors")));
+            }
+            match ffi::libewf_handle_segment_files_corrupted(self.handle, &mut error) {
+                0 => (),
+                1 => return Err(Error::Libewf("Corrupted EWF segments".into())),
+                _ => {
+                    return Err(Error::Libewf(format!(
+                        "Cannot check segment integrity: {}",
+                        error::extract_error(error)
+                    )))
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Set whether to zero out chunks on read errors

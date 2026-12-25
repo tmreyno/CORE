@@ -11,7 +11,7 @@
  * and bookmarks panels based on the active left-panel tab or unified mode.
  */
 
-import { Show, lazy, type Component, type Accessor, type Setter, createSignal } from "solid-js";
+import { Show, lazy, type Component, type Accessor, type Setter } from "solid-js";
 import { EvidenceTree, CaseDocumentsPanel, CollapsiblePanelContent } from "../index";
 import { ActivityPanel } from "../ActivityPanel";
 import { BookmarksPanel } from "../BookmarksPanel";
@@ -21,6 +21,7 @@ import { logger } from "../../utils/logger";
 import type { LeftPanelTab, LeftPanelMode } from "./Sidebar";
 
 const DriveSourcePanel = lazy(() => import("../drives/DriveSourcePanel"));
+import { resolveEntry } from "../bookmarks/entryTarget";
 import type { SelectedEntry, TreeExpansionState } from "../index";
 import type {
   DiscoveredFile,
@@ -43,6 +44,8 @@ const ProcessedDatabasePanel = lazy(() =>
 export interface LeftPanelContentProps {
   leftPanelMode: Accessor<LeftPanelMode>;
   leftPanelTab: Accessor<LeftPanelTab>;
+  bookmarkNotesTab: Accessor<"bookmarks" | "notes">;
+  setBookmarkNotesTab: Setter<"bookmarks" | "notes">;
 
   discoveredFiles: Accessor<DiscoveredFile[]>;
   activeFile: Accessor<DiscoveredFile | null>;
@@ -92,7 +95,8 @@ export interface LeftPanelContentProps {
   };
 
   /** Navigate to a different left panel tab (from dashboard) */
-  onNavigateTab?: (tab: string) => void;
+  canBrowseEvidence?: boolean;
+  onNavigateTab?: (tab: LeftPanelTab) => void;
   /** Open the export panel tab */
   onExport?: () => void;
   /** Open the report wizard */
@@ -110,7 +114,24 @@ export interface LeftPanelContentProps {
 }
 
 export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
-  const [bookmarkNotesTab, setBookmarkNotesTab] = createSignal<"bookmarks" | "notes">("bookmarks");
+  const { bookmarkNotesTab, setBookmarkNotesTab } = props;
+
+  // Resolve only targets known to this project. A saved path may refer to an
+  // entry within an image or a file that is no longer present after a rescan.
+  const openSavedTarget = (type: string, path?: string) => {
+    if (!path) return;
+    if (type === "file") {
+      const file = props.discoveredFiles().find(item => item.path === path);
+      if (file) return props.onSelectContainer(file);
+      const document = props.caseDocuments()?.find(item => item.path === path);
+      if (document) return props.onDocumentSelect(document);
+    }
+    if (type === "database") {
+      const database = props.processedDbManager.databases().find(item => item.path === path);
+      if (database) return props.onOpenProcessedDatabase(database);
+    }
+    props.toast.info("Target unavailable", `Look for this item in Evidence or Docs: ${path}`);
+  };
 
   return (
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
@@ -123,7 +144,13 @@ export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
             fileHashMap={props.fileHashMap}
             bookmarkCount={() => props.projectManager.project()?.bookmarks?.length ?? 0}
             noteCount={() => props.projectManager.project()?.notes?.length ?? 0}
+            canBrowseEvidence={props.canBrowseEvidence}
+            onOpenNotes={() => {
+              setBookmarkNotesTab("notes");
+              props.onNavigateTab?.("bookmarks");
+            }}
             onNavigateTab={(tab) => {
+              if (tab === "bookmarks") setBookmarkNotesTab("bookmarks");
               log.debug(`Dashboard navigating to tab: ${tab}`);
               props.onNavigateTab?.(tab);
             }}
@@ -183,7 +210,7 @@ export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
 
         <Show when={props.leftPanelTab() === "casedocs"}>
           <CaseDocumentsPanel
-            evidencePath={props.stableCaseDocsPath() ?? undefined}
+            searchPath={props.stableCaseDocsPath() ?? undefined}
             onDocumentSelect={props.onDocumentSelect}
             cachedDocuments={props.caseDocuments() ?? undefined}
             onDocumentsLoaded={(docs, _searchPath) => props.setCaseDocuments(docs)}
@@ -245,15 +272,9 @@ export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
               <BookmarksPanel
                 bookmarks={props.projectManager.project()?.bookmarks ?? []}
                 onNavigate={(bookmark) => {
-                  if (bookmark.target_type === "file") {
-                    const file = props.discoveredFiles().find(
-                      (f) => f.path === bookmark.target_path,
-                    );
-                    if (file) {
-                      props.onSelectContainer(file);
-                    }
-                  }
-                  props.toast.info("Navigated to bookmark", bookmark.name);
+                  const entry = resolveEntry(bookmark, props.discoveredFiles());
+                  if (entry) props.onSelectEntry(entry);
+                  else openSavedTarget(bookmark.target_type, bookmark.target_path);
                 }}
                 onRemove={(bookmarkId) => {
                   props.projectManager.removeBookmark(bookmarkId);
@@ -273,17 +294,7 @@ export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
             <Show when={bookmarkNotesTab() === "notes"}>
               <NotesPanel
                 notes={props.projectManager.project()?.notes ?? []}
-                onNavigate={(note) => {
-                  if (note.target_path) {
-                    const file = props.discoveredFiles().find(
-                      (f) => f.path === note.target_path,
-                    );
-                    if (file) {
-                      props.onSelectContainer(file);
-                    }
-                    props.toast.info("Navigated to note target", note.title);
-                  }
-                }}
+                onNavigate={(note) => openSavedTarget(note.target_type, note.target_path)}
                 onRemove={(noteId) => {
                   props.projectManager.removeNote(noteId);
                   props.toast.success("Note removed");

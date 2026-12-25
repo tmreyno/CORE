@@ -183,12 +183,12 @@ where
     let algorithm_lower = algorithm.to_lowercase();
 
     // Read header segment_number for reference (may be total count or segment's own index)
-    let header_count = {
+    let header = {
         let mut file = File::open(path)
             .map_err(|e| ContainerError::IoError(format!("Failed to open AD1 file: {e}")))?;
-        let segment_header = read_segment_header(&mut file)?;
-        segment_header.segment_number
+        read_segment_header(&mut file)?
     };
+    let header_count = header.segment_number;
 
     // Discover ALL segment files by scanning the filesystem.
     // This is more reliable than the header field at offset 0x1c, which may store
@@ -235,13 +235,47 @@ where
 
     let segment_count = segment_paths.len() as u32;
     if header_count > segment_count {
-        let missing: Vec<String> = ((segment_count + 1)..=header_count)
-            .map(|index| build_segment_path(path, index))
-            .collect();
+        // Discovery stops at the first gap. Later segments may still be present.
+        let mut found = segment_count;
+        let mut missing = Vec::new();
+        for index in (segment_count + 1)..=header_count {
+            let candidate = build_segment_path(path, index);
+            if Path::new(&candidate).is_file() {
+                found += 1;
+            } else {
+                missing.push(candidate);
+            }
+            if missing.len() == 10 {
+                missing.push("additional segments not checked".into());
+                break;
+            }
+        }
         return Err(ContainerError::SegmentError(format!(
-            "AD1 segment hash refused partial container: header declares {header_count} segments, found {segment_count}; missing {}",
+            "AD1 segment hash refused partial container: header declares {header_count} segments, located {found}; missing {}",
             missing.join(", ")
         )));
+    }
+
+    let full_size = u64::from(header.fragments_size) * 65536;
+    for (index, (segment, &size)) in segment_paths.iter().zip(&segment_sizes).enumerate() {
+        if size <= 512 || (index + 1 < segment_paths.len() && size < full_size) {
+            return Err(ContainerError::SegmentError(format!(
+                "Truncated AD1 segment {segment} ({size} bytes)"
+            )));
+        }
+        if index > 0 {
+            let mut file = File::open(segment)?;
+            let part = read_segment_header(&mut file).map_err(|err| {
+                ContainerError::SegmentError(format!("Damaged AD1 segment {segment}: {err}"))
+            })?;
+            if part.segment_index != header.segment_index.saturating_add(index as u32)
+                || part.fragments_size != header.fragments_size
+            {
+                return Err(ContainerError::SegmentError(format!(
+                    "Inconsistent AD1 segment header in {segment}"
+                )));
+            }
+        }
     }
 
     // Log segment discovery results — helps diagnose mismatches
@@ -714,6 +748,14 @@ mod tests {
 
         let ad1_path = temp_dir.path().join("evidence.ad1");
 
+        for name in ["evidence.ad1", "evidence.ad2"] {
+            File::options()
+                .write(true)
+                .open(temp_dir.path().join(name))
+                .unwrap()
+                .set_len(65536)
+                .unwrap();
+        }
         // Hash all 3 segments
         let multi_hash = hash_segments(ad1_path.to_str().unwrap(), "md5").unwrap();
         assert!(!multi_hash.is_empty());
@@ -730,6 +772,28 @@ mod tests {
             multi_hash, single_hash,
             "Multi-segment hash must include all segments, not just the first"
         );
+    }
+
+    #[test]
+    fn missing_middle_is_distinct_from_truncation() {
+        let temp = TempDir::new().unwrap();
+        let first = create_valid_ad1_segment(temp.path(), "file.ad1", 1, 3, b"one");
+        File::options()
+            .write(true)
+            .open(&first)
+            .unwrap()
+            .set_len(65536)
+            .unwrap();
+        create_valid_ad1_segment(temp.path(), "file.ad3", 3, 3, b"three");
+        let error = || {
+            hash_segments(first.to_str().unwrap(), "md5")
+                .unwrap_err()
+                .to_string()
+        };
+        let missing = error();
+        assert!(missing.contains("file.ad2") && !missing.contains("file.ad3"));
+        create_valid_ad1_segment(temp.path(), "file.ad2", 2, 3, b"two");
+        assert!(error().contains("Truncated AD1 segment"));
     }
 
     #[test]
@@ -802,6 +866,14 @@ mod tests {
 
         let ad1_path = temp_dir.path().join("image.ad1");
 
+        for name in ["image.ad1", "image.ad2"] {
+            File::options()
+                .write(true)
+                .open(temp_dir.path().join(name))
+                .unwrap()
+                .set_len(65536)
+                .unwrap();
+        }
         // Hash should include ALL 3 segments despite header saying 1
         let hash_with_all = hash_segments(ad1_path.to_str().unwrap(), "md5").unwrap();
 

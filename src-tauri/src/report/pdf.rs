@@ -9,7 +9,7 @@
 //! Generates professional PDF reports from forensic report data.
 
 use genpdf::{
-    elements::{Break, LinearLayout, Paragraph, TableLayout, Text},
+    elements::{Break, LinearLayout, Paragraph, TableLayout},
     fonts, style, Alignment, Document, Element,
 };
 use std::path::Path;
@@ -58,49 +58,19 @@ impl PdfGenerator {
         })
     }
 
-    /// Try to load fonts from various locations
+    // Desktop bundles may start in any working directory. Keep the four
+    // matching faces together, independent of system font names and paths.
     fn load_fonts() -> ReportResult<fonts::FontFamily<fonts::FontData>> {
-        // Try bundled fonts first
-        if let Ok(font) = fonts::from_files("./fonts", "LiberationSans", None) {
-            return Ok(font);
-        }
-
-        // macOS system fonts - use Arial as it's commonly available
-        if let Ok(font) = fonts::from_files("/Library/Fonts", "Arial", None) {
-            return Ok(font);
-        }
-
-        // Try Times New Roman on macOS
-        if let Ok(font) = fonts::from_files("/Library/Fonts", "Times New Roman", None) {
-            return Ok(font);
-        }
-
-        // Linux Liberation fonts
-        if let Ok(font) = fonts::from_files(
-            "/usr/share/fonts/truetype/liberation",
-            "LiberationSans",
-            None,
-        ) {
-            return Ok(font);
-        }
-
-        // Linux DejaVu fonts
-        if let Ok(font) = fonts::from_files("/usr/share/fonts/truetype/dejavu", "DejaVuSans", None)
-        {
-            return Ok(font);
-        }
-
-        // Windows fonts
-        if let Ok(font) = fonts::from_files("C:\\Windows\\Fonts", "arial", None) {
-            return Ok(font);
-        }
-
-        Err(ReportError::Pdf(
-            "No suitable fonts found. PDF generation requires TrueType fonts. \
-            Please ensure fonts are available in ./fonts/, /Library/Fonts/ (macOS), \
-            or /usr/share/fonts/truetype/ (Linux)."
-                .to_string(),
-        ))
+        let face = |bytes: &[u8]| {
+            fonts::FontData::new(bytes.to_vec(), None)
+                .map_err(|err| ReportError::Pdf(format!("Invalid bundled font: {err}")))
+        };
+        Ok(fonts::FontFamily {
+            regular: face(include_bytes!("../../fonts/LiberationSans-Regular.ttf"))?,
+            bold: face(include_bytes!("../../fonts/LiberationSans-Bold.ttf"))?,
+            italic: face(include_bytes!("../../fonts/LiberationSans-Italic.ttf"))?,
+            bold_italic: face(include_bytes!("../../fonts/LiberationSans-BoldItalic.ttf"))?,
+        })
     }
 
     /// Generate a PDF report
@@ -113,7 +83,7 @@ impl PdfGenerator {
         report: &ForensicReport,
         output_path: impl AsRef<Path>,
     ) -> ReportResult<()> {
-        // Use pre-loaded custom font if available, otherwise discover system fonts
+        // Use pre-loaded custom font if available, otherwise use the bundled family
         let font_family = match &self.font_family {
             Some(f) => f.clone(),
             None => Self::load_fonts()?,
@@ -139,6 +109,11 @@ impl PdfGenerator {
         // Configure document
         doc.set_title(&report.metadata.title);
         doc.set_minimal_conformance();
+        let mut page = genpdf::SimplePageDecorator::new();
+        page.set_margins(15);
+        doc.set_page_decorator(page);
+        doc.set_font_size(9);
+        doc.set_line_spacing(1.18);
 
         // Build document content
         self.add_header(&mut doc, report)?;
@@ -341,10 +316,10 @@ impl PdfGenerator {
         // Header row
         table
             .row()
-            .element(Text::new("ID").styled(style::Style::new().bold()))
-            .element(Text::new("Description").styled(style::Style::new().bold()))
-            .element(Text::new("Type").styled(style::Style::new().bold()))
-            .element(Text::new("Serial").styled(style::Style::new().bold()))
+            .element(Paragraph::new("ID").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Description").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Type").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Serial").styled(style::Style::new().bold()))
             .push()
             .map_err(|e| ReportError::Pdf(e.to_string()))?;
 
@@ -352,15 +327,23 @@ impl PdfGenerator {
         for item in &report.evidence_items {
             table
                 .row()
-                .element(Text::new(&item.evidence_id))
-                .element(Text::new(&item.description))
-                .element(Text::new(item.evidence_type.as_str()))
-                .element(Text::new(item.serial_number.as_deref().unwrap_or("-")))
+                .element(Paragraph::new(&item.evidence_id))
+                .element(Paragraph::new(wrap_long_tokens(&item.description, 27)))
+                .element(Paragraph::new(item.evidence_type.as_str()))
+                .element(Paragraph::new(item.serial_number.as_deref().unwrap_or("-")))
                 .push()
                 .map_err(|e| ReportError::Pdf(e.to_string()))?;
         }
 
         doc.push(table);
+        for item in &report.evidence_items {
+            if let Some(notes) = item.notes.as_deref().filter(|notes| !notes.is_empty()) {
+                doc.push(Paragraph::new(wrap_long_tokens(
+                    &format!("{} — {}", item.evidence_id, notes),
+                    65,
+                )));
+            }
+        }
         doc.push(Break::new(1.0));
 
         Ok(())
@@ -395,11 +378,11 @@ impl PdfGenerator {
 
             table
                 .row()
-                .element(Text::new("Item").styled(style::Style::new().bold()))
-                .element(Text::new("Description").styled(style::Style::new().bold()))
-                .element(Text::new("Device Type").styled(style::Style::new().bold()))
-                .element(Text::new("Serial").styled(style::Style::new().bold()))
-                .element(Text::new("Condition").styled(style::Style::new().bold()))
+                .element(Paragraph::new("Item").styled(style::Style::new().bold()))
+                .element(Paragraph::new("Description").styled(style::Style::new().bold()))
+                .element(Paragraph::new("Device Type").styled(style::Style::new().bold()))
+                .element(Paragraph::new("Serial").styled(style::Style::new().bold()))
+                .element(Paragraph::new("Condition").styled(style::Style::new().bold()))
                 .push()
                 .map_err(|e| ReportError::Pdf(e.to_string()))?;
 
@@ -412,11 +395,11 @@ impl PdfGenerator {
 
                 table
                     .row()
-                    .element(Text::new(&item.item_number))
-                    .element(Text::new(&item.description))
-                    .element(Text::new(device_type))
-                    .element(Text::new(item.serial_number.as_deref().unwrap_or("-")))
-                    .element(Text::new(&item.condition))
+                    .element(Paragraph::new(&item.item_number))
+                    .element(Paragraph::new(wrap_long_tokens(&item.description, 27)))
+                    .element(Paragraph::new(device_type))
+                    .element(Paragraph::new(item.serial_number.as_deref().unwrap_or("-")))
+                    .element(Paragraph::new(&item.condition))
                     .push()
                     .map_err(|e| ReportError::Pdf(e.to_string()))?;
             }
@@ -451,11 +434,11 @@ impl PdfGenerator {
 
         table
             .row()
-            .element(Text::new("Date/Time").styled(style::Style::new().bold()))
-            .element(Text::new("Evidence").styled(style::Style::new().bold()))
-            .element(Text::new("Released By").styled(style::Style::new().bold()))
-            .element(Text::new("Received By").styled(style::Style::new().bold()))
-            .element(Text::new("Purpose / Location").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Date/Time").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Evidence").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Released By").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Received By").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Purpose / Location").styled(style::Style::new().bold()))
             .push()
             .map_err(|e| ReportError::Pdf(e.to_string()))?;
 
@@ -471,13 +454,13 @@ impl PdfGenerator {
 
             table
                 .row()
-                .element(Text::new(
+                .element(Paragraph::new(
                     record.timestamp.format("%Y-%m-%d %H:%M").to_string(),
                 ))
-                .element(Text::new(&record.evidence_id))
-                .element(Text::new(&record.released_by))
-                .element(Text::new(&record.received_by))
-                .element(Text::new(details))
+                .element(Paragraph::new(&record.evidence_id))
+                .element(Paragraph::new(&record.released_by))
+                .element(Paragraph::new(&record.received_by))
+                .element(Paragraph::new(wrap_long_tokens(&details, 24)))
                 .push()
                 .map_err(|e| ReportError::Pdf(e.to_string()))?;
         }
@@ -563,16 +546,16 @@ impl PdfGenerator {
     ) -> ReportResult<()> {
         self.add_section_header(doc, "Timeline of Events");
 
-        let mut table = TableLayout::new(vec![2, 1, 4, 2]);
+        let mut table = TableLayout::new(vec![2, 2, 5, 2]);
         table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
 
         // Header
         table
             .row()
-            .element(Text::new("Timestamp").styled(style::Style::new().bold()))
-            .element(Text::new("Type").styled(style::Style::new().bold()))
-            .element(Text::new("Description").styled(style::Style::new().bold()))
-            .element(Text::new("Source").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Timestamp").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Type").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Description").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Source").styled(style::Style::new().bold()))
             .push()
             .map_err(|e| ReportError::Pdf(e.to_string()))?;
 
@@ -580,10 +563,10 @@ impl PdfGenerator {
             let ts = event.timestamp.format("%Y-%m-%d %H:%M:%S").to_string();
             table
                 .row()
-                .element(Text::new(ts))
-                .element(Text::new(&event.timestamp_type))
-                .element(Text::new(&event.description))
-                .element(Text::new(&event.source))
+                .element(Paragraph::new(ts))
+                .element(Paragraph::new(&event.timestamp_type))
+                .element(Paragraph::new(wrap_long_tokens(&event.description, 28)))
+                .element(Paragraph::new(wrap_long_tokens(&event.source, 18)))
                 .push()
                 .map_err(|e| ReportError::Pdf(e.to_string()))?;
         }
@@ -602,10 +585,10 @@ impl PdfGenerator {
 
         table
             .row()
-            .element(Text::new("Item").styled(style::Style::new().bold()))
-            .element(Text::new("Algorithm").styled(style::Style::new().bold()))
-            .element(Text::new("Hash Value").styled(style::Style::new().bold()))
-            .element(Text::new("Status").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Item").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Algorithm").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Hash Value").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Status").styled(style::Style::new().bold()))
             .push()
             .map_err(|e| ReportError::Pdf(e.to_string()))?;
 
@@ -618,10 +601,13 @@ impl PdfGenerator {
 
             table
                 .row()
-                .element(Text::new(&record.item))
-                .element(Text::new(record.algorithm.as_str()))
-                .element(Text::new(&record.value))
-                .element(Text::new(status))
+                .element(Paragraph::new(&record.item))
+                .element(Paragraph::new(record.algorithm.as_str()))
+                .element(
+                    Paragraph::new(wrap_long_tokens(&record.value, 32))
+                        .styled(style::Style::new().with_font_size(8)),
+                )
+                .element(Paragraph::new(status))
                 .push()
                 .map_err(|e| ReportError::Pdf(e.to_string()))?;
         }
@@ -640,20 +626,20 @@ impl PdfGenerator {
         // Header
         table
             .row()
-            .element(Text::new("Tool").styled(style::Style::new().bold()))
-            .element(Text::new("Version").styled(style::Style::new().bold()))
-            .element(Text::new("Vendor").styled(style::Style::new().bold()))
-            .element(Text::new("Purpose").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Tool").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Version").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Vendor").styled(style::Style::new().bold()))
+            .element(Paragraph::new("Purpose").styled(style::Style::new().bold()))
             .push()
             .map_err(|e| ReportError::Pdf(e.to_string()))?;
 
         for tool in &report.tools {
             table
                 .row()
-                .element(Text::new(&tool.name))
-                .element(Text::new(&tool.version))
-                .element(Text::new(tool.vendor.as_deref().unwrap_or("-")))
-                .element(Text::new(tool.purpose.as_deref().unwrap_or("-")))
+                .element(Paragraph::new(&tool.name))
+                .element(Paragraph::new(&tool.version))
+                .element(Paragraph::new(tool.vendor.as_deref().unwrap_or("-")))
+                .element(Paragraph::new(tool.purpose.as_deref().unwrap_or("-")))
                 .push()
                 .map_err(|e| ReportError::Pdf(e.to_string()))?;
         }
@@ -754,10 +740,11 @@ impl PdfGenerator {
     }
 
     fn add_footer(&self, doc: &mut Document, report: &ForensicReport) -> ReportResult<()> {
-        doc.push(Break::new(2.0));
+        doc.push(Break::new(0.5));
 
         let generated = format!(
-            "Generated by {} on {}",
+            "{} | Generated by {} on {}",
+            report.metadata.classification.as_str(),
             report.metadata.generated_by,
             report.metadata.generated_at.format("%Y-%m-%d %H:%M:%S UTC")
         );
@@ -766,12 +753,6 @@ impl PdfGenerator {
             Paragraph::new(generated)
                 .aligned(Alignment::Center)
                 .styled(style::Style::new().with_font_size(8)),
-        );
-
-        doc.push(
-            Paragraph::new(report.metadata.classification.as_str())
-                .aligned(Alignment::Center)
-                .styled(style::Style::new().bold().with_font_size(10)),
         );
 
         Ok(())
@@ -791,7 +772,7 @@ impl PdfGenerator {
             match block {
                 TextBlock::Paragraph(paragraph) => {
                     doc.push(
-                        Paragraph::new(paragraph)
+                        Paragraph::new(wrap_long_tokens(&paragraph, 68))
                             .styled(style::Style::new().with_font_size(font_size)),
                     );
                 }
@@ -806,6 +787,26 @@ impl PdfGenerator {
             }
         }
     }
+}
+
+// genpdf wraps at spaces. Give uninterrupted identifiers and paths in
+// narrow columns a break point, without modifying the underlying report.
+fn wrap_long_tokens(text: &str, limit: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = 0;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            run = 0;
+        } else {
+            if run == limit {
+                out.push(' ');
+                run = 0;
+            }
+            run += 1;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 impl Default for PdfGenerator {
@@ -850,27 +851,12 @@ mod tests {
     }
 
     #[test]
-    fn test_pdf_load_fonts_succeeds_on_macos() {
-        // This test validates that font loading works on macOS where
-        // system fonts (/Library/Fonts/Arial) are typically available.
-        // It will be skipped on systems without suitable fonts.
-        let result = PdfGenerator::load_fonts();
-        if result.is_err() {
-            eprintln!("Skipping PDF font test: no suitable fonts found (CI environment)");
-            return;
-        }
-        // If we get here, fonts loaded successfully
-        let _font = result.unwrap();
+    fn test_bundled_fonts_load() {
+        PdfGenerator::load_fonts().expect("bundled Liberation Sans family");
     }
 
     #[test]
     fn test_pdf_generate_minimal_report() {
-        // PDF generation requires fonts. Skip gracefully if unavailable.
-        if PdfGenerator::load_fonts().is_err() {
-            eprintln!("Skipping PDF generate test: no fonts available");
-            return;
-        }
-
         let gen = PdfGenerator::new();
         let report = sample_report();
 
@@ -889,12 +875,6 @@ mod tests {
 
     #[test]
     fn test_pdf_generate_invalid_path_returns_error() {
-        // PDF generation requires fonts. Skip gracefully if unavailable.
-        if PdfGenerator::load_fonts().is_err() {
-            eprintln!("Skipping PDF error path test: no fonts available");
-            return;
-        }
-
         let gen = PdfGenerator::new();
         let report = sample_report();
 

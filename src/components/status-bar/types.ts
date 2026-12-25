@@ -43,12 +43,14 @@ export interface StatusBarProps {
   autoSaveStatus?: AutoSaveStatus;
   autoSaveEnabled?: boolean;
   lastAutoSave?: Date | null;
+  onSaveNow?: () => void;
   onAutoSaveToggle?: () => void;
   activityCount?: number;
   bookmarkCount?: number;
   noteCount?: number;
   onEvidenceClick?: () => void;
   onBookmarkClick?: () => void;
+  onNoteClick?: () => void;
   onActivityClick?: () => void;
   onPerformanceClick?: () => void;
 }

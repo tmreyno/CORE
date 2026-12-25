@@ -55,6 +55,18 @@ function makeMinimalParams(
 }
 
 describe("buildForensicReport", () => {
+  it("reports only selected hashes and preserves unknown verification", () => {
+    const file = { path: "/case/disk.E01", filename: "disk.E01", size: 52, container_type: "E01" };
+    const digest = { algorithm: "MD5", hash: "a".repeat(32), verified: null, computedAt: "2025-01-15T10:00:00Z" };
+    const report = buildForensicReport(makeMinimalParams({
+      groupedEvidence: () => [{ primaryFile: file, segments: [file], segmentCount: 1, totalSize: 52, baseName: "disk" }],
+      selectedEvidence: () => new Set([file.path]),
+      fileHashMap: new Map([[file.path, digest], ["/case/other.ad1", digest]]),
+    }));
+    expect(report.hash_records).toEqual([{
+      item_reference: file.filename, algorithm: "MD5", value: digest.hash, verified: undefined,
+    }]);
+  });
   describe("basic report generation", () => {
     it("generates a report with required fields", () => {
       const report = buildForensicReport(makeMinimalParams());
@@ -66,7 +78,7 @@ describe("buildForensicReport", () => {
     it("includes tools info", () => {
       const report = buildForensicReport(makeMinimalParams());
       expect(report.tools).toHaveLength(1);
-      expect(report.tools[0].name).toBe("FFX - Forensic File Xplorer");
+      expect(report.tools[0].name).toBe("CORE-FFX");
     });
   });
 

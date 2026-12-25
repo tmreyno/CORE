@@ -16,7 +16,8 @@ import type { Setter } from "solid-js";
 import type { OpenTab, TabViewMode, SelectedEntry, TreeExpansionState } from "../../components";
 import type { CenterTab, CenterPaneViewMode } from "../../components/layout/CenterPane";
 import type { DiscoveredFile, CaseDocument, ContainerInfo, AxiomCaseInfo, ArtifactCategorySummary } from "../../types";
-import type { ProjectTab } from "../../types/project";
+import { resolveEntry } from "../../components/bookmarks/entryTarget";
+import type { ProjectBookmark, ProjectTab } from "../../types/project";
 import type { useFileManager, useHashManager, useProject, useProcessedDatabases } from "../../hooks";
 import { getBasename, getDirname } from "../../utils/pathUtils";
 import { getContainerBrowserMode } from "../../components/EvidenceTree/containerDetection";
@@ -90,6 +91,7 @@ export function restoreCenterTabs(
   discoveredFiles: DiscoveredFile[],
   processedDatabases: import("../../types/processed").ProcessedDatabase[],
   caseDocuments: CaseDocument[],
+  bookmarks: ProjectBookmark[] = [],
 ): CenterTab[] {
   const restoredTabs: CenterTab[] = [];
 
@@ -140,7 +142,11 @@ export function restoreCenterTabs(
         const containerPath = savedTab.entry_container_path || savedTab.file_path;
         if (savedTab.entry_path && containerPath) {
           const matchedFile = discoveredFiles.find((f) => f.path === containerPath);
-          const entry = restoreEntryFromProjectTab(
+          // Older native builds dropped entry sizes when saving tabs.
+          const source = (savedTab as RestorableProjectTab).entry_size == null
+            ? bookmarks.find(b => b.target_path === `${containerPath}::${savedTab.entry_path}`)
+            : undefined;
+          const entry = (source && resolveEntry(source, discoveredFiles)) ?? restoreEntryFromProjectTab(
             savedTab as RestorableProjectTab,
             containerPath,
             matchedFile,
@@ -528,7 +534,11 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
     } else {
       log.debug("No evidence cache, scanning directory...");
       if (isTauri) {
-        await fileManager.scanForFiles(initialScanDir);
+        if (project.locations?.load_stored_hashes === false) {
+          await fileManager.scanForFiles(initialScanDir, undefined, true);
+        } else {
+          await fileManager.scanForFiles(initialScanDir);
+        }
       } else {
         toast.info?.(
           "Browser Preview",
@@ -664,6 +674,7 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
           discoveredFiles,
           processedDatabases,
           restoredCaseDocuments,
+          project.bookmarks,
         );
 
         if (restoredCenterTabs.length > 0) {

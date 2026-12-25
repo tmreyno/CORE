@@ -98,6 +98,7 @@ pub struct L01ExportOptions {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct L01ExportResponse {
+    pub verified: bool,
     /// Output file path(s) created
     pub output_paths: Vec<String>,
     /// Total files written into the L01
@@ -125,6 +126,7 @@ pub struct L01ExportResponse {
 impl From<L01WriteResult> for L01ExportResponse {
     fn from(r: L01WriteResult) -> Self {
         Self {
+            verified: true,
             output_paths: r.output_paths,
             total_files: r.total_files,
             total_directories: r.total_directories,
@@ -348,29 +350,17 @@ fn walk_dir_size_at_depth(
     depth: usize,
 ) -> Result<u64, std::io::Error> {
     if depth > MAX_L01_TRAVERSAL_DEPTH {
-        tracing::warn!(
-            "Skipping directory {}: maximum L01 traversal depth {} exceeded",
-            dir.display(),
-            MAX_L01_TRAVERSAL_DEPTH
-        );
-        return Ok(0);
+        return Err(std::io::Error::other(format!(
+            "Maximum traversal depth exceeded at {}",
+            dir.display()
+        )));
     }
-
     let mut total: u64 = 0;
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) => {
-            tracing::warn!("Skipping unreadable directory {}: {}", dir.display(), e);
-            return Ok(0);
-        }
-    };
-    for entry in entries.flatten() {
-        let ft = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let ft = entry.file_type()?;
         if ft.is_file() {
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let size = entry.metadata()?.len();
             if !filter.is_empty() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if !filter.matches(&name, size) {
@@ -408,28 +398,15 @@ fn walk_dir_into_writer_at_depth(
     depth: usize,
 ) -> Result<usize, String> {
     if depth > MAX_L01_TRAVERSAL_DEPTH {
-        tracing::warn!(
-            "Skipping directory {}: maximum L01 traversal depth {} exceeded",
-            dir_path.display(),
-            MAX_L01_TRAVERSAL_DEPTH
-        );
-        return Ok(0);
+        return Err(format!(
+            "Maximum traversal depth exceeded at {}",
+            dir_path.display()
+        ));
     }
-
     let mut count = 0;
-
-    let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir_path) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
-        Err(e) => {
-            tracing::warn!(
-                "Skipping unreadable directory {}: {}",
-                dir_path.display(),
-                e
-            );
-            return Ok(0);
-        }
-    };
-
+    let mut entries = std::fs::read_dir(dir_path)
+        .and_then(|rd| rd.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("Cannot enumerate {}: {e}", dir_path.display()))?;
     // Sort for deterministic output
     entries.sort_by_key(|e| e.file_name());
 
@@ -664,14 +641,17 @@ pub async fn l01_create_image(
     });
 
     // Run the write operation in a blocking task
-    let output_path_for_cleanup = options.output_path.clone();
+    let final_cancel = cancel_flag.clone();
     let result =
         tokio::task::spawn_blocking(move || writer.write(Some(&cancel_flag), Some(progress_fn)))
             .await
             .map_err(|e| format!("L01 write task panicked: {}", e))?
             .map_err(format_write_error)?;
 
-    cleanup_l01_cancel_flag(&output_path_for_cleanup);
+    drop(_cancel_registration);
+    if final_cancel.load(Ordering::Relaxed) {
+        return Err("Acquisition cancelled. Treat any retained output as unverified.".into());
+    }
 
     let duration = start.elapsed();
     info!(
@@ -999,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn test_walk_dir_size_skips_beyond_depth_limit() {
+    fn test_walk_dir_size_rejects_beyond_depth_limit() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut current = dir.path().to_path_buf();
         for index in 0..=MAX_L01_TRAVERSAL_DEPTH + 1 {
@@ -1008,8 +988,7 @@ mod tests {
         }
         std::fs::write(current.join("too-deep.bin"), b"data").unwrap();
 
-        let size = walk_dir_size(dir.path(), &FileFilter::default()).unwrap();
-        assert_eq!(size, 0);
+        assert!(walk_dir_size(dir.path(), &FileFilter::default()).is_err());
     }
 
     fn unique_output_path() -> String {

@@ -52,9 +52,12 @@ export function SearchPanel(props: SearchPanelProps) {
   });
 
   // Perform search when debounced query changes
+  let request = 0;
   createEffect(async () => {
+    const id = ++request;
     const q = search.debouncedQuery();
-    if (!q.trim()) {
+    if (!props.isOpen || props.searchIndex?.indexing() || !q.trim()) {
+      search.setIsSearching(false);
       search.setResults([]);
       return;
     }
@@ -62,14 +65,16 @@ export function SearchPanel(props: SearchPanelProps) {
     search.setIsSearching(true);
     try {
       const results = await props.onSearch(q, search.filters());
+      if (id !== request) return;
       search.setResults(results);
       search.addToHistory(q);
       setSelectedIndex(0);
     } catch (e) {
+      if (id !== request) return;
       log.error("Search failed:", e);
       search.setResults([]);
     } finally {
-      search.setIsSearching(false);
+      if (id === request) search.setIsSearching(false);
     }
   });
 
@@ -138,7 +143,7 @@ export function SearchPanel(props: SearchPanelProps) {
             <Show when={search.isSearching()}>
               <CoreSpinner size={20} />
             </Show>
-            <Show when={search.query() && !search.isSearching()}>
+            <Show when={search.query() && !props.searchIndex?.indexing() && !search.isSearching()}>
               <span class="text-xs text-txt-muted px-2 py-1 bg-bg-secondary rounded-md">
                 {search.results().length} found
               </span>
@@ -161,6 +166,27 @@ export function SearchPanel(props: SearchPanelProps) {
               <HiOutlineXMark class="w-4 h-4" />
             </button>
           </div>
+
+          <Show when={props.searchIndex?.indexReady() && props.searchIndex}>
+            {(index) => (
+              <div class="flex items-center justify-between gap-3 px-4 py-2 border-b border-border text-xs text-txt-muted">
+                <span role="status" class="break-words min-w-0 max-h-24 overflow-auto" classList={{ "text-warning": !!index().indexError() }}>
+                  {index().indexing()
+                    ? `Indexing evidence… ${Math.round(index().indexProgress()?.percent ?? 0)}%`
+                    : index().indexError() || (index().stats()?.contentIndexedDocs
+                      ? `Files with indexed text or metadata: ${index().stats()?.contentIndexedDocs}`
+                      : "Search names now. Index contents to search inside supported files.")}
+                </span>
+                <button class="btn-sm whitespace-nowrap" disabled={index().indexing()}
+                  onClick={() => {
+                    search.updateFilter("searchContent", true);
+                    void index().indexAllDiscovered(true);
+                  }}>
+                  {index().stats()?.contentIndexedDocs ? "Refresh file contents" : "Index file contents"}
+                </button>
+              </div>
+            )}
+          </Show>
 
           {/* Filters */}
           <Show when={showFilters()}>
@@ -199,7 +225,7 @@ export function SearchPanel(props: SearchPanelProps) {
             </Show>
 
             {/* No results or empty states */}
-            <Show when={search.debouncedQuery() && !search.isSearching() && search.results().length === 0}>
+            <Show when={search.debouncedQuery() && !props.searchIndex?.indexing() && !search.isSearching() && search.results().length === 0}>
               <SearchEmptyStates
                 query={search.debouncedQuery()}
                 showFilters={showFilters()}

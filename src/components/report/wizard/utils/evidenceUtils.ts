@@ -9,7 +9,7 @@
  */
 
 import type { DiscoveredFile, ContainerInfo } from "../../../../types";
-import { getDirname, joinPath } from "../../../../utils/pathUtils";
+import { getDirname } from "../../../../utils/pathUtils";
 import type { EvidenceType } from "../../types";
 import type { EvidenceGroup } from "../types";
 
@@ -21,7 +21,7 @@ import type { EvidenceGroup } from "../types";
  * Groups multi-segment container files by base name.
  * 
  * Forensic containers like E01, L01, AD1 can span multiple segments:
- * - E01: file.E01, file.E02, ..., file.E99, file.Ex00, file.Ex01, ...
+ * - E01 and Ex01 each form a separate segment series.
  * - L01: file.L01, file.L02, ...
  * - AD1: file.ad1, file.ad2, ...
  * 
@@ -46,12 +46,14 @@ export function groupEvidenceFiles(files: DiscoveredFile[]): EvidenceGroup[] {
   for (const file of files) {
     let baseName: string | null = null;
     let segmentNum = 1;
+    let family = "";
     
     // Check if this is a segment file
     for (const pattern of segmentPatterns) {
       const match = file.filename.match(pattern);
       if (match) {
         baseName = match[1];
+        family = match[2].toLowerCase();
         segmentNum = parseInt(match[3], 10);
         break;
       }
@@ -62,9 +64,9 @@ export function groupEvidenceFiles(files: DiscoveredFile[]): EvidenceGroup[] {
       baseName = file.filename.replace(/\.[^.]+$/, "");
     }
     
-    // Create group key from path directory + base name
+    // A standalone disk.ad must not be folded into the disk.ad1 segment set.
     const pathDir = getDirname(file.path) || "";
-    const groupKey = joinPath(pathDir, baseName);
+    const groupKey = JSON.stringify([pathDir, family, family ? baseName : file.filename]);
     
     if (!groups.has(groupKey)) {
       groups.set(groupKey, {
@@ -90,7 +92,9 @@ export function groupEvidenceFiles(files: DiscoveredFile[]): EvidenceGroup[] {
   // Sort segments within each group and return
   return Array.from(groups.values()).map(group => ({
     ...group,
-    segments: group.segments.sort((a, b) => a.filename.localeCompare(b.filename)),
+    segmentCount: Math.max(group.segmentCount, group.primaryFile.segment_count ?? 0),
+    totalSize: group.primaryFile.total_segment_size ?? group.totalSize,
+    segments: group.segments.sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true })),
   }));
 }
 
@@ -105,6 +109,10 @@ export function detectEvidenceType(file: DiscoveredFile, _info?: ContainerInfo):
   const name = file.filename.toLowerCase();
   const type = file.container_type.toLowerCase();
   
+  if (name.includes("cloud") || name.includes("onedrive") || name.includes("gdrive")) return "CloudStorage";
+  // A logical archive supplies no information about the physical medium.
+  if (/^(zip|7z|rar|tar|gz|archive)$/i.test(type) || /\.(zip|7z|rar|tar|tgz|gz)$/i.test(name)) return "Other";
+
   // Mobile devices
   if (type.includes("ufed") || type.includes("cellebrite")) return "MobilePhone";
   if (name.includes("tablet") || name.includes("ipad")) return "Tablet";
@@ -112,10 +120,10 @@ export function detectEvidenceType(file: DiscoveredFile, _info?: ContainerInfo):
   // Removable storage
   if (name.includes("usb") || name.includes("thumb")) return "UsbDrive";
   if (name.includes("external")) return "ExternalDrive";
+  if (name.includes("ssd")) return "SSD";
   if (name.includes("sd") || name.includes("memory")) return "MemoryCard";
   
   // Fixed storage
-  if (name.includes("ssd")) return "SSD";
   if (name.includes("laptop")) return "Laptop";
   if (name.includes("computer") || name.includes("desktop")) return "Computer";
   
@@ -125,10 +133,8 @@ export function detectEvidenceType(file: DiscoveredFile, _info?: ContainerInfo):
   // Other media
   if (name.includes("dvd") || name.includes("cd") || name.includes("iso")) return "OpticalDisc";
   if (name.includes("pcap") || name.includes("network")) return "NetworkCapture";
-  if (name.includes("cloud") || name.includes("onedrive") || name.includes("gdrive")) return "CloudStorage";
   
-  // Default
-  return "HardDrive";
+  return "Other";
 }
 
 // =============================================================================
@@ -140,6 +146,7 @@ export function detectEvidenceType(file: DiscoveredFile, _info?: ContainerInfo):
  * For multi-segment containers, shows the base name with .X01 extension.
  */
 export function getDisplayName(group: EvidenceGroup): string {
+  if (/\.ad\d+$/i.test(group.primaryFile.filename)) return group.primaryFile.filename;
   if (group.segmentCount > 1) {
     // Remove segment extension to show clean base name
     const match = group.primaryFile.filename.match(/^(.+)\.(E|L|Ex|Lx|ad|s)\d{2,}$/i);
@@ -148,6 +155,15 @@ export function getDisplayName(group: EvidenceGroup): string {
     }
   }
   return group.primaryFile.filename;
+}
+
+/** Discovery may return only the first segment. Prefer the actual header inventory. */
+export function getSegmentLabel(group: EvidenceGroup, info?: ContainerInfo): string | undefined {
+  const expected = info?.ad1?.segment?.segment_number;
+  const missing = info?.ad1?.missing_segments?.length ?? 0;
+  if (expected && missing) return `${Math.max(0, expected - missing)} of ${expected} segments available`;
+  const count = info?.e01?.segment_count ?? info?.l01?.segment_count ?? expected ?? group.segmentCount;
+  return count > 1 ? `${count} segments` : undefined;
 }
 
 /**

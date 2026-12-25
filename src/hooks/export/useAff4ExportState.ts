@@ -101,7 +101,7 @@ export function useAff4ExportState(options: UseAff4ExportStateOptions) {
       compressionLevel: aff4Compression(),
       encrypted: false,
     };
-    dbSync.insertExport(exportRecord);
+    await dbSync.insertExport(exportRecord);
 
     const acqRecord = startAcquisitionRecord({
       acquisitionType: "archive",
@@ -135,29 +135,31 @@ export function useAff4ExportState(options: UseAff4ExportStateOptions) {
             bytesProcessed: progress.bytesProcessed,
             bytesTotal: progress.totalBytes,
             percent: progress.percent,
-            currentFile: progress.currentFile || undefined,
+            currentFile: progress.currentFile || progress.phase,
             filesProcessed: progress.filesProcessed,
             totalFiles: progress.totalFiles,
           }),
         );
       });
 
+      if (result.verified !== true) throw new Error("AFF4 readback was not confirmed.");
       const sizeStr = formatBytes(result.containerBytes);
 
       // Complete activity
       options.onActivityUpdate?.(activity.id, completeActivity(activity));
 
       // Update DB
-      dbSync.updateExport({
+      await dbSync.updateExport({
         ...exportRecord,
         status: "completed",
+        optionsJson: JSON.stringify({ ...JSON.parse(exportRecord.optionsJson ?? "{}"), verifyResult: "verified" }),
         completedAt: new Date().toISOString(),
         totalFiles: result.fileCount,
         totalBytes: result.totalBytes,
       });
 
       toast.success(
-        "AFF4 Container Created",
+        "AFF4 Container Created and Verified",
         `${imageName}.aff4 — ${sizeStr}, ${result.fileCount} files, ratio ${result.compressionRatio.toFixed(1)}%`,
       );
 
@@ -184,7 +186,7 @@ export function useAff4ExportState(options: UseAff4ExportStateOptions) {
         startedAt: new Date(startTime).toISOString(),
         completedAt: new Date().toISOString(),
         durationMs: result.durationMs,
-        verifyResult: "skipped" as const,
+        verifyResult: "verified",
         collectionId: acqRecord.collectionId,
         itemId: acqRecord.itemId,
         hostname: options.systemStats?.hostname,
@@ -206,7 +208,7 @@ export function useAff4ExportState(options: UseAff4ExportStateOptions) {
         failActivity(activity, isCancelled ? "AFF4 export cancelled" : msg),
       );
 
-      dbSync.updateExport({
+      await dbSync.updateExport({
         ...exportRecord,
         status: isCancelled ? "cancelled" : "failed",
         completedAt: new Date().toISOString(),

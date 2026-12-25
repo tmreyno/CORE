@@ -29,8 +29,13 @@ impl ChunkCache {
     pub fn get(&mut self, chunk_index: usize) -> Option<Arc<Vec<u8>>> {
         if let Some(data) = self.cache.get(&chunk_index) {
             // Move to front of LRU
-            self.lru_queue.retain(|&x| x != chunk_index);
-            self.lru_queue.push_front(chunk_index);
+            // Adjacent directory reads usually hit the same chunk.
+            if self.lru_queue.front() != Some(&chunk_index) {
+                if let Some(pos) = self.lru_queue.iter().position(|&x| x == chunk_index) {
+                    self.lru_queue.remove(pos);
+                }
+                self.lru_queue.push_front(chunk_index);
+            }
             return Some(Arc::clone(data)); // Cheap Arc clone, not data clone
         }
         None

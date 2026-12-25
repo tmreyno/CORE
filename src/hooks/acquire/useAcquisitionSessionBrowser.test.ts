@@ -61,7 +61,11 @@ describe("useAcquisitionSession browser runtime guards", () => {
         systemManufacturer: "",
         drives: [],
       },
-      acquisitions: [],
+      acquisitions: [{
+        id: "unfinished", type: "e01", status: "in_progress", verified: true,
+        outputPath: "test", sources: ["src"], format: "e01", totalBytes: 10,
+        compressed: false, startedAt: "2026-07-04T00:00:00.000Z",
+      }],
       collections: [],
       activity: [],
     };
@@ -70,6 +74,9 @@ describe("useAcquisitionSession browser runtime guards", () => {
 
     expect(manager.hasSession()).toBe(true);
     expect(manager.projectName()).toBe("Loaded Case");
+    expect(manager.session()?.acquisitions[0]).toMatchObject({
+      status: "failed", verified: false, error: expect.stringContaining("Interrupted"),
+    });
     expect(manager.sessionPath()).toBe("1827-1001.acquisition.json");
     expect(mockInvoke).not.toHaveBeenCalled();
     dispose();

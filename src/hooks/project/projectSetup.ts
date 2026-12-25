@@ -374,7 +374,7 @@ export async function handleProjectSetupComplete(
   // Start background hash loading AFTER project setup is fully complete.
   // This prevents IPC contention between logical_info_fast calls and
   // saveProject/project_db_open during the "Setting up project..." phase.
-  if (!(locations.loadedStoredHashes && locations.loadedStoredHashes.size > 0)) {
+  if (locations.loadStoredHashes !== false && !locations.loadedStoredHashes) {
     fileManager.loadStoredHashesInBackground();
   }
 }

@@ -48,3 +48,35 @@ describe("CenterPaneComponent", () => {
     dispose();
   });
 });
+
+describe("Project workspace", () => {
+  const files = Array.from({ length: 7 }, (_, i) => ({
+    path: `/case/Device${i}/image.ad1`, filename: "image.ad1", size: 1024, container_type: "ad1",
+  }));
+
+  it("filters across all files and opens the matching path even with duplicate names", () => {
+    const onSelect = vi.fn();
+    const onSaved = vi.fn();
+    const { container, dispose } = renderComponent(() => (
+      <CenterPaneComponent
+        tabs={() => []} activeTabId={() => null} onTabSelect={vi.fn()} onTabClose={vi.fn()}
+        onTabsChange={vi.fn()} viewMode={() => "info"} onViewModeChange={vi.fn()}
+        projectName={() => "Example"} evidenceCount={() => files.length}
+        projectActions={{
+          files: () => files, busy: () => false, scanDir: () => "/case",
+          onSelect, onBrowse: vi.fn(), onSaved,
+        }}
+      ><div /></CenterPaneComponent>
+    ));
+    expect(container.textContent).toContain("Showing 5 of 7");
+    expect(container.textContent).not.toContain("Activity timeline");
+    const input = container.querySelector("input")!;
+    input.value = "device6";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    container.querySelector<HTMLButtonElement>("button[title]")!.click();
+    expect(onSelect).toHaveBeenCalledWith(files[6]);
+    Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Bookmarks"))!.click();
+    expect(onSaved).toHaveBeenCalledOnce();
+    dispose();
+  });
+});

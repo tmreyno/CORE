@@ -27,8 +27,7 @@ export function getHashState(props: {
   if (hash?.verified === false) return "failed";
   if (hash) return "computed";
 
-  // Check for verified matches even without current fileHash
-  if (hasVerifiedMatch(containerInfo, hashHistory)) return "verified";
+  // History describes earlier attempts. Only a current result can be verified.
 
   const storedCount = getStoredHashCount(containerInfo);
   if (storedCount > 0) return "stored";

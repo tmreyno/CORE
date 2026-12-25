@@ -23,7 +23,7 @@
  * - Escape: Close modals
  */
 
-import { type Accessor, type Setter, createEffect } from "solid-js";
+import { type Accessor, type Setter, createEffect, on } from "solid-js";
 import { useKeyDownEvent } from "@solid-primitives/keyboard";
 import { announce } from "../utils/accessibility";
 import { logError } from "../utils/telemetry";
@@ -84,6 +84,8 @@ export interface KeyboardHandlerDeps {
   };
   
   // Build save options function
+  onSave?: () => void;
+  onSaveAs?: () => void;
   buildSaveOptions: () => BuildProjectOptions | null;
   
   // Acquire edition view switching (optional — only wired in Acquire edition)
@@ -241,6 +243,15 @@ export function useKeyboardHandler(deps: KeyboardHandlerDeps) {
       return;
     }
     
+    if (meta && key === "s") {
+      const save = e.shiftKey ? deps.onSaveAs : deps.onSave;
+      if (save) {
+        e.preventDefault();
+        if (!e.repeat) save();
+        return;
+      }
+    }
+
     // Cmd+S: Save (update existing project) or Save As (if no project)
     if (meta && key === "s" && !e.shiftKey) {
       e.preventDefault();
@@ -324,11 +335,8 @@ export function useKeyboardHandler(deps: KeyboardHandlerDeps) {
     }
   };
   
-  // Run the handler reactively when keyboard events change
-  // IMPORTANT: Must be wrapped in createEffect to react to event() changes
-  createEffect(() => {
-    handleKeyEvent();
-  });
+  // Reads inside a command must never replay the last keystroke.
+  createEffect(on(event, handleKeyEvent));
 
   log.debug(`Keyboard handler initialized (acquire=${!!deps.isAcquireEdition?.()})`);
 

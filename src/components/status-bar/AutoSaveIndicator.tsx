@@ -15,6 +15,7 @@ interface AutoSaveIndicatorProps {
   status: AutoSaveStatus;
   enabled: boolean;
   lastSave?: Date | null;
+  onSave?: () => void;
   onToggle?: () => void;
 }
 
@@ -54,11 +55,16 @@ export function AutoSaveIndicator(props: AutoSaveIndicatorProps) {
     }
   };
 
+  const needsSave = () => props.status === "modified" || props.status === "error";
+
   const getTooltip = () => {
     const lines: string[] = [];
     lines.push(props.enabled ? "Autosave enabled" : "Autosave disabled");
     if (props.lastSave) lines.push(`Last saved: ${props.lastSave.toLocaleString()}`);
-    if (props.status === "modified") lines.push("Click to save now");
+    if (needsSave() && props.onSave) lines.push("Click to save now");
+    else if (!needsSave() && props.status !== "saving" && props.onToggle) {
+      lines.push(props.enabled ? "Click to disable autosave" : "Click to enable autosave");
+    }
     return lines.join("\n");
   };
 
@@ -69,7 +75,8 @@ export function AutoSaveIndicator(props: AutoSaveIndicatorProps) {
         props.status === "error" ? "bg-error/10 hover:bg-error/20" :
         "hover:bg-bg-hover"
       }`}
-      onClick={props.onToggle}
+      disabled={props.status === "saving" || (needsSave() ? !props.onSave : !props.onToggle)}
+      onClick={() => needsSave() ? props.onSave?.() : props.onToggle?.()}
       title={getTooltip()}
     >
       {getStatusIcon()}

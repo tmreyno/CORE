@@ -58,7 +58,7 @@ describe("getHashState", () => {
     ).toBe("computed");
   });
 
-  it("returns 'verified' when stored match in history", () => {
+  it("keeps historical matches separate from current verification", () => {
     expect(
       getHashState({
         containerInfo: {
@@ -66,7 +66,7 @@ describe("getHashState", () => {
         } as any,
         hashHistory: [{ algorithm: "md5", hash: "abc" }] as HashHistoryEntry[],
       })
-    ).toBe("verified");
+    ).toBe("stored");
   });
 
   it("returns 'stored' when stored hashes exist without match", () => {

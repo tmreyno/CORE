@@ -254,18 +254,31 @@ export function useHashComputation(deps: UseHashComputationDeps) {
    *
    * Used by both hashSingleFile and the batch event handler.
    */
+  const readReferenceInfo = async (file: DiscoveredFile) => {
+    const cached = fileInfoMap().get(file.path);
+    if (!isTauri || !/\.(?:[el]x?01|ad1)$/i.test(file.filename) ||
+        collectStoredHashes(file.path, cached).length) return cached;
+    try {
+      return await invoke<ContainerInfo>("logical_info_fast", { inputPath: file.path });
+    } catch (error) {
+      log.warn("Could not read reference hashes", error);
+      return cached;
+    }
+  };
+
   const handleHashCompleted = (
     filePath: string,
     hash: string,
     algorithm: string,
     file: DiscoveredFile | undefined,
+    referenceInfo?: ContainerInfo,
   ): {
     computedAt: string;
     verified: boolean | null;
     verifiedAgainst: string | undefined;
     comparisonSource: "stored" | "history" | undefined;
   } => {
-    const info = fileInfoMap().get(filePath);
+    const info = referenceInfo ?? fileInfoMap().get(filePath);
     const storedHashes = collectStoredHashes(filePath, info);
     const history = hashHistory().get(filePath) ?? [];
     const computedAt = new Date().toISOString();
@@ -283,7 +296,11 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     });
     setFileHashMap(hashMap);
 
-    updateFileStatus(filePath, "hashed", 100);
+    if (verified === false) {
+      updateFileStatus(filePath, "error", 100, "Hash mismatch");
+    } else {
+      updateFileStatus(filePath, "hashed", 100);
+    }
 
     if (file) {
       recordHashToHistory(file, algorithm, hash, {
@@ -312,6 +329,13 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     };
   };
 
+  // A previous successful run remains in history, but cannot represent a new attempt.
+  const clearCurrentHashes = (paths: Iterable<string>) => {
+    const next = new Map(fileHashMap());
+    for (const path of paths) next.delete(path);
+    setFileHashMap(next);
+  };
+
   // ── hashSingleFile ────────────────────────────────────────────────────
 
   const hashSingleFile = async (file: DiscoveredFile): Promise<string | undefined> => {
@@ -337,6 +361,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
     const algorithm = selectedHashAlgorithm();
     log.debug(`Starting hash with algorithm=${algorithm}`);
+    clearCurrentHashes([file.path]);
     updateFileStatus(file.path, "hashing", 0);
 
     // Listen for progress events
@@ -364,11 +389,13 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         hash,
         algorithm.toUpperCase(),
         file,
+        await readReferenceInfo(file),
       );
       console.warn(`[HASH-DIAG] handleHashCompleted done: verified=${verified}, verifiedAgainst=${verifiedAgainst}, comparisonSource=${comparisonSource}`);
 
       log.debug(`Hash complete: ${algorithm}=${hash.substring(0, 16)}... verified=${verified}`);
-      setOk(
+      const report = verified === false ? setError : setOk;
+      report(
         `Hash computed: ${algorithm.toUpperCase()} ${hash.substring(0, 16)}…${
           verified === true
             ? " ✓ Verified"
@@ -556,6 +583,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       { id: batchId, totalFiles: files.length, completedFiles: 0, percent: 0, paused: false, done: false },
     ]);
 
+    const batchPaths = new Set(files.map((file) => file.path));
+    clearCurrentHashes(batchPaths);
     // Set all selected files to hashing status immediately
     files.forEach((f) => updateFileStatus(f.path, "hashing", 0));
     setWorking(`# Hashing 0/${files.length} files...`);
@@ -589,15 +618,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       });
     }
 
-    // NOTE: We intentionally do NOT fire parallel loadFileInfo calls here.
-    // Each loadFileInfo invokes "logical_info" which opens and parses the full
-    // container (E01 segment discovery, header parsing, etc.). Firing 14 of
-    // these in parallel saturates Tauri's thread pool and USB I/O, blocking
-    // batch_hash from starting for minutes. Container info is loaded on-demand
-    // when users click files, or can be loaded after hashing completes.
-    // The stored-hash verification in handleHashCompleted uses whatever info
-    // is already cached in fileInfoMap() — if not cached, verification is
-    // deferred (hash is recorded as "no stored hash" rather than blocking).
+    // Read lightweight headers only, with bounded concurrency for external drives.
+    const references = new Map<string, ContainerInfo>();
 
     // Track completed files for immediate UI updates
     let completedCount = 0;
@@ -674,6 +696,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         error,
       } = e.payload;
 
+      if (!batchPaths.has(path) || terminatedFiles.has(path)) return;
+      if (status === "completed" || status === "error") pendingProgress.delete(path);
       if (status === "progress" || status === "started") {
         // Buffer progress events for batched UI update
         pendingProgress.set(path, { percent, chunksProcessed, chunksTotal });
@@ -685,7 +709,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         console.warn(`[HASH-DIAG] batch completed: path=${path}, hash=${hash.substring(0, 16)}..., algo=${algorithm}, fileFound=${!!file}, container_type=${file?.container_type}`);
 
         // Use shared completion handler (verify + audit)
-        const { computedAt, verified, verifiedAgainst, comparisonSource } = handleHashCompleted(path, hash, algorithm, file);
+        const { computedAt, verified, verifiedAgainst, comparisonSource } = handleHashCompleted(path, hash, algorithm, file, references.get(path));
 
         void persistHashToDb(
           path,
@@ -746,43 +770,50 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       const hasCustomOverrides = Object.values(concurrencyOverrides).some((v) => v > 0);
 
       console.warn(`[HASH-DIAG] invoking batch_hash with ${files.length} files:`, files.map(f => ({ path: f.path, ct: f.container_type })));
-      await invoke<{ path: string; algorithm: string; hash?: string; error?: string; driveKind?: string }[]>("batch_hash", {
+      for (let i = 0; i < files.length; i += 4) {
+        await Promise.all(files.slice(i, i + 4).map(async file => {
+          const info = await readReferenceInfo(file);
+          if (info) references.set(file.path, info);
+        }));
+      }
+      const results = await invoke<{ path: string; algorithm: string; hash?: string; error?: string; driveKind?: string }[]>("batch_hash", {
         files: files.map((f) => ({ path: f.path, containerType: f.container_type })),
         algorithm: selectedHashAlgorithm(),
         concurrencyOverrides: hasCustomOverrides ? concurrencyOverrides : null,
       });
       console.warn(`[HASH-DIAG] batch_hash invoke returned, terminatedFiles: ${terminatedFiles.size}/${files.length}`);
 
-      // Count results from current state (already updated via events)
+      // Require agreement between this invocation and the completion event.
+      const returned = new Map(results.map((result) => [result.path, result]));
       const hashMap = fileHashMap();
       let completed = 0;
       let verifiedCountFinal = 0;
       let failedCountFinal = 0;
+      const failures: string[] = [];
       let noStoredCount = 0;
       let repeatMatchCountFinal = 0;
-
-      // Safety net: mark any files that never received a terminal event
-      // as errors. This handles spawn_blocking panics, JoinErrors, and
-      // any other backend failure that didn't emit an event.
+      const invalid = new Set<string>();
       for (const file of files) {
-        if (!terminatedFiles.has(file.path)) {
-          log.warn(`File never completed/errored: ${file.path} — marking as error`);
-          updateFileStatus(file.path, "error", 0, "Hash operation did not complete");
-          failedCountFinal++;
-          completed++;
-        }
-      }
-
-      for (const file of files) {
+        const result = returned.get(file.path);
         const hash = hashMap.get(file.path);
-        if (hash) {
-          completed++;
-          if (hash.verified === true) verifiedCountFinal++;
-          else if (hash.verified === false) failedCountFinal++;
-          else if (hash.comparisonSource === "history") repeatMatchCountFinal++;
-          else noStoredCount++;
+        if (!terminatedFiles.has(file.path) || result?.error || !result?.hash || !hash ||
+            result.hash !== hash.hash || result.algorithm !== hash.algorithm) {
+          invalid.add(file.path);
+          failures.push(`${file.filename} — ${result?.error || "Hash operation did not complete"}`);
+          updateFileStatus(file.path, "error", 0, result?.error || "Hash operation did not complete");
+          failedCountFinal++;
+          continue;
         }
+        completed++;
+        if (hash.verified === true) verifiedCountFinal++;
+        else if (hash.verified === false) {
+          failedCountFinal++;
+          failures.push(`${file.filename} — ${hash.algorithm} mismatch`);
+        }
+        else if (hash.comparisonSource === "history") repeatMatchCountFinal++;
+        else noStoredCount++;
       }
+      if (invalid.size) clearCurrentHashes(invalid);
 
       let statusMsg = `Hashed ${completed}/${files.length} files`;
       if (verifiedCountFinal > 0 || failedCountFinal > 0 || repeatMatchCountFinal > 0) {
@@ -795,23 +826,24 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       }
 
       if (failedCountFinal > 0) {
-        setError(statusMsg);
+        setError([statusMsg, ...failures.slice(0, 3)].join(" • "));
       } else {
         setOk(statusMsg);
       }
     } catch (err) {
+      clearCurrentHashes(batchPaths);
       setError(normalizeError(err));
       files.forEach((f) => updateFileStatus(f.path, "error", 0, normalizeError(err)));
     } finally {
       hashingInProgress = false;
       unlisten();
       unlistenDrive();
-      // Flush any remaining buffered progress events
+      // Late progress must not overwrite a terminal error.
+      pendingProgress.clear();
       if (progressFlushTimer) {
         clearTimeout(progressFlushTimer);
         progressFlushTimer = null;
       }
-      flushProgress();
       // Remove completed batch after a short delay so the user sees 100%
       updateBatch(batchId, { done: true, percent: 100, completedFiles: files.length });
       setTimeout(() => removeBatch(batchId), 3000);

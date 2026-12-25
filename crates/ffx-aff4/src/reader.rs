@@ -244,6 +244,21 @@ impl<R: Read + Seek> Aff4Reader<R> {
             .ok_or_else(|| Aff4Error::StreamNotFound(stream_urn.to_string()))?
             .clone();
 
+        if let Some(name) = self.zip_segment_name(&stream_info)? {
+            let len = bounded_aff4_stream_read_len(offset, buf.len(), stream_info.size)?;
+            let bytes = read_zip_member_range(
+                &mut self.archive,
+                &name,
+                offset,
+                u32::try_from(len).map_err(|_| {
+                    Aff4Error::InvalidContainer("ZIP segment range too large".into())
+                })?,
+            )?
+            .ok_or(Aff4Error::MissingMember(name))?;
+            buf[..len].copy_from_slice(&bytes);
+            return Ok(len);
+        }
+
         let to_read = bounded_aff4_stream_read_len(offset, buf.len(), stream_info.size)?;
         if to_read == 0 {
             return Ok(0);
@@ -258,6 +273,29 @@ impl<R: Read + Seek> Aff4Reader<R> {
         self.read_direct(stream_urn, &stream_info, offset, &mut buf[..to_read])
     }
 
+    // CORE stores small logical files directly in ZIP, including empty files.
+    fn zip_segment_name(&mut self, stream: &Aff4StreamInfo) -> Aff4Result<Option<String>> {
+        if !self
+            .rdf
+            .get(&stream.urn, rdf_predicates::RDF_TYPE)
+            .is_some_and(|types| types.iter().any(|t| t == rdf_types::ZIP_SEGMENT))
+        {
+            return Ok(None);
+        }
+        let mut name = uri::urn_to_zip_path(&stream.urn, &self.volume_urn);
+        if self.archive.index_for_name(&name).is_none() {
+            name.insert(0, '/');
+        }
+        let member = self.archive.by_name(&name).map_err(Aff4Error::Zip)?;
+        if member.size() != stream.size {
+            return Err(Aff4Error::InvalidContainer(format!(
+                "ZIP size mismatch for {}",
+                stream.urn
+            )));
+        }
+        Ok(Some(name))
+    }
+
     /// Read data through the map (resolves virtual → physical → bevy → chunk).
     fn read_via_map(
         &mut self,
@@ -270,16 +308,30 @@ impl<R: Read + Seek> Aff4Reader<R> {
         let mut current_offset = offset;
 
         while total_read < buf.len() {
-            let Some((_target_urn, target_offset, available)) = map.resolve(current_offset) else {
+            let Some((target_urn, target_offset, available)) = map.resolve(current_offset) else {
                 break;
             };
 
             let remaining_in_buf = buf.len() - total_read;
             let to_read_from_target = clamp_read_len(remaining_in_buf, available);
 
-            // Read from the target stream (bevy) — use the image URN (stream_info.urn)
-            // for bevy path lookup, not the map's target_urn (which is a bevy URN
-            // like aff4://uuid/00000000 and would produce double-nested paths).
+            // A CORE bevy target stores an offset local to that bevy. Convert
+            // it to the global stream offset expected by read_from_bevy.
+            let target_offset = if let Some(index) = target_urn
+                .strip_prefix(&stream_info.urn)
+                .and_then(|suffix| suffix.strip_prefix('/'))
+                .filter(|suffix| suffix.len() == 8)
+                .and_then(|suffix| u32::from_str_radix(suffix, 16).ok())
+            {
+                let (chunk, per_bevy) = validate_stream_layout(&stream_info.urn, stream_info)?;
+                u64::from(index)
+                    .checked_mul(per_bevy)
+                    .and_then(|n| n.checked_mul(chunk))
+                    .and_then(|base| base.checked_add(target_offset))
+                    .ok_or_else(|| Aff4Error::InvalidMapEntry("Bevy offset overflow".into()))?
+            } else {
+                target_offset
+            };
             let n = self.read_from_bevy(
                 &stream_info.urn,
                 stream_info,
@@ -319,6 +371,11 @@ impl<R: Read + Seek> Aff4Reader<R> {
     ) -> Aff4Result<usize> {
         let (chunk_size, chunks_per_segment) = validate_stream_layout(stream_urn, stream_info)?;
 
+        let available_in_stream = stream_info.size.checked_sub(offset).ok_or_else(|| {
+            Aff4Error::InvalidContainer(format!(
+                "Stream {stream_urn} read offset exceeds stream size"
+            ))
+        })?;
         // Determine which bevy and chunk
         let global_chunk_index = offset / chunk_size;
         let bevy_index = u32::try_from(global_chunk_index / chunks_per_segment).map_err(|_| {
@@ -337,7 +394,14 @@ impl<R: Read + Seek> Aff4Reader<R> {
         let offset_in_chunk = (offset % chunk_size) as usize;
 
         // Load bevy index
-        let index_path = uri::bevy_index_path(stream_urn, &self.volume_urn, bevy_index);
+        let mut index_path = uri::bevy_index_path(stream_urn, &self.volume_urn, bevy_index);
+        // Some logical acquisitions store Windows ZIP names and raw LZ4
+        // blocks. Keep the data and index in the same naming convention.
+        let windows_names = self.archive.index_for_name(&index_path).is_none();
+        if windows_names {
+            index_path = index_path.replace('/', "\\");
+        }
+        let data_path = index_path.trim_end_matches(".index").to_owned();
         let entries = if let Some(cached) = self.bevy_indexes.get(&index_path) {
             cached.clone()
         } else {
@@ -349,7 +413,6 @@ impl<R: Read + Seek> Aff4Reader<R> {
         };
 
         // Read only the compressed chunk bytes from the bevy ZIP member.
-        let data_path = uri::bevy_data_path(stream_urn, &self.volume_urn, bevy_index);
         let entry = required_bevy_index_entry(&entries, chunk_in_bevy, stream_urn, bevy_index)?;
         let compressed =
             read_zip_member_range(&mut self.archive, &data_path, entry.offset, entry.length)?
@@ -359,19 +422,36 @@ impl<R: Read + Seek> Aff4Reader<R> {
             || (entry.length as u64 >= chunk_size
                 && stream_info.compression == Aff4Compression::Stored);
 
-        let decompressed = crate::compression::decompress_chunk(
-            &compressed,
-            stream_info.compression,
-            is_stored || stream_info.compression == Aff4Compression::Stored,
-        )?;
+        let decompressed = if windows_names && stream_info.compression == Aff4Compression::Lz4 {
+            let expected = chunk_size.min(available_in_stream + offset_in_chunk as u64) as usize;
+            if compressed.len() == expected {
+                compressed
+            } else {
+                if compressed.len() > expected || expected > 16 * 1024 * 1024 {
+                    return Err(Aff4Error::InvalidContainer(
+                        "Invalid logical LZ4 chunk size".into(),
+                    ));
+                }
+                let block = lz4_flex::block::decompress(&compressed, expected).map_err(|e| {
+                    Aff4Error::InvalidContainer(format!("Invalid logical LZ4 block: {e}"))
+                })?;
+                if block.len() != expected {
+                    return Err(Aff4Error::InvalidContainer(
+                        "Short logical LZ4 block".into(),
+                    ));
+                }
+                block
+            }
+        } else {
+            crate::compression::decompress_chunk(
+                &compressed,
+                stream_info.compression,
+                is_stored || stream_info.compression == Aff4Compression::Stored,
+            )?
+        };
 
         // Copy the requested portion. A short decompressed chunk is corruption,
         // not a normal short read; callers should only see short reads at EOF.
-        let available_in_stream = stream_info.size.checked_sub(offset).ok_or_else(|| {
-            Aff4Error::InvalidContainer(format!(
-                "Stream {stream_urn} read offset exceeds stream size"
-            ))
-        })?;
         let available_in_chunk = chunk_size - (offset % chunk_size);
         let expected_to_copy =
             clamp_read_len(buf.len(), available_in_stream.min(available_in_chunk));
@@ -400,7 +480,10 @@ impl<R: Read + Seek> Aff4Reader<R> {
             .ok_or_else(|| Aff4Error::StreamNotFound(stream_urn.to_string()))?
             .clone();
 
+        // Even a zero-length logical stream must have a backing member.
+        self.zip_segment_name(&stream_info)?;
         let size = stream_info.size;
+        validate_stream_layout(stream_urn, &stream_info)?;
         let chunk_size = stream_info.chunk_size as usize;
 
         // Determine which hash algorithms to verify
@@ -411,7 +494,7 @@ impl<R: Read + Seek> Aff4Reader<R> {
         let mut chunks_verified: u64 = 0;
         let chunk_errors: u64 = 0;
 
-        let mut buf = vec![0u8; chunk_size];
+        let mut buf = vec![0u8; chunk_size.min(1024 * 1024)];
 
         // Emit: Verifying
         emit_progress(&mut progress_fn, Aff4Phase::Verifying, 0, size, "", 0, 0);
@@ -423,8 +506,7 @@ impl<R: Read + Seek> Aff4Reader<R> {
                 }
             }
 
-            let remaining = (size - bytes_verified) as usize;
-            let to_read = std::cmp::min(remaining, chunk_size);
+            let to_read = (size - bytes_verified).min(buf.len() as u64) as usize;
             let read_buf = &mut buf[..to_read];
 
             let n = self.read_at(stream_urn, bytes_verified, read_buf)?;
@@ -436,7 +518,9 @@ impl<R: Read + Seek> Aff4Reader<R> {
 
             linear_hasher.update(&read_buf[..n]);
             bytes_verified += n as u64;
-            chunks_verified += 1;
+            if bytes_verified.is_multiple_of(chunk_size as u64) || bytes_verified == size {
+                chunks_verified += 1;
+            }
 
             // Emit progress every 64 chunks
             if chunks_verified.is_multiple_of(64) || bytes_verified >= size {
@@ -463,7 +547,7 @@ impl<R: Read + Seek> Aff4Reader<R> {
                 algorithm: *algo,
                 expected: expected.clone(),
                 actual: actual.clone(),
-                passed: *expected == actual,
+                passed: expected.eq_ignore_ascii_case(&actual),
             });
         }
 
@@ -473,6 +557,11 @@ impl<R: Read + Seek> Aff4Reader<R> {
             .filter(|check| !check.passed)
             .count() as u64;
         let chunk_errors = chunk_errors + block_map_errors;
+        if linear_checks.is_empty() && block_map_checks.is_empty() {
+            return Err(Aff4Error::InvalidContainer(
+                "No stored hashes available for verification".into(),
+            ));
+        }
         let passed = linear_checks.iter().all(|c| c.passed)
             && block_map_checks.iter().all(|c| c.passed)
             && chunk_errors == 0;
@@ -484,6 +573,37 @@ impl<R: Read + Seek> Aff4Reader<R> {
             chunks_verified,
             chunk_errors,
         })
+    }
+
+    /// Compare a reopened stream against the original in-memory acquisition
+    /// record before accepting any of the container's stored digests.
+    pub(crate) fn verify_written_stream(
+        &mut self,
+        urn: &str,
+        size: u64,
+        hashes: &HashMap<Aff4HashAlgorithm, String>,
+        cancel: Option<&AtomicBool>,
+    ) -> Aff4Result<()> {
+        let stream = self
+            .streams
+            .iter()
+            .find(|s| s.urn == urn)
+            .ok_or_else(|| Aff4Error::StreamNotFound(urn.into()))?;
+        if hashes.is_empty() || stream.size != size || &stream.hashes != hashes {
+            return Err(Aff4Error::InvalidContainer(format!(
+                "Reopened stream size or hashes differ from source for {urn}"
+            )));
+        }
+        let result = self.verify(urn, cancel, None)?;
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(Aff4Error::Cancelled);
+        }
+        if !result.passed || result.linear_checks.len() != hashes.len() {
+            return Err(Aff4Error::InvalidContainer(format!(
+                "Post-write verification failed for {urn}"
+            )));
+        }
+        Ok(())
     }
 
     /// List all ZIP members in the container.
@@ -529,7 +649,7 @@ impl<R: Read + Seek> Aff4Reader<R> {
                 algorithm: *algorithm,
                 expected: expected.clone(),
                 actual: actual.clone(),
-                passed: *expected == actual,
+                passed: expected.eq_ignore_ascii_case(&actual),
             });
         }
 
@@ -539,7 +659,7 @@ impl<R: Read + Seek> Aff4Reader<R> {
                 algorithm: *algorithm,
                 expected: expected.clone(),
                 actual: actual.clone(),
-                passed: *expected == actual,
+                passed: expected.eq_ignore_ascii_case(&actual),
             });
         }
 
@@ -555,7 +675,7 @@ impl<R: Read + Seek> Aff4Reader<R> {
                 algorithm: *algorithm,
                 expected: expected.clone(),
                 actual: actual.clone(),
-                passed: *expected == actual,
+                passed: expected.eq_ignore_ascii_case(&actual),
             });
         }
 
@@ -636,6 +756,17 @@ fn discover_streams(rdf: &RdfGraph) -> Vec<Aff4StreamInfo> {
 
     for type_uri in &image_types {
         for subject in rdf.subjects_with_type(type_uri) {
+            // A logical directory may also be typed as Image.
+            if rdf
+                .get(&subject, rdf_predicates::RDF_TYPE)
+                .is_some_and(|types| {
+                    types
+                        .iter()
+                        .any(|t| t == rdf_types::FOLDER_IMAGE || t == rdf_types::FOLDER)
+                })
+            {
+                continue;
+            }
             // Skip if already discovered
             if streams.iter().any(|s: &Aff4StreamInfo| s.urn == subject) {
                 continue;
@@ -1132,6 +1263,63 @@ mod tests {
         let mut archive = zip::ZipArchive::new(zip_bytes).unwrap();
         let err = read_zip_member_text(&mut archive, "information.turtle", 4).unwrap_err();
         assert!(matches!(err, Aff4Error::InvalidContainer(_)));
+    }
+
+    #[test]
+    fn verify_logical_windows_members_with_raw_lz4_and_stored_tail() {
+        let source = [vec![0x55; 32768], b"tail".to_vec()].concat();
+        let compressed = lz4_flex::block::compress(&source[..32768]);
+        let size = compressed.len() as u32;
+        let mut index = Vec::new();
+        for (offset, len) in [(0u64, size), (u64::from(size), 4)] {
+            index.extend(offset.to_le_bytes());
+            index.extend(len.to_le_bytes());
+        }
+        let turtle = format!(
+            r#"@prefix aff4: <http://aff4.org/Schema#>.
+@prefix : <aff4://volume/>.
+:folder a aff4:FolderImage,
+    aff4:Image.
+<aff4://volume/folder/file> aff4:chunkSize 32768 ;
+    aff4:chunksInSegment 2048 ;
+    aff4:compressionMethod <https://code.google.com/p/lz4/>;
+    aff4:hash "{}"^^aff4:MD5,
+        "{}"^^aff4:SHA1;
+    aff4:size 32772 ;
+    a aff4:FileImage,
+        aff4:Image,
+        aff4:ImageStream.
+"#,
+            hash_hex(&source, Aff4HashAlgorithm::Md5),
+            hash_hex(&source, Aff4HashAlgorithm::Sha1)
+        );
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in [
+            (CONTAINER_DESCRIPTION, b"aff4://volume/".to_vec()),
+            (VERSION_TXT, b"major=1\nminor=1\n".to_vec()),
+            (INFORMATION_TURTLE, turtle.into_bytes()),
+            (r"folder\file\00000000.index", index),
+            (
+                r"folder\file\00000000",
+                [compressed, b"tail".to_vec()].concat(),
+            ),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&data).unwrap();
+        }
+        let mut reader = Aff4Reader::from_reader(zip.finish().unwrap()).unwrap();
+        assert_eq!(reader.streams().len(), 1);
+        let urn = "aff4://volume/folder/file";
+        let result = reader.verify(urn, None, None).unwrap();
+        assert_eq!(result.linear_checks.len(), 2);
+        assert!(result.passed);
+        reader.streams[0]
+            .hashes
+            .insert(Aff4HashAlgorithm::Md5, "00".repeat(16));
+        assert!(!reader.verify(urn, None, None).unwrap().passed);
+        reader.streams[0].hashes.clear();
+        assert!(reader.verify(urn, None, None).is_err());
     }
 
     #[test]
