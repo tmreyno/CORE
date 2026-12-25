@@ -143,11 +143,9 @@ fn main() {
 
 /// Link transitive system dependencies based on TARGET (not host).
 fn link_system_deps_for_target(target: &str) {
-    if target.contains("apple") {
+    if target.contains("apple") || target.contains("linux") {
         println!("cargo:rustc-link-lib=z");
         println!("cargo:rustc-link-lib=bz2");
-    } else if target.contains("linux") {
-        println!("cargo:rustc-link-lib=z");
     } else if target.contains("windows") {
         println!("cargo:rustc-link-lib=zlib");
         println!("cargo:rustc-link-lib=bz2");
@@ -167,12 +165,7 @@ fn link_system_deps_prebuilt(prebuilt_dir: &std::path::Path, target: &str) {
         }
         println!("cargo:rustc-link-lib=ws2_32");
         println!("cargo:rustc-link-lib=advapi32");
-    } else if target.contains("apple") {
-        // macOS prebuilt — link system zlib + bzip2
-        println!("cargo:rustc-link-lib=z");
-        println!("cargo:rustc-link-lib=bz2");
-    } else if target.contains("linux") {
-        // Linux prebuilt — link system zlib
-        println!("cargo:rustc-link-lib=z");
+    } else {
+        link_system_deps_for_target(target);
     }
 }
