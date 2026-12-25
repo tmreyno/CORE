@@ -18,6 +18,32 @@ use super::error::{ReportError, ReportResult};
 use super::format_helpers::{appendix_label, has_text, text_blocks, TextBlock};
 use super::types::*;
 
+/// Move the heading and first few digest rows together when the page is
+/// nearly full. The next render must always progress, even on small pages.
+struct HashTableSpace {
+    rows: usize,
+    checked: bool,
+}
+
+impl Element for HashTableSpace {
+    fn render(
+        &mut self,
+        _context: &genpdf::Context,
+        area: genpdf::render::Area<'_>,
+        _style: style::Style,
+    ) -> Result<genpdf::RenderResult, genpdf::error::Error> {
+        let minimum = genpdf::Mm::from(20.0 + 9.0 * self.rows.min(5) as f64);
+        if !self.checked && area.size().height < minimum {
+            self.checked = true;
+            return Ok(genpdf::RenderResult {
+                size: genpdf::Size::new(1, 0),
+                has_more: true,
+            });
+        }
+        Ok(genpdf::RenderResult::default())
+    }
+}
+
 /// PDF generator for forensic reports
 pub struct PdfGenerator {
     /// Font family for the document
@@ -578,6 +604,10 @@ impl PdfGenerator {
     }
 
     fn add_hash_section(&self, doc: &mut Document, report: &ForensicReport) -> ReportResult<()> {
+        doc.push(HashTableSpace {
+            rows: report.hash_records.len(),
+            checked: false,
+        });
         self.add_section_header(doc, "Hash Verification");
 
         let mut table = TableLayout::new(vec![2, 1, 4, 2]);

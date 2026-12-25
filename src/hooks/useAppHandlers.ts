@@ -53,6 +53,7 @@ export interface UseAppHandlersDeps {
   setLeftPanelTab: (tab: LeftPanelTab) => void;
   setLeftCollapsed: (value: boolean | ((prev: boolean) => boolean)) => void;
   handleScanEvidence: () => void;
+  onBookmarkActive: () => void;
   setShowSearchPanel: Setter<boolean>;
   setShowReportWizard: Setter<boolean>;
   setShowSettingsPanel: Setter<boolean>;
@@ -154,6 +155,7 @@ export function useAppHandlers(deps: UseAppHandlersDeps): AppHandlers {
   /** Quick action dispatch — maps QuickAction.command to handler calls */
   const handleQuickAction = (action: QuickAction) => {
     switch (action.command) {
+      case "bookmark_add": deps.onBookmarkActive(); break;
       case "hash_selected": hashManager.hashSelectedFiles(); break;
       case "hash_all": hashManager.hashAllFiles(); break;
       case "open_search": setShowSearchPanel(true); break;

@@ -100,6 +100,7 @@ export interface EwfExportProgress {
  */
 export interface EwfExportResult {
   verifiedSha256: string | null;
+  manifest: import("./acquisitionManifest").AcquisitionManifest;
   /** Path to the created E01 file */
   outputPath: string;
   /** Format used (e.g., "E01") */

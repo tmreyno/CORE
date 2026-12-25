@@ -160,6 +160,15 @@ impl PooledVfs {
 static VFS_POOL: LazyLock<PLRwLock<HashMap<String, Arc<PooledVfs>>>> =
     LazyLock::new(|| PLRwLock::new(HashMap::with_capacity(16)));
 
+/// Discard handles from a prior inventory. Active readers keep their own Arc.
+pub(crate) fn invalidate_evidence_under(directory: &std::path::Path) {
+    VFS_POOL
+        .write()
+        .retain(|path, _| !std::path::Path::new(path).starts_with(directory));
+    ffx_ad1::invalidate_sessions_under(directory);
+    crate::containers::invalidate_byte_sources_under(directory);
+}
+
 /// Get or open a VFS handle for the given container path
 fn get_or_open_vfs(container_path: &str) -> Result<Arc<PooledVfs>, String> {
     // Fast path: check pool with read lock

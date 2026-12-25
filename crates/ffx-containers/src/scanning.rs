@@ -29,7 +29,8 @@ const MAX_SCAN_RESULTS: usize = 250_000;
 /// make the primary file look like the entire image. No directory re-scans.
 fn image_parts(
     entries: &[(fs::DirEntry, String, String)],
-) -> std::collections::HashMap<String, (u32, u64)> {
+) -> std::collections::HashMap<String, (u32, u64, u64)> {
+    use std::hash::{Hash, Hasher};
     let mut totals = std::collections::HashMap::new();
     for (entry, _, lower) in entries {
         let Some((stem, ext)) = lower.rsplit_once('.') else {
@@ -52,9 +53,19 @@ fn image_parts(
         if let Ok(metadata) = entry.metadata() {
             let total = totals
                 .entry(format!("{stem}.{first}"))
-                .or_insert((0u32, 0u64));
+                .or_insert((0u32, 0u64, 0u64));
             total.0 += 1;
             total.1 = total.1.saturating_add(metadata.len());
+            // Order-independent cache key only. This does not verify evidence.
+            let mut key = std::collections::hash_map::DefaultHasher::new();
+            (
+                lower,
+                metadata.len(),
+                metadata.modified().ok(),
+                metadata.created().ok(),
+            )
+                .hash(&mut key);
+            total.2 ^= key.finish();
         }
     }
     totals
@@ -272,7 +283,7 @@ where
             let basename = get_segment_basename(&filename);
             let key = (path.join(basename), ctype.to_owned());
             if seen_basenames.insert(key) {
-                let inventory = parts.get(&lower).copied().filter(|(count, _)| *count > 1);
+                let inventory = parts.get(&lower).copied().filter(|(count, ..)| *count > 1);
                 // For numbered segments, construct .001 path without checking existence (fast)
                 let display_path = if is_numbered_segment(&lower) {
                     get_first_segment_path_fast(path_str)
@@ -303,11 +314,12 @@ where
                     path: display_path,
                     filename: display_filename,
                     container_type: ctype.to_string(),
-                    size: inventory.map_or(file_size, |(_, total)| total),
-                    segment_count: inventory.map(|(count, _)| count),
+                    size: inventory.map_or(file_size, |(_, total, _)| total),
+                    segment_count: inventory.map(|(count, ..)| count),
+                    segment_revision: inventory.map(|(_, _, key)| format!("{key:016x}")),
                     segment_files: None,
                     segment_sizes: None,
-                    total_segment_size: inventory.map(|(_, total)| total),
+                    total_segment_size: inventory.map(|(_, total, _)| total),
                     created,
                     modified,
                 };
@@ -506,7 +518,7 @@ fn scan_dir_internal(
             let basename = get_segment_basename(&filename);
             let key = (path.join(basename), ctype.to_owned());
             if seen_basenames.insert(key) {
-                let inventory = parts.get(&lower).copied().filter(|(count, _)| *count > 1);
+                let inventory = parts.get(&lower).copied().filter(|(count, ..)| *count > 1);
                 // For numbered segments, always use the first segment path (.001)
                 let display_path = if is_numbered_segment(&lower) {
                     get_first_segment_path_fast(path_str)
@@ -537,11 +549,12 @@ fn scan_dir_internal(
                     path: display_path,
                     filename: display_filename,
                     container_type: ctype.to_string(),
-                    size: inventory.map_or(file_size, |(_, total)| total),
-                    segment_count: inventory.map(|(count, _)| count),
+                    size: inventory.map_or(file_size, |(_, total, _)| total),
+                    segment_count: inventory.map(|(count, ..)| count),
+                    segment_revision: inventory.map(|(_, _, key)| format!("{key:016x}")),
                     segment_files: None,
                     segment_sizes: None,
-                    total_segment_size: inventory.map(|(_, total)| total),
+                    total_segment_size: inventory.map(|(_, total, _)| total),
                     created,
                     modified,
                 });
@@ -664,6 +677,29 @@ mod tests {
     use std::fs::{self, File};
     use std::io::Write;
     use tempfile::TempDir;
+
+    #[test]
+    fn replacing_same_size_secondary_part_changes_cache_key() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().to_str().unwrap();
+        fs::write(dir.path().join("case.E01"), [0; 128]).unwrap();
+        let second = dir.path().join("case.E02");
+        fs::write(&second, [1; 128]).unwrap();
+        let key = || {
+            scan_directory(path)
+                .unwrap()
+                .remove(0)
+                .segment_revision
+                .unwrap()
+        };
+        let before = key();
+        assert_eq!(key(), before);
+        let file = File::create(second).unwrap();
+        file.set_len(128).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(123456))
+            .unwrap();
+        assert_ne!(key(), before);
+    }
 
     #[test]
     fn segment_totals_include_parts_after_gap_in_both_scan_modes() {

@@ -42,6 +42,7 @@ export interface RawExportProgress {
 
 export interface RawExportResult {
   verifiedSha256: string | null;
+  manifest: import("./acquisitionManifest").AcquisitionManifest;
   outputPath: string;
   bytesWritten: number;
   filesIncluded: number;

@@ -50,6 +50,7 @@ export interface KeyboardHandlerDeps {
   showShortcutsModal: Accessor<boolean>;
   
   // Project actions
+  onBookmarkActive?: () => void;
   onLoadProject?: () => void;  // Open project file picker
   onNewProject?: () => void;   // Create/open the correct new project flow
   onOpenDirectory?: () => void; // Open directory (shows project wizard)
@@ -139,6 +140,12 @@ export function useKeyboardHandler(deps: KeyboardHandlerDeps) {
     // (Shift+key produces uppercase, e.g., Shift+S = "S")
     const key = e.key.toLowerCase();
     
+    if (meta && key === "b" && !inInput && !e.shiftKey && !e.altKey && deps.onBookmarkActive) {
+      e.preventDefault();
+      deps.onBookmarkActive();
+      return;
+    }
+
     // Cmd+K: Command palette
     if (meta && key === "k") {
       e.preventDefault();

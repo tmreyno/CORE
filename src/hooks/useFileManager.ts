@@ -80,6 +80,7 @@ export function useFileManager() {
   const [recursiveScan, setRecursiveScan] = createSignal(true);
   
   // File discovery state
+  const [scanningEvidence, setScanningEvidence] = createSignal(false);
   const [discoveredFiles, setDiscoveredFiles] = createSignal<DiscoveredFile[]>([]);
   const [selectedFiles, setSelectedFiles] = createSignal<Set<string>>(new Set());
   const [activeFile, setActiveFile] = createSignal<DiscoveredFile | null>(null);
@@ -351,6 +352,8 @@ export function useFileManager() {
     }
     
     // Clear previous results
+    if (scanningEvidence()) return;
+    setScanningEvidence(true);
     log.debug("Clearing previous scan results");
     setDiscoveredFiles([]);
     setSelectedFiles(new Set<string>());
@@ -387,17 +390,18 @@ export function useFileManager() {
       dbSync.batchUpsertEvidenceFiles(dbFiles);
     };
 
-    const unlisten = await listen<DiscoveredFile>("scan-file-found", (e) => {
-      scanBuffer.push(e.payload);
-      if (scanFlushTimer === null) {
-        scanFlushTimer = setTimeout(() => {
-          scanFlushTimer = null;
-          flushScanBuffer();
-        }, SCAN_BATCH_INTERVAL_MS);
-      }
-    });
-    
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listen<DiscoveredFile>("scan-file-found", (e) => {
+        scanBuffer.push(e.payload);
+        if (scanFlushTimer === null) {
+          scanFlushTimer = setTimeout(() => {
+            scanFlushTimer = null;
+            flushScanBuffer();
+          }, SCAN_BATCH_INTERVAL_MS);
+        }
+      });
+
       log.debug("Invoking scan_directory_streaming");
       const count = await invoke<number>("scan_directory_streaming", { dirPath: targetDir, recursive: recursiveScan() });
       // Short scans can finish before the first scheduled batch.
@@ -424,7 +428,8 @@ export function useFileManager() {
         scanFlushTimer = null;
       }
       flushScanBuffer();
-      unlisten();
+      setScanningEvidence(false);
+      unlisten?.();
     }
   };
   
@@ -715,6 +720,7 @@ export function useFileManager() {
     scanDir,
     setScanDir,
     recursiveScan,
+    scanningEvidence,
     setRecursiveScan,
     discoveredFiles,
     selectedFiles,

@@ -139,10 +139,30 @@ pub(super) fn check_evidence(path: &str) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    super::acquisition_manifest::check_attached(path)
 }
 
 impl Media {
+    pub(super) fn provenance(&self) -> serde_json::Value {
+        let identity = if is_device(&self.source) {
+            super::device::get_physical_disks_cached()
+                .ok()
+                .and_then(|ds| {
+                    ds.into_iter().find(|d| {
+                        d.device_path == self.source
+                            || d.whole_disk_path == self.source
+                            || d.partitions.contains(&self.source)
+                    })
+                })
+        } else {
+            None
+        };
+        json!({"device":self.source,"reportedDisk":identity,"capacity":self.size,"logicalSectorBytes":self.sector,
+            "sectorAttempts":SECTOR_ATTEMPTS,"consecutiveLossLimit":MAX_CONSECUTIVE_LOSS,
+            "allowZeroFill":self.allow_fill,"hasSectorLog":self.log.is_some(),"unreadable":self.unreadable,
+            "zeroFilled":self.filled,"zeroFilledBytes":self.filled*self.sector as u64})
+    }
+
     pub fn probe(paths: &[String], output: &str, allow_fill: bool) -> Result<Option<Self>, String> {
         #[cfg(test)]
         if let Some(mut m) = TEST_MEDIA.with(|m| m.borrow_mut().take()) {
@@ -491,6 +511,15 @@ mod tests {
                         continue;
                     }
                     assert!(err.contains("Compromised"), "{err}");
+                    let manifest: serde_json::Value = serde_json::from_slice(
+                        &std::fs::read(format!("{base}.core-manifest.json")).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(manifest["readback"], "compromised");
+                    assert!(manifest["reopenedMediaSha256"].is_null());
+                    assert_eq!(manifest["media"]["zeroFilled"], 4);
+                    assert_eq!(manifest["media"]["unreadable"], 4);
+                    assert!(manifest["sectorLog"]["sha256"].is_string());
                     assert_eq!(bad.len(), 4);
                     assert_eq!(log.last().unwrap()["zeroFilledBytes"], 4 * width);
                     let mut expected = src;

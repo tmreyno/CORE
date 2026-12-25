@@ -109,6 +109,7 @@ fn verify_rust_e01(
 pub async fn e01_v3_verify(
     #[allow(non_snake_case)] inputPath: String,
     algorithm: String,
+    window: tauri::Window,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     info!(path = %inputPath, algorithm = %algorithm, "Starting E01 verification");
@@ -116,7 +117,9 @@ pub async fn e01_v3_verify(
     let path_for_closure = inputPath.clone();
     let path_for_log = inputPath.clone();
     // Run on blocking thread pool to prevent UI freeze
+    let pins = super::acquisition_manifest::project_pins(window.label())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        super::acquisition_manifest::check_pin(&inputPath, &pins)?;
         let mut progress_cb = |current: u64, total: u64| {
             let percent = (current as f64 / total as f64) * 100.0;
             let _ = app.emit(

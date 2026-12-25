@@ -417,6 +417,11 @@ impl EwfReader {
         }
     }
 
+    /// Ordered segment paths opened by this native handle.
+    pub fn segment_paths(&self) -> &[PathBuf] {
+        &self.segments
+    }
+
     /// Get the total media size in bytes
     pub fn media_size(&self) -> u64 {
         self.media_size

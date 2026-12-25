@@ -44,7 +44,7 @@ export function normalizeContainerFields(
         value: `${ad1.segment_files?.length ?? 0} / ${ad1.segment.segment_number}${ad1.missing_segments?.length ? " (incomplete)" : ""}`,
       },
       { label: "Total Size", value: ad1.total_size, format: "bytes" },
-      { label: "Items", value: ad1.item_count },
+      { label: "Items", value: ad1.item_count || "Not counted" },
       // Case metadata from companion log
       { label: "Case #", value: log?.case_number, type: "highlight" },
       { label: "Evidence #", value: log?.evidence_number, type: "highlight" },

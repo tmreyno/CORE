@@ -97,7 +97,9 @@ describe("useHashComputation.hashEntry", () => {
     await createRoot(async (dispose) => {
       const [selectedFiles, setSelectedFiles] = createSignal<Set<string>>(new Set());
       const [fileHashMap, setFileHashMap] = createSignal<Map<string, FileHashInfo>>(new Map());
+      const onComputedHashesChanged = vi.fn();
       const computation = useHashComputation({
+        onComputedHashesChanged,
         discoveredFiles: () => [makeFile()],
         selectedFiles,
         setSelectedFiles,
@@ -118,6 +120,7 @@ describe("useHashComputation.hashEntry", () => {
       const hash = await computation.hashEntry(makeEntry({ dataAddr: 8192, itemAddr: 4096 }), makeFile());
 
       expect(hash).toBe("A".repeat(64));
+      expect(onComputedHashesChanged).toHaveBeenCalledOnce();
       expect(mockInvoke).toHaveBeenCalledWith("project_db_hash_source_and_insert", {
         request: {
           source: {

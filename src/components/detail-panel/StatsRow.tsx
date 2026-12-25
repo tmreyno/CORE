@@ -85,7 +85,7 @@ export const StatsRow: Component<StatsRowProps> = (props) => {
         </Show>
       </Show>
       
-      <Show when={props.ad1Info()}>
+      <Show when={(props.ad1Info()?.item_count ?? 0) > 0}>
         <div class="flex flex-col gap-0.5">
           <span class={`text-2xs leading-tight text-txt-muted uppercase tracking-wider`}>Items</span>
           <span class="text-sm text-txt font-medium" title={`${props.ad1Info()!.item_count.toLocaleString()} items in AD1 container`}>

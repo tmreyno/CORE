@@ -95,7 +95,9 @@ function App() {
   
   const db = useDatabase();
   const fileManager = useFileManager();
-  const hashManager = useHashManager(fileManager);
+  const hashManager = useHashManager(fileManager, () => {
+    if (projectManager.hasProject()) projectManager.markModified();
+  });
   log.debug(`Data hooks ready: db, fileManager, hashManager (+${(performance.now() - t0).toFixed(1)}ms)`);
   
   const projectManager = useProject();
@@ -110,6 +112,8 @@ function App() {
     hasProject: () => !!projectManager.hasProject(),
     projectPath: () => projectManager.projectPath(),
     discoveredFilePaths: () => fileManager.discoveredFiles().map(f => f.path),
+    scanningEvidence: fileManager.scanningEvidence,
+    scanSucceeded: () => fileManager.statusKind() === "ok",
   });
   log.debug(`Search index hook initialized (+${(performance.now() - t0).toFixed(1)}ms)`);
   
@@ -1006,7 +1010,11 @@ function App() {
   const handleScanEvidence = () =>
     globalLoading.run("Scanning for evidence…", async () => {
       const projectId = projectManager.project()?.project_id;
+      const previous = fileManager.discoveredFiles();
       await fileManager.scanForFiles();
+      if (projectId === projectManager.project()?.project_id && fileManager.statusKind() !== "error") {
+        hashManager.invalidateChangedImages(previous, fileManager.discoveredFiles());
+      }
       if (projectId && projectId === projectManager.project()?.project_id && fileManager.statusKind() === "ok") {
         projectManager.markModified();
       }
@@ -1017,7 +1025,21 @@ function App() {
   // App Handlers — location selection & quick actions (extracted to useAppHandlers)
   // ===========================================================================
   
+  const handleBookmarkActive = () => {
+    if (!projectManager.hasProject()) {
+      toast.info("Open a project to save bookmarks");
+      return;
+    }
+    const entry = activeHashEntry();
+    if (!entry || entry.isDir) {
+      toast.info("Open a file inside an evidence container to bookmark it");
+      return;
+    }
+    setBookmarkEntry(entry);
+  };
+
   const { handleLocationSelect, handleQuickAction } = useAppHandlers({
+    onBookmarkActive: handleBookmarkActive,
     processedDbManager,
     fileManager,
     hashManager,
@@ -1096,6 +1118,7 @@ function App() {
   // ===========================================================================
   log.debug("Registering keyboard handler...");
   useKeyboardHandler({
+    onBookmarkActive: handleBookmarkActive,
     setShowCommandPalette,
     setShowSettingsPanel,
     setShowSearchPanel,

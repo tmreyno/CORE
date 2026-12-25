@@ -84,7 +84,8 @@ impl ProjectDatabase {
 
     /// Update an export record (typically to set completed_at/status/error)
     pub fn update_export(&self, record: &DbExportRecord) -> SqlResult<()> {
-        let conn = self.conn.lock();
+        let mut guard = self.conn.lock();
+        let conn = guard.transaction()?;
         conn.execute(
             "UPDATE export_history SET completed_at = ?1, status = ?2, total_files = ?3, total_bytes = ?4, manifest_hash = ?5, error = ?6, options_json = COALESCE(?8, options_json) WHERE id = ?7",
             params![
@@ -92,7 +93,48 @@ impl ProjectDatabase {
                 record.manifest_hash, record.error, record.id, record.options_json,
             ],
         )?;
-        Ok(())
+        if record.status == "completed" && matches!(record.export_type.as_str(), "raw" | "e01") {
+            if let Some(receipt) = record
+                .options_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .and_then(|v| v.get("manifest").cloned())
+            {
+                let digest = receipt["sha256"]
+                    .as_str()
+                    .ok_or(rusqlite::Error::InvalidQuery)?;
+                if Some(digest) != record.manifest_hash.as_deref()
+                    || digest.len() != 64
+                    || !digest.bytes().all(|c| c.is_ascii_hexdigit())
+                    || conn.changes() != 1
+                {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                conn.execute("INSERT INTO activity_log (id,timestamp,user,category,action,description,file_path,details) VALUES (?1,?2,?3,'export','acquisition_manifest',?4,?5,?6)",
+                    params![uuid::Uuid::new_v4().to_string(),chrono::Utc::now().to_rfc3339(),record.initiated_by,
+                    format!("Acquisition {} recorded with manifest SHA-256 {digest}",record.id),receipt["path"].as_str().ok_or(rusqlite::Error::InvalidQuery)?,receipt.to_string()])?;
+            }
+        }
+        conn.commit()
+    }
+
+    /// Activity history retains the independently stored digest across reopen.
+    pub fn manifest_pins(&self) -> SqlResult<std::collections::HashMap<String, String>> {
+        let conn = self.conn.lock();
+        let mut stmt=conn.prepare("SELECT file_path,details FROM activity_log WHERE action='acquisition_manifest' ORDER BY timestamp ASC")?;
+        let mut pins = std::collections::HashMap::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let json: String = row.get(1)?;
+            let receipt: serde_json::Value =
+                serde_json::from_str(&json).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let digest = receipt["sha256"]
+                .as_str()
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            pins.insert(path, digest.to_owned());
+        }
+        Ok(pins)
     }
 
     /// Get all export records, most recent first

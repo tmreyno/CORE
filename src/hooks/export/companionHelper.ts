@@ -44,6 +44,7 @@ export interface SourceDriveInfo {
 
 /** All acquisition metadata needed for companion file + evidence collection */
 export interface AcquisitionInfo {
+  manifest?: import("../../api/acquisitionManifest").AcquisitionManifest;
   acquisitionType:
     | "e01"
     | "l01"
@@ -300,6 +301,9 @@ function writeCompanionSidecar(info: AcquisitionInfo): void {
       segmentSize: info.segmentSize ?? 0,
     },
     hashes: {
+      manifestSha256: info.manifest?.sha256,
+      acquisitionId: info.manifest?.acquisitionId,
+      readback: info.manifest?.readback,
       md5: info.md5 || "",
       sha1: info.sha1 || "",
       sha256: info.sha256 || "",
@@ -482,6 +486,15 @@ function writeAcquisitionLog(info: AcquisitionInfo): void {
     lines.push("");
   }
 
+  if (info.manifest) {
+    lines.push("Acquisition record");
+    lines.push(`  Acquisition ID   ${info.manifest.acquisitionId}`);
+    lines.push(`  Manifest         ${info.manifest.path}`);
+    lines.push(`  Manifest SHA-256 ${info.manifest.sha256}`);
+    lines.push(`  Image segments   ${info.manifest.segmentCount}`);
+    lines.push("  Write protection was not independently confirmed by CORE.");
+    lines.push("");
+  }
   // Verification results
   if (info.verifyResult) {
     lines.push("Image Verification Results:");
@@ -638,6 +651,11 @@ function buildDocumentationNotes(info: AcquisitionInfo): string {
   const parts: string[] = [
     `Auto-created from ${typeLabel} acquisition.`,
     `Output: ${info.outputPath}`,
+    ...(info.manifest ? [
+      `Acquisition ID ${info.manifest.acquisitionId}`,
+      `Manifest SHA-256 ${info.manifest.sha256}`,
+      `Readback at acquisition was ${info.manifest.readback}.`,
+    ] : []),
   ];
   if (info.hostname) {
     parts.push(`System: ${info.hostname}`);

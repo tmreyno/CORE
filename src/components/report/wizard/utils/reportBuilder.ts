@@ -99,6 +99,9 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     const capacity = getDisplaySize(group, info);
     const notes = [
       getSegmentLabel(group, info),
+      info?.ad1 && includeHashes && hashInfo
+        ? "CORE hashed the AD1 segment files in order. Embedded file hashes require separate verification."
+        : undefined,
       info?.ad1?.missing_segments?.length ? `Missing segments: ${info.ad1.missing_segments.join(", ")}` : undefined,
       status?.status === "error" && status.error
         ? `Evidence warning — ${status.error}`

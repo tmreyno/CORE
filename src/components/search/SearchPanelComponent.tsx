@@ -24,10 +24,23 @@ import { SearchHistory } from "./SearchHistory";
 import { SearchResultItem } from "./SearchResultItem";
 import { SearchEmptyStates } from "./SearchEmptyStates";
 import { useSearch } from "./useSearch";
+import type { IndexProgress } from "../../api/search";
 import type { SearchPanelProps } from "./types";
 import { logger } from "../../utils/logger";
 
 const log = logger.scope("SearchPanel");
+
+function indexingLabel(progress: IndexProgress | null) {
+  const name = progress?.containerPath?.split(/[\\/]/).pop() || "evidence";
+  if (!progress || progress.phase === "done") return "Updating search index…";
+  if (progress.phase === "scanning") {
+    const found = progress.filesIndexed;
+    return `Scanning ${name}… ${found > 0 ? found.toLocaleString() + " entries indexed" : ""}`;
+  }
+  if (progress.currentFile?.startsWith("Container ")) return `Scanning ${name}…`;
+  const action = progress.phase === "extractingContent" ? "Indexing content" : "Indexing names";
+  return `${action} in ${name} · ${progress.filesIndexed.toLocaleString()} of ${progress.filesTotal.toLocaleString()} entries`;
+}
 
 export function SearchPanel(props: SearchPanelProps) {
   let inputRef: HTMLInputElement | undefined;
@@ -51,12 +64,14 @@ export function SearchPanel(props: SearchPanelProps) {
     }
   });
 
+  const waitingForIndex = () => props.searchIndex?.opening() || props.searchIndex?.indexing();
+
   // Perform search when debounced query changes
   let request = 0;
   createEffect(async () => {
     const id = ++request;
     const q = search.debouncedQuery();
-    if (!props.isOpen || props.searchIndex?.indexing() || !q.trim()) {
+    if (!props.isOpen || waitingForIndex() || !q.trim()) {
       search.setIsSearching(false);
       search.setResults([]);
       return;
@@ -143,7 +158,7 @@ export function SearchPanel(props: SearchPanelProps) {
             <Show when={search.isSearching()}>
               <CoreSpinner size={20} />
             </Show>
-            <Show when={search.query() && !props.searchIndex?.indexing() && !search.isSearching()}>
+            <Show when={search.query() && !waitingForIndex() && !search.isSearching()}>
               <span class="text-xs text-txt-muted px-2 py-1 bg-bg-secondary rounded-md">
                 {search.results().length} found
               </span>
@@ -167,12 +182,18 @@ export function SearchPanel(props: SearchPanelProps) {
             </button>
           </div>
 
-          <Show when={props.searchIndex?.indexReady() && props.searchIndex}>
+          <Show when={props.searchIndex?.opening()}>
+            <div class="px-4 py-2 text-xs text-txt-muted" role="status">Opening saved search index…</div>
+          </Show>
+          <Show when={props.searchIndex && !props.searchIndex.indexReady() && props.searchIndex.indexError()}>
+            <div class="px-4 py-2 text-xs text-warning" role="status">{props.searchIndex?.indexError()}</div>
+          </Show>
+          <Show when={props.searchIndex?.indexReady() && !props.searchIndex.opening() && props.searchIndex}>
             {(index) => (
               <div class="flex items-center justify-between gap-3 px-4 py-2 border-b border-border text-xs text-txt-muted">
                 <span role="status" class="break-words min-w-0 max-h-24 overflow-auto" classList={{ "text-warning": !!index().indexError() }}>
                   {index().indexing()
-                    ? `Indexing evidence… ${Math.round(index().indexProgress()?.percent ?? 0)}%`
+                    ? indexingLabel(index().indexProgress())
                     : index().indexError() || (index().stats()?.contentIndexedDocs
                       ? `Files with indexed text or metadata: ${index().stats()?.contentIndexedDocs}`
                       : "Search names now. Index contents to search inside supported files.")}
@@ -180,9 +201,9 @@ export function SearchPanel(props: SearchPanelProps) {
                 <button class="btn-sm whitespace-nowrap" disabled={index().indexing()}
                   onClick={() => {
                     search.updateFilter("searchContent", true);
-                    void index().indexAllDiscovered(true);
+                    void index().rebuildIndex(true);
                   }}>
-                  {index().stats()?.contentIndexedDocs ? "Refresh file contents" : "Index file contents"}
+                  {index().stats()?.contentIndexedDocs ? "Rebuild content index" : "Index file contents"}
                 </button>
               </div>
             )}
@@ -225,7 +246,7 @@ export function SearchPanel(props: SearchPanelProps) {
             </Show>
 
             {/* No results or empty states */}
-            <Show when={search.debouncedQuery() && !props.searchIndex?.indexing() && !search.isSearching() && search.results().length === 0}>
+            <Show when={search.debouncedQuery() && !waitingForIndex() && !search.isSearching() && search.results().length === 0}>
               <SearchEmptyStates
                 query={search.debouncedQuery()}
                 showFilters={showFilters()}

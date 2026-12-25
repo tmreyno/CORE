@@ -70,12 +70,18 @@ describe("useAcquisitionSession browser runtime guards", () => {
       activity: [],
     };
 
+    session.acquisitions.push({ ...session.acquisitions[0], id: "old", status: "completed",
+      integrityCheckedAt: session.createdAt });
     manager.loadParsed(session, "1827-1001.acquisition.json");
 
     expect(manager.hasSession()).toBe(true);
     expect(manager.projectName()).toBe("Loaded Case");
     expect(manager.session()?.acquisitions[0]).toMatchObject({
       status: "failed", verified: false, error: expect.stringContaining("Interrupted"),
+    });
+    expect(manager.session()?.acquisitions[1]).toMatchObject({
+      verified: false, verifiedAtAcquisition: true, integrityCheckedAt: undefined,
+      integrityError: "No manifest receipt available",
     });
     expect(manager.sessionPath()).toBe("1827-1001.acquisition.json");
     expect(mockInvoke).not.toHaveBeenCalled();

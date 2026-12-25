@@ -18,6 +18,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
 import { addRecentProject } from "../../components/preferences";
 import { getBasename } from "../../utils/pathUtils";
+import { recheckManifest, requireManifest } from "../../api/acquisitionManifest";
 import { isTauri } from "../../utils/platform";
 import type {
   AcquisitionSession,
@@ -73,6 +74,7 @@ export interface CreateSessionOpts {
 // =============================================================================
 
 export function useAcquisitionSession(): AcquisitionSessionManager {
+  let generation = 0;
   const [session, setSession] = createSignal<AcquisitionSession | null>(null);
   const [sessionPath, setSessionPath] = createSignal("");
 
@@ -150,6 +152,7 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
     }
 
     log.info(`setSession() (+${(performance.now() - t0).toFixed(0)}ms)`);
+    generation++;
     setSession(newSession);
     setSessionPath(filePath);
     log.info(`signals updated (+${(performance.now() - t0).toFixed(0)}ms)`);
@@ -181,12 +184,21 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
       throw new Error("Invalid acquisition session file");
     }
 
+    if (new Set(parsed.acquisitions.map(item => item.id)).size !== parsed.acquisitions.length) {
+      throw new Error("Duplicate acquisition IDs in session");
+    }
+    const current = ++generation;
     setSession({
       ...parsed,
       acquisitions: parsed.acquisitions.map((item) => {
         if (item.status === "in_progress") {
           return { ...item, status: "failed" as const, verified: false,
             error: "Interrupted acquisition. Preserve any output and verify independently or reacquire." };
+        }
+        if (item.type === "e01" || item.type === "raw") {
+          const historical = item.status === "completed" && (item.verifiedAtAcquisition ?? item.verified) === true;
+          return { ...item, verifiedAtAcquisition: historical, verified: false, integrityCheckedAt: undefined,
+            integrityError: historical && !item.manifest ? "No manifest receipt available" : undefined };
         }
         return { ...item, verified: item.status === "completed" && item.verified === true };
       }),
@@ -195,10 +207,38 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
     addRecentProject(path, parsed.caseName || parsed.caseNumber || getBasename(path));
     log.info(`Session loaded: ${path}`);
     addActivity({ action: "session_loaded", description: `Session loaded from ${path}` });
+    if (isTauri) void recheckLoadedImages(current);
+  }
+
+  async function recheckLoadedImages(current: number) {
+    for (const item of session()?.acquisitions ?? []) {
+      if (current !== generation) return;
+      if ((item.type !== "e01" && item.type !== "raw") || item.status !== "completed" ||
+          !item.verifiedAtAcquisition || !item.manifest) continue;
+      let failure: string | undefined;
+      try {
+        const receipt = requireManifest(item.manifest, true);
+        const ext = item.type === "raw" ? /\.dd$/i : /\.ex?01$/i;
+        if (!ext.test(item.outputPath) || item.outputPath.replace(ext, ".core-manifest.json") !== receipt.path) {
+          throw new Error("Manifest path differs from acquisition output");
+        }
+        const checked = await recheckManifest(receipt.path, receipt.sha256);
+        if (checked.acquisitionId !== receipt.acquisitionId || checked.segmentCount !== receipt.segmentCount) {
+          throw new Error("Manifest differs from session receipt");
+        }
+      } catch (err) {
+        failure = String(err) || "Integrity check failed";
+      }
+      if (current !== generation) return;
+      updateAcquisition(item.id, { verified: !failure, integrityCheckedAt: new Date().toISOString(), integrityError: failure });
+      addActivity({ action: failure ? "manifest_failed" : "manifest_checked",
+        description: item.outputPath + " — " + (failure || "Files match recorded manifest " + item.manifest.sha256) });
+    }
   }
 
   function close(): void {
     if (saveTimer) void persist().catch(() => {});
+    generation++;
     setSession(null);
     setSessionPath("");
     log.info("Session closed");

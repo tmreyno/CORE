@@ -8,6 +8,7 @@
 //!
 //! Implements NTFS filesystem access using the ntfs crate.
 
+use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
@@ -22,8 +23,74 @@ const NTFS_BOOT_SECTOR_MIN_LEN: usize = 48;
 // NTFS Driver
 // =============================================================================
 
+// Store each directory prefix once, including on disks with deep paths.
+// Keep active ancestors available as a depth-first traversal enters new folders.
+#[derive(Default)]
+struct DirectoryRecords {
+    children: HashMap<String, HashMap<String, u64>>,
+    count: usize,
+}
+
+impl DirectoryRecords {
+    fn get(&self, path: &str) -> Option<u64> {
+        let (parent, name) = path.rsplit_once('/')?;
+        self.children.get(parent)?.get(name).copied()
+    }
+
+    fn insert(&mut self, parent: &str, entries: &[DirEntry]) {
+        self.insert_bounded(parent, entries, 262_144);
+    }
+
+    fn insert_bounded(&mut self, parent: &str, entries: &[DirEntry], limit: usize) {
+        if entries.is_empty()
+            || entries.len() > limit
+            || parent.len() > 1024
+            || self.children.contains_key(parent)
+        {
+            return;
+        }
+        if self.count + entries.len() > limit {
+            // Keep the current branch. Dropping a large parent during traversal
+            // forces a linear directory scan for every remaining sibling.
+            self.children.retain(|dir, files| {
+                let ancestor = parent
+                    .strip_prefix(dir.as_str())
+                    .is_some_and(|suffix| suffix.starts_with('/'));
+                if !ancestor {
+                    self.count -= files.len();
+                }
+                ancestor
+            });
+            // Unusually wide nested folders may not fit together. Evict
+            // the most distant ancestor first and keep the hard bound.
+            while self.count + entries.len() > limit {
+                let Some(dir) = self.children.keys().min_by_key(|dir| dir.len()).cloned() else {
+                    break;
+                };
+                if let Some(files) = self.children.remove(&dir) {
+                    self.count -= files.len();
+                }
+            }
+        }
+        let mut files = HashMap::with_capacity(entries.len());
+        for entry in entries {
+            if entry.name.contains('/') || entry.name.len() > 1024 {
+                continue;
+            }
+            files.entry(entry.name.clone()).or_insert(entry.inode);
+        }
+        if !files.is_empty() {
+            self.count += files.len();
+            self.children.insert(parent.to_owned(), files);
+        }
+    }
+}
+
 /// NTFS filesystem driver
 pub struct NtfsDriver {
+    // Scoped to this read-only mount. The index already contains the exact MFT
+    // reference needed by getattr/read, even for very large directories.
+    records: parking_lot::RwLock<DirectoryRecords>,
     /// Filesystem info
     info: FilesystemInfo,
     /// Block device
@@ -87,11 +154,33 @@ impl NtfsDriver {
         };
 
         Ok(Self {
+            records: Default::default(),
             info,
             device,
             offset,
             size,
         })
+    }
+
+    fn lookup<'n>(
+        &self,
+        fs: &'n ntfs::Ntfs,
+        io: &mut NtfsIoWrapper,
+        path: &str,
+    ) -> Result<ntfs::NtfsFile<'n>, VfsError> {
+        let record = self.records.read().get(path);
+        if let Some(record) = record {
+            return fs
+                .file(io, record)
+                .map_err(|e| VfsError::IoError(format!("Failed to open file: {e:?}")));
+        }
+        let root = fs
+            .root_directory(io)
+            .map_err(|e| VfsError::IoError(format!("Failed to get root: {e:?}")))?;
+        if path == "/" {
+            return Ok(root);
+        }
+        find_entry(fs, io, &root, path)
     }
 
     /// Create I/O wrapper for ntfs crate
@@ -103,6 +192,12 @@ impl NtfsDriver {
             size: self.size,
         }
     }
+}
+
+// NTFS reserves the first 16 MFT records. Ordinary dollar-prefixed
+// files, including the recycle bin and its $I and $R entries, are evidence.
+fn visible_ntfs_entry(name: &str, record: u64) -> bool {
+    !(matches!(name, "." | "..") || (record < 16 && name.starts_with('$')))
 }
 
 fn checked_ntfs_total_size(total_sectors: u64, bytes_per_sector: u32) -> Result<u64, VfsError> {
@@ -134,11 +229,7 @@ impl FilesystemDriver for NtfsDriver {
             });
         }
 
-        let root = fs
-            .root_directory(&mut io)
-            .map_err(|e| VfsError::IoError(format!("Failed to get root: {:?}", e)))?;
-
-        let entry = find_entry(&fs, &mut io, &root, &normalized)?;
+        let entry = self.lookup(&fs, &mut io, &normalized)?;
 
         let is_dir = entry.is_directory();
         // For files, get the actual data size from the $DATA attribute's value_length().
@@ -174,19 +265,10 @@ impl FilesystemDriver for NtfsDriver {
         let fs = ntfs::Ntfs::new(&mut io)
             .map_err(|e| VfsError::IoError(format!("Failed to open NTFS: {:?}", e)))?;
 
-        let root = fs
-            .root_directory(&mut io)
-            .map_err(|e| VfsError::IoError(format!("Failed to get root: {:?}", e)))?;
-
-        let dir = if normalized == "/" {
-            root
-        } else {
-            let entry = find_entry(&fs, &mut io, &root, &normalized)?;
-            if !entry.is_directory() {
-                return Err(VfsError::NotADirectory(normalized));
-            }
-            entry
-        };
+        let dir = self.lookup(&fs, &mut io, &normalized)?;
+        if !dir.is_directory() {
+            return Err(VfsError::NotADirectory(normalized));
+        }
 
         let index = dir
             .directory_index(&mut io)
@@ -207,8 +289,9 @@ impl FilesystemDriver for NtfsDriver {
             let name = key.name();
             let name_str = name.to_string_lossy();
 
-            // Skip system entries and . / ..
-            if name_str == "." || name_str == ".." || name_str.starts_with('$') {
+            // Filter by reserved MFT record, never by the filename alone.
+            let record = entry.file_reference().file_record_number();
+            if !visible_ntfs_entry(&name_str, record) {
                 continue;
             }
 
@@ -217,11 +300,15 @@ impl FilesystemDriver for NtfsDriver {
             entries.push(DirEntry {
                 name: name_str.to_string(),
                 is_directory: is_dir,
-                inode: entry.file_reference().file_record_number(),
+                inode: record,
                 file_type: if is_dir { 4 } else { 8 },
             });
         }
 
+        // Publish only fully read directories. Bound the cache and fall back to
+        // normal path resolution after eviction. Preserve exact case on disk.
+        let prefix = normalized.trim_end_matches('/');
+        self.records.write().insert(prefix, &entries);
         Ok(entries)
     }
 
@@ -232,11 +319,7 @@ impl FilesystemDriver for NtfsDriver {
         let fs = ntfs::Ntfs::new(&mut io)
             .map_err(|e| VfsError::IoError(format!("Failed to open NTFS: {:?}", e)))?;
 
-        let root = fs
-            .root_directory(&mut io)
-            .map_err(|e| VfsError::IoError(format!("Failed to get root: {:?}", e)))?;
-
-        let entry = find_entry(&fs, &mut io, &root, &normalized)?;
+        let entry = self.lookup(&fs, &mut io, &normalized)?;
 
         if entry.is_directory() {
             return Err(VfsError::NotAFile(normalized));
@@ -452,6 +535,71 @@ mod tests {
     use super::*;
     use ffx_errors::ContainerError;
     use std::io::Cursor;
+
+    #[test]
+    fn dollar_prefixed_evidence_is_distinct_from_reserved_mft_records() {
+        for name in ["$Recycle.Bin", "$I123", "$R123", "$WINDOWS.~BT", "$MFT"] {
+            assert!(visible_ntfs_entry(name, 42));
+        }
+        assert!(!visible_ntfs_entry("$MFT", 0));
+        assert!(!visible_ntfs_entry("$Extend", 11));
+        assert!(!visible_ntfs_entry(".", 50));
+        assert!(!visible_ntfs_entry("..", 50));
+    }
+
+    #[test]
+    fn directory_records_isolate_parents_and_exact_case() {
+        let mut records = DirectoryRecords::default();
+        let file = |name: &str, inode| DirEntry {
+            name: name.to_string(),
+            inode,
+            is_directory: false,
+            file_type: 8,
+        };
+        records.insert("", &[file("a", 1), file("A", 2), file("a/x", 3)]);
+        records.insert("/a", &[file("a", 4)]);
+        records.insert("/a", &[file("a", 4)]);
+        assert_eq!(records.count, 3);
+        assert_eq!(records.get("/a"), Some(1));
+        assert_eq!(records.get("/A"), Some(2));
+        assert_eq!(records.get("/a/a"), Some(4));
+        assert_eq!(records.get("/a/x"), None);
+    }
+
+    #[test]
+    fn eviction_keeps_active_ancestors_and_respects_the_record_budget() {
+        let mut records = DirectoryRecords::default();
+        let files = [
+            DirEntry {
+                name: "first".into(),
+                inode: 11,
+                is_directory: true,
+                file_type: 4,
+            },
+            DirEntry {
+                name: "second".into(),
+                inode: 12,
+                is_directory: true,
+                file_type: 4,
+            },
+        ];
+        for dir in [
+            "/folder",
+            "/folder/first",
+            "/folder/first-extra",
+            "/folder/first/first",
+        ] {
+            records.insert_bounded(dir, &files, 6);
+        }
+        assert_eq!(records.get("/folder/second"), Some(12));
+        assert_eq!(records.get("/folder/first/second"), Some(12));
+        assert_eq!(records.get("/folder/first-extra/first"), None);
+        assert_eq!(records.count, 6);
+        records.insert_bounded("/folder/first/first/first", &files, 6);
+        assert_eq!(records.count, 6);
+        assert_eq!(records.get("/folder/second"), None);
+        assert_eq!(records.get("/folder/first/first/first/first"), Some(11));
+    }
 
     #[test]
     fn test_ntfs_filesystem_type() {

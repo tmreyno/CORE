@@ -94,10 +94,11 @@ export interface IndexStats {
 export interface IndexProgress {
   containerPath: string;
   phase: IndexPhase;
-  indexed: number;
-  total: number;
+  filesIndexed: number;
+  filesTotal: number;
+  contentExtracted: number;
   percent: number;
-  message: string;
+  currentFile: string;
 }
 
 export type IndexPhase =

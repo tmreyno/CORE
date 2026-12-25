@@ -10,17 +10,22 @@ const original = { numDocs: 10, numSegments: 2 };
 const copy = { numDocs: 0, numSegments: 0 };
 
 function setup(initialPath: string | null) {
+  const [scanningEvidence, setScanning] = createSignal(false);
+  const [scanSucceeded, setSucceeded] = createSignal(true);
+  const [discoveredFilePaths, setPaths] = createSignal(["/evidence/disk.E01"]);
   const [projectPath, setPath] = createSignal(initialPath);
   const [hasProject, setOpen] = createSignal(true);
   const { hook, dispose } = createRoot((dispose) => ({
     dispose,
     hook: useSearchIndex({
       hasProject,
+      scanningEvidence,
       projectPath,
-      discoveredFilePaths: () => ["/evidence/disk.E01"],
+      discoveredFilePaths,
+      scanSucceeded,
     }),
   }));
-  return { hook, setPath, setOpen, dispose };
+  return { hook, setPath, setOpen, setScanning, setSucceeded, setPaths, dispose };
 }
 
 describe("useSearchIndex project binding", () => {
@@ -29,6 +34,70 @@ describe("useSearchIndex project binding", () => {
   afterEach(async () => {
     disposeRoot();
     await tick();
+  });
+
+  it("keeps a pending index distinct from a completed search with no hits", async () => {
+    let finish!: (stats: typeof original) => void;
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return new Promise(resolve => { finish = resolve; });
+    });
+    const { hook, dispose } = setup("/case/large.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(hook.opening()).toBe(true);
+    expect(hook.indexReady()).toBe(false);
+    finish(original);
+    await tick();
+    expect(hook.opening()).toBe(false);
+    expect(hook.indexReady()).toBe(true);
+  });
+
+  it("clears stale hits only after a successful empty scan", async () => {
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return original;
+      if (command === "search_get_stats") return copy;
+    });
+    const { hook, setScanning, setSucceeded, setPaths, dispose } = setup("/case/empty.cffx");
+    disposeRoot = dispose;
+    setPaths([]);
+    await tick();
+    setScanning(true);
+    setSucceeded(false);
+    setScanning(false);
+    await tick();
+    expect(mockInvoke.mock.calls.map(([name]) => name)).toEqual(["search_open_index"]);
+    setScanning(true);
+    setSucceeded(true);
+    setScanning(false);
+    await tick();
+    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", { containerPaths: [], indexContent: false });
+    expect(hook.stats()?.numDocs).toBe(0);
+  });
+
+  it("retries the same path after a segment returns and clears the partial-index warning", async () => {
+    let missing = true;
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return original;
+      if (command === "search_get_stats") return { ...original, contentIndexedDocs: missing ? 0 : 4 };
+      if (command === "search_rebuild_index" && missing) throw "Partial index. Missing segment 2";
+    });
+    const { hook, setScanning, dispose } = setup("/case/rescan.cffx");
+    disposeRoot = dispose;
+    await tick();
+    await hook.rebuildIndex(true);
+    expect(hook.indexError()).toContain("Missing segment 2");
+    expect(hook.indexing()).toBe(false);
+    setScanning(true);
+    missing = false;
+    setScanning(false);
+    await tick();
+    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", {
+      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+    });
+    expect(hook.indexError()).toBe("");
+    expect(hook.stats()?.contentIndexedDocs).toBe(4);
+    await hook.rebuildIndex(true);
+    expect(hook.indexing()).toBe(false);
   });
 
   it("retains content indexing on reopen and refreshes stats without a progress event", async () => {

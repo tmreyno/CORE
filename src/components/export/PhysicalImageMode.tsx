@@ -6,6 +6,7 @@
 
 // PhysicalImageMode - E01 / Raw disk image creation UI
 
+import { ManifestCheck } from "../export/ManifestCheck";
 import { Component, Show, For, Accessor, Setter, createMemo, createSignal } from "solid-js";
 import {
   HiOutlineCircleStack,
@@ -138,6 +139,7 @@ export const PhysicalImageMode: Component<PhysicalImageModeProps> = (props) => {
           <SectorRecovery checked={props.zeroFill()} onChange={props.setZeroFill} />
         </Show>
       </Show>
+      <ManifestCheck />
       {/* Imaging Format Selector */}
       <div class="space-y-1">
         <label class="label flex items-center gap-1">

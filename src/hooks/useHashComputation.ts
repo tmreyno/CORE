@@ -92,6 +92,7 @@ export interface UseHashComputationDeps {
   selectedHashAlgorithm: Accessor<HashAlgorithmName>;
   fileHashMap: Accessor<Map<string, FileHashInfo>>;
   setFileHashMap: Setter<Map<string, FileHashInfo>>;
+  onComputedHashesChanged?: () => void;
   hashHistory: Accessor<Map<string, HashHistoryEntry[]>>;
   recordHashToHistory: (
     file: DiscoveredFile,
@@ -147,6 +148,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     selectedHashAlgorithm,
     fileHashMap,
     setFileHashMap,
+    onComputedHashesChanged,
     hashHistory,
     recordHashToHistory,
   } = deps;
@@ -295,6 +297,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       comparisonSource,
     });
     setFileHashMap(hashMap);
+    onComputedHashesChanged?.();
 
     if (verified === false) {
       updateFileStatus(filePath, "error", 100, "Hash mismatch");
@@ -333,7 +336,10 @@ export function useHashComputation(deps: UseHashComputationDeps) {
   const clearCurrentHashes = (paths: Iterable<string>) => {
     const next = new Map(fileHashMap());
     for (const path of paths) next.delete(path);
-    setFileHashMap(next);
+    if (next.size !== fileHashMap().size) {
+      setFileHashMap(next);
+      onComputedHashesChanged?.();
+    }
   };
 
   // ── hashSingleFile ────────────────────────────────────────────────────
@@ -517,6 +523,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         computedAt,
       });
       setFileHashMap(hashMap);
+      onComputedHashesChanged?.();
 
       updateFileStatus(initialStatusKey, "hashed", 100);
       updateFileStatus(sourceId, "hashed", 100);

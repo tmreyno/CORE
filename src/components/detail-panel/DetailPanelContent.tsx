@@ -9,6 +9,7 @@
  * stats, hash progress, container details, and the file tree.
  */
 
+import { Ad1EmbeddedCheck } from "./Ad1EmbeddedCheck";
 import { Show, createSignal, createEffect, createMemo } from "solid-js";
 import {
   HiOutlineClipboardDocument,
@@ -95,12 +96,17 @@ export function DetailPanelContent(props: DetailPanelContentProps) {
               />
 
               <HashDisplay
+                isAd1={!!ad1Info()}
                 fileHash={props.fileHash}
                 isHashing={isHashing}
                 currentProgress={currentProgress}
                 selectedHashAlgorithm={props.selectedHashAlgorithm}
                 storedHashes={props.storedHashes}
               />
+
+              <Show when={ad1Info()} keyed>
+                {(_info) => <Ad1EmbeddedCheck path={file.path} busy={isHashing()} />}
+              </Show>
 
               <HashHistory
                 hashHistory={props.hashHistory}

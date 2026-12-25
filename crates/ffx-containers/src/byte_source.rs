@@ -39,6 +39,17 @@ fn cached_vfs_key(kind: &str, container_path: &str) -> String {
     format!("{}:{}", kind.trim().to_lowercase(), container_path)
 }
 
+/// Drop handles from an earlier segment inventory. The first segment can
+/// keep the same pathname even when a later part has been replaced.
+pub fn invalidate_byte_sources_under(root: &Path) {
+    if let Ok(mut cache) = BYTE_SOURCE_VFS_CACHE.write() {
+        cache.retain(|key, _| {
+            !key.split_once(':')
+                .is_some_and(|(_, path)| Path::new(path).starts_with(root))
+        });
+    }
+}
+
 fn cached_vfs_handle(key: &str) -> Option<Arc<dyn VirtualFileSystem>> {
     let mut cache = BYTE_SOURCE_VFS_CACHE.write().ok()?;
     let entry = cache.get_mut(key)?;
@@ -72,7 +83,7 @@ where
     handle
 }
 
-fn open_cached_ewf_vfs(
+pub fn open_cached_ewf_vfs(
     container_path: &str,
     entry_path: &str,
     container_type: &str,
@@ -87,7 +98,7 @@ fn open_cached_ewf_vfs(
             container_path,
             entry_path,
             container_type,
-            format!("EWF VFS open failed: {e:?}"),
+            e.to_string(),
         )
     })?;
     Ok(cache_vfs_handle(key, vfs))
@@ -834,6 +845,10 @@ mod tests {
         .unwrap();
         assert_eq!(second.read_range(1, 1).unwrap(), b"b");
         assert_eq!(cached_byte_source_vfs_key_count(&cache_key), 1);
+
+        invalidate_byte_sources_under(temp_dir.path());
+        assert_eq!(cached_byte_source_vfs_key_count(&cache_key), 0);
+        assert_eq!(second.read_range(2, 1).unwrap(), b"c");
     }
 
     #[test]

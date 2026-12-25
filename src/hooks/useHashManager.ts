@@ -15,6 +15,7 @@
  */
 
 import { createSignal } from "solid-js";
+import type { DiscoveredFile } from "../types";
 import type { FileManager } from "./useFileManager";
 import { getPreference } from "../components/preferences";
 import { HASH_ALGORITHMS, HASH_ALGORITHM_MAP, type HashAlgorithmName } from "../types/hash";
@@ -37,7 +38,7 @@ function getInitialHashAlgorithm(): HashAlgorithmName {
 
 // ─── Hook ───────────────────────────────────────────────────────────────────
 
-export function useHashManager(fileManager: FileManager) {
+export function useHashManager(fileManager: FileManager, onComputedHashesChanged?: () => void) {
   log.debug("Hook initialized");
 
   // Algorithm signal — owned here, shared with both sub-modules
@@ -78,11 +79,35 @@ export function useHashManager(fileManager: FileManager) {
 
     // Hash history deps
     selectedHashAlgorithm,
+    onComputedHashesChanged,
     fileHashMap: history.fileHashMap,
     setFileHashMap: history.setFileHashMap,
     hashHistory: history.hashHistory,
     recordHashToHistory: history.recordHashToHistory,
   });
+
+  // An unchanged first path can now point to a different collection of parts.
+  // Retain historical comparisons, but require fresh verification for current reports.
+  const invalidateChangedImages = (before: DiscoveredFile[], after: DiscoveredFile[]) => {
+    const previous = new Map(before.map(file => [file.path, file]));
+    const hashes = new Map(history.fileHashMap());
+    const errors = new Map(verificationErrors());
+    const current = new Set(after.map(file => file.path));
+    for (const path of previous.keys()) {
+      if (current.has(path)) continue;
+      hashes.delete(path);
+      errors.delete(path);
+    }
+    for (const file of after) {
+      const old = previous.get(file.path);
+      if (old && old.size === file.size && old.segment_count === file.segment_count &&
+          old.segment_revision === file.segment_revision && old.modified === file.modified) continue;
+      hashes.delete(file.path);
+      errors.delete(file.path);
+    }
+    history.setFileHashMap(hashes);
+    setVerificationErrors(errors);
+  };
 
   // ── clearAll (needs algorithm reset + history clear) ───────────────────
   const clearAll = () => {
@@ -97,6 +122,7 @@ export function useHashManager(fileManager: FileManager) {
   return {
     // State
     verificationErrors,
+    invalidateChangedImages,
     selectedHashAlgorithm,
     setSelectedHashAlgorithm,
     fileHashMap: history.fileHashMap,

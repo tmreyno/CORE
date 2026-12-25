@@ -37,11 +37,14 @@ export interface UseSearchIndexDeps {
   projectPath: () => string | null;
   /** Discovered evidence file paths */
   discoveredFilePaths: () => string[];
+  scanningEvidence?: () => boolean;
+  scanSucceeded?: () => boolean;
 }
 
 export function useSearchIndex(deps: UseSearchIndexDeps) {
   const [indexReady, setIndexReady] = createSignal(false);
   const [indexError, setIndexError] = createSignal("");
+  const [opening, setOpening] = createSignal(false);
   const [indexing, setIndexing] = createSignal(false);
   const [indexProgress, setIndexProgress] = createSignal<IndexProgress | null>(null);
   const [stats, setStats] = createSignal<IndexStats | null>(null);
@@ -55,15 +58,20 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     return path ? path.replace(/(?:\.cffx)?$/i, ".ffxdb") : null;
   });
 
-  let lastIndexedCount = 0;
+  let lastInventory = "";
+  let rescanPending = false;
+  let wantsContent = false;
   let binding = 0;
   let opened = false;
   let transition = Promise.resolve();
 
   const bindIndex = (dbPath: string | null) => {
     const current = ++binding;
-    lastIndexedCount = 0;
+    lastInventory = "";
+    rescanPending = false;
+    wantsContent = false;
     setIndexError("");
+    setOpening(!!dbPath && searchAvailable());
     setIndexReady(false);
     setIndexing(false);
     setStats(null);
@@ -86,24 +94,35 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       setIndexReady(true);
       log.info(`Search index opened: ${next.numDocs} docs, ${next.numSegments} segments`);
     }).catch((err) => {
+      if (current === binding) setIndexError("Could not open the evidence index. Search coverage is limited.");
       log.warn("Failed to switch search index:", err);
+    }).finally(() => {
+      if (current === binding) setOpening(false);
     });
   };
   createEffect(on(ffxdbPath, bindIndex));
 
-  // --- Auto-index when new files appear and index is ready ---
+  // A restored part changes neither the container path nor the number of images.
+  // Ignore partial streaming batches and queue the final inventory behind active work.
   createEffect(on(
-    () => [indexReady(), deps.discoveredFilePaths().length] as const,
-    ([ready, fileCount]) => {
-      if (ready && fileCount > 0 && fileCount !== lastIndexedCount && !indexing()) {
-        if (!searchAvailable()) {
-          return;
-        }
-
-        lastIndexedCount = fileCount;
-        // A metadata-only pass would discard previously indexed content.
-        void indexAllDiscovered((stats()?.contentIndexedDocs ?? 0) > 0);
+    () => [indexReady(), deps.scanningEvidence?.(), deps.discoveredFilePaths(), indexing()] as const,
+    ([ready, scanning, paths, busy]) => {
+      if (scanning) {
+        rescanPending = true;
+        return;
       }
+      if (!ready || !searchAvailable() || busy) return;
+      // A completed empty scan must remove old hits. An initial empty list
+      // during project restore, or a failed scan, must preserve the index.
+      const rescanned = rescanPending;
+      rescanPending = false;
+      if (rescanned && deps.scanSucceeded?.() === false) return;
+      if (!rescanned && !paths.length) return;
+      const inventory = JSON.stringify(paths);
+      if (!rescanned && inventory === lastInventory) return;
+      lastInventory = inventory;
+      const content = wantsContent || (stats()?.contentIndexedDocs ?? 0) > 0;
+      void runIndex(() => indexAllContainers(paths, content), content, !paths.length);
     }
   ));
 
@@ -111,10 +130,8 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   const listen = onIndexProgress((progress) => {
     if (!indexReady()) return;
     setIndexProgress(progress);
-    if (progress.phase === "done") {
-      setIndexing(false);
-      void refreshStats();
-    }
+    // A terminal progress event can arrive before the command's error or stats.
+    // Only the command that started this work may release the busy state.
   });
   onCleanup(() => {
     bindIndex(null);
@@ -123,62 +140,36 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
 
   // --- Public API ---
 
-  /**
-   * Index a single container (metadata only by default).
-   * Call this after a container is loaded.
-   */
-  const indexSingleContainer = async (containerPath: string, includeContent = false) => {
-    if (!searchAvailable()) return;
-    if (!indexReady()) return;
+  const runIndex = async (command: () => Promise<unknown>, includeContent: boolean, refresh = false) => {
+    if (!searchAvailable() || !indexReady() || indexing()) return;
     const current = binding;
+    wantsContent ||= includeContent;
+    setIndexError("");
+    setIndexProgress(null);
+    setIndexing(true);
     try {
-      setIndexing(true);
-      await indexContainer(containerPath, includeContent);
+      await command();
     } catch (err) {
-      log.warn(`Failed to index container ${containerPath}:`, err);
-      if (current === binding) setIndexing(false);
-    }
-  };
-
-  /**
-   * Index all currently discovered containers.
-   */
-  const indexAllDiscovered = async (includeContent = false) => {
-    if (!searchAvailable()) return;
-    if (!indexReady()) return;
-    const paths = deps.discoveredFilePaths();
-    if (paths.length === 0) return;
-    const current = binding;
-    try {
-      setIndexError("");
-      setIndexProgress(null);
-      setIndexing(true);
-      await indexAllContainers(paths, includeContent);
-      if (includeContent && current === binding && indexing()) await refreshStats();
-    } catch (err) {
-      log.warn("Failed to index all containers:", err);
+      log.warn("Evidence indexing failed:", err);
       if (current === binding) setIndexError(String(err).startsWith("Partial index.")
         ? String(err) : "Indexing failed. Check evidence access and retry.");
     } finally {
+      if (current === binding && (includeContent || refresh)) await refreshStats();
       if (current === binding) setIndexing(false);
     }
   };
 
-  /**
-   * Rebuild the entire search index from scratch.
-   */
-  const rebuildIndex = async (includeContent = false) => {
-    if (!searchAvailable()) return;
-    if (!indexReady()) return;
+  const indexSingleContainer = (containerPath: string, includeContent = false) =>
+    runIndex(() => indexContainer(containerPath, includeContent), includeContent);
+
+  const indexAllDiscovered = async (includeContent = false) => {
     const paths = deps.discoveredFilePaths();
-    const current = binding;
-    try {
-      setIndexing(true);
-      await rebuildSearchIndex(paths, includeContent);
-    } catch (err) {
-      log.warn("Failed to rebuild search index:", err);
-      if (current === binding) setIndexing(false);
-    }
+    if (paths.length) await runIndex(() => indexAllContainers(paths, includeContent), includeContent);
+  };
+
+  const rebuildIndex = async (includeContent = false) => {
+    const paths = deps.discoveredFilePaths();
+    if (paths.length) await runIndex(() => rebuildSearchIndex(paths, includeContent), includeContent);
   };
 
   /**
@@ -199,6 +190,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   return {
     /** Whether the search index is open and ready for queries */
     indexReady,
+    opening,
     indexError,
     /** Whether indexing is currently in progress */
     indexing,

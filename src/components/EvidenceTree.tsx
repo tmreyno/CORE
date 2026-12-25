@@ -566,7 +566,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       </Show>
       
       <div class="flex-1 overflow-auto">
-        <Show when={props.busy}><div class="flex items-center justify-center py-8 text-txt-muted">Loading containers...</div></Show>
+        <Show when={props.busy && tree.filteredFiles().length === 0}><div class="flex items-center justify-center py-8 text-txt-muted">Loading containers...</div></Show>
         <Show when={!props.busy && tree.filteredFiles().length === 0}><div class="flex items-center justify-center py-8 text-txt-muted text-center">No forensic containers found. Add evidence files to begin.</div></Show>
         <For each={tree.filteredFiles()}>{(file) => <ContainerNode file={file} />}</For>
       </div>

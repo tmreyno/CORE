@@ -70,6 +70,12 @@ pub struct CompanionOutputInfo {
 #[serde(rename_all = "camelCase")]
 pub struct CompanionHashes {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acquisition_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readback: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub md5: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha1: Option<String>,

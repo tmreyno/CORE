@@ -115,6 +115,12 @@ export function DocumentViewer(props: DocumentViewerProps) {
   const documentTitle = createMemo(() => content()?.title || filename());
   const pageCount = createMemo(() => content()?.page_count ?? metadata()?.page_count ?? 0);
   const fileSize = createMemo(() => content()?.file_size ?? metadata()?.file_size ?? 0);
+  // Avoid expanding a multi-megabyte plain text preview into tens of
+  // thousands of individual paragraphs in WebKit's accessibility tree.
+  const largeText = createMemo(() => {
+    const doc = content();
+    return doc && documentFormat() === "text" && doc.text.length > 65536 ? doc.text : null;
+  });
   const htmlContent = createMemo(() => content()?.html || '');
   const hasMetadata = createMemo(() => metadata() !== null);
   const zoomPercent = createMemo(() => Math.round(scale() * 100));
@@ -290,14 +296,19 @@ export function DocumentViewer(props: DocumentViewerProps) {
                 </div>
               }
             >
-              <div
-                ref={contentRef}
-                class="document-content h-full"
-                style={{
-                  zoom: `${scale()}`,
-                }}
-                innerHTML={htmlContent() || "<p>No content</p>"}
-              />
+              <Show when={largeText()} fallback={
+                <div
+                  ref={contentRef}
+                  class="document-content h-full"
+                  style={{ zoom: `${scale()}` }}
+                  innerHTML={htmlContent() || "<p>No content</p>"}
+                />
+              } keyed>
+                {(text) => (
+                  <div ref={contentRef} class="document-content p-4 whitespace-pre-wrap break-words"
+                    style={{ zoom: `${scale()}` }}>{text}</div>
+                )}
+              </Show>
             </Show>
           </Show>
         </div>

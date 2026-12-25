@@ -34,6 +34,9 @@ export interface CompanionOutputInfo {
 }
 
 export interface CompanionHashes {
+  manifestSha256?: string;
+  acquisitionId?: string;
+  readback?: string;
   md5: string;
   sha1: string;
   sha256: string;

@@ -73,7 +73,7 @@ export const DocumentToolbar: Component<DocumentToolbarProps> = (props) => {
           <HiOutlineMagnifyingGlass class="absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-txt-muted" />
         </div>
         <Show when={props.searchHighlights > 0}>
-          <span class="text-xs text-txt-muted">{props.searchHighlights} found</span>
+          <span class="text-xs text-txt-muted">{props.searchHighlights} found{props.searchHighlights > 1000 ? " (first 1,000 highlighted)" : ""}</span>
         </Show>
       </div>
 

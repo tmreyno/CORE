@@ -39,8 +39,8 @@ pub use operations_v2::{
     get_children_at_addr as get_children_at_addr_v2,
     get_container_status as get_container_status_v2, get_item_info as get_item_info_v2,
     get_item_metadata as get_item_metadata_v2, get_items_metadata as get_items_metadata_v2,
-    get_root_children as get_root_children_v2, read_file_data as read_file_data_v2,
-    verify_item_hash as verify_item_hash_v2, ContainerStatus,
+    get_root_children as get_root_children_v2, invalidate_sessions_under,
+    read_file_data as read_file_data_v2, verify_item_hash as verify_item_hash_v2, ContainerStatus,
 };
 
 // Re-export V2 info
@@ -51,3 +51,5 @@ pub use vfs::Ad1Vfs;
 
 // Re-export companion log helper types
 pub use utils::parsing::{parse_companion_log_with_finder, SharedCompanionInfo, SharedStoredHash};
+
+pub use parser::{verify_embedded, EmbeddedCheck};

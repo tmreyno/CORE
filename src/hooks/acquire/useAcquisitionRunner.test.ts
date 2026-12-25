@@ -25,7 +25,7 @@ describe("acquisition terminal status", () => {
     runner.addTask("physical", "/other", "second", { format: "raw" });
     let finish!: () => void;
     let acknowledge!: () => void;
-    const ok = { verifiedSha256: "a".repeat(64), bytesWritten: 1024, outputPath: "/out/test.dd" };
+    const ok = { manifest: { sha256: "b".repeat(64), path: "/out/test.core-manifest.json", segmentCount: 1, acquisitionId: "test", readback: "verified" }, verifiedSha256: "a".repeat(64), bytesWritten: 1024, outputPath: "/out/test.dd" };
     create.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(ok); }));
     create.mockResolvedValueOnce(ok);
     cancel.mockImplementationOnce(() => new Promise<void>((resolve) => { acknowledge = resolve; }));

@@ -698,7 +698,9 @@ fn hash_batch_file(
     algorithm: &str,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<String, String> {
-    super::physical_media::check_evidence(path)?;
+    if !is_ewf_type(container_type) {
+        super::physical_media::check_evidence(path)?;
+    }
     let scope = batch_hash_cache_scope_for_path(container_type, path);
     if let Some(cached) = scope
         .as_deref()
@@ -1258,6 +1260,7 @@ pub async fn batch_hash(
     files: Vec<BatchFileInput>,
     algorithm: String,
     concurrency_overrides: Option<HashMap<String, usize>>,
+    window: tauri::Window,
     app: tauri::AppHandle,
 ) -> Result<Vec<BatchHashResult>, String> {
     let cmd_start = std::time::Instant::now();
@@ -1355,7 +1358,9 @@ pub async fn batch_hash(
     // on Windows. Each emit() crosses the WebView bridge and can stall the UI.
     let emit_queued = num_files <= 20;
 
+    let pins = Arc::new(super::acquisition_manifest::project_pins(window.label())?);
     for (idx, file) in files.into_iter().enumerate() {
+        let pins = pins.clone();
         let path = file.path.clone();
         let container_type = file.container_type.to_lowercase();
         let algo = worker_algorithm.clone();
@@ -1477,21 +1482,23 @@ pub async fn batch_hash(
 
                 info!(container_type = %container_for_hash, algorithm = %algo_for_hash, path = %path_for_hash, "[HASH-DIAG] About to start hashing");
                 let _hash_start = std::time::Instant::now();
-                let result = hash_batch_file(
-                    &container_for_hash,
-                    &path_for_hash,
-                    &algo_for_hash,
-                    |current, total| {
-                        progress_total.store(
-                            progress_counter_value(total),
-                            std::sync::atomic::Ordering::Relaxed,
-                        );
-                        progress_current.store(
-                            progress_counter_value(current),
-                            std::sync::atomic::Ordering::Relaxed,
-                        );
-                    },
-                );
+                let result = super::acquisition_manifest::check_pin(&path_for_hash, &pins).and_then(|_| {
+                    hash_batch_file(
+                        &container_for_hash,
+                        &path_for_hash,
+                        &algo_for_hash,
+                        |current, total| {
+                            progress_total.store(
+                                progress_counter_value(total),
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                            progress_current.store(
+                                progress_counter_value(current),
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        },
+                    )
+                });
 
                 // Stop progress thread
                 done_flag.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1671,6 +1678,16 @@ pub async fn hash_queue_clear_completed() -> Result<(), String> {
         "Hash queue completed items cleared"
     );
     Ok(())
+}
+
+/// This is separate from hashing the physical AD1 segment bytes.
+#[tauri::command]
+pub async fn ad1_verify_embedded(path: String) -> Result<ffx_ad1::EmbeddedCheck, String> {
+    validate_hash_source_field(Some(&path), "AD1 path", MAX_HASH_SOURCE_FIELD_CHARS)?;
+    super::physical_media::check_evidence(&path)?;
+    tauri::async_runtime::spawn_blocking(move || ffx_ad1::verify_embedded(&path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]

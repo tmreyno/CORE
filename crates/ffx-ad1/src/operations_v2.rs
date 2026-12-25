@@ -113,6 +113,15 @@ impl SessionCache {
 static SESSION_CACHE: LazyLock<RwLock<SessionCache>> =
     LazyLock::new(|| RwLock::new(SessionCache::new(8, 300)));
 
+/// A directory rescan can discover new fragments without changing the first path.
+pub fn invalidate_sessions_under(directory: &Path) {
+    if let Ok(mut cache) = SESSION_CACHE.write() {
+        cache
+            .entries
+            .retain(|path, _| !Path::new(path).starts_with(directory));
+    }
+}
+
 /// Get a cached session or open a new one
 fn get_cached_session<P: AsRef<Path>>(path: P) -> Result<Arc<SessionV2>, Ad1Error> {
     let mut cache = SESSION_CACHE
@@ -146,7 +155,15 @@ pub struct ContainerStatus {
 /// Get container status (segment availability info)
 pub fn get_container_status<P: AsRef<Path>>(path: P) -> Result<ContainerStatus, Ad1Error> {
     let path_str = path.as_ref().to_string_lossy().to_string();
-    let session = get_cached_session(&path)?;
+    // An explicit status check must observe additions, replacements and removals.
+    // Refresh the same session used by subsequent tree and metadata requests.
+    let session = {
+        let mut cache = SESSION_CACHE
+            .write()
+            .map_err(|_| Ad1Error::IoError("Failed to acquire session cache lock".to_string()))?;
+        cache.entries.remove(&path_str);
+        cache.get_or_open(&path)?
+    };
     let status = &session.segment_status;
 
     // Presence alone does not establish that a fragment spans its declared range.
@@ -949,6 +966,35 @@ pub fn verify_item_hash<P: AsRef<Path>>(path: P, item_addr: u64) -> Result<bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_tracks_restored_and_removed_part_at_same_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("image.ad1");
+        let second = first.with_extension("ad2");
+        let mut segment = vec![0u8; 65536];
+        segment[..15].copy_from_slice(b"ADSEGMENTEDFILE");
+        segment[512..526].copy_from_slice(b"ADLOGICALIMAGE");
+        for (pos, value) in [
+            (24, 1u32),
+            (28, 2),
+            (34, 1),
+            (40, 512),
+            (528, 4),
+            (536, 65536),
+        ] {
+            segment[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&first, &segment).unwrap();
+        assert_eq!(get_container_status(&first).unwrap().missing_segments, [2]);
+        segment[24] = 2;
+        std::fs::write(&second, &segment).unwrap();
+        assert!(get_container_status(&first).unwrap().is_complete);
+        assert!(get_cached_session(&first).unwrap().segments[1].is_some());
+        std::fs::remove_file(second).unwrap();
+        assert_eq!(get_container_status(&first).unwrap().missing_segments, [2]);
+        invalidate_sessions_under(dir.path());
+    }
 
     #[test]
     fn identical_item_offsets_do_not_share_bytes_between_images() {

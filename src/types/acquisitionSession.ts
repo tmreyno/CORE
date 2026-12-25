@@ -54,6 +54,10 @@ export interface SessionAcquisitionRecord {
   type: "e01" | "l01" | "raw" | "aff4" | "archive" | "file_copy" | "memory" | "triage";
   status: "in_progress" | "completed" | "failed" | "cancelled";
   verified?: boolean;
+  verifiedAtAcquisition?: boolean;
+  manifest?: import("../api/acquisitionManifest").AcquisitionManifest;
+  integrityCheckedAt?: string;
+  integrityError?: string;
   outputPath: string;
   sources: string[];
 

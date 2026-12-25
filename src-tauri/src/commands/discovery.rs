@@ -164,6 +164,7 @@ fn discover_evidence_files_blocking(
         return Err(format!("Path is not a directory: {}", path.display()));
     }
 
+    super::vfs::invalidate_evidence_under(&path);
     let files = if recursive {
         containers::scan_directory_recursive(&dir_path)?
     } else {
@@ -250,6 +251,7 @@ pub async fn scan_directory_streaming(
     let dir_path_clone = dirPath.clone();
     let callback_emitted_clone = Arc::clone(&callback_emitted);
     let scan_handle = tauri::async_runtime::spawn_blocking(move || {
+        super::vfs::invalidate_evidence_under(std::path::Path::new(&dir_path_clone));
         containers::scan_directory_streaming(&dir_path_clone, recursive, |file| {
             let current = callback_emitted_clone.fetch_add(1, Ordering::Relaxed);
             if current < DISCOVERY_MAX_SCAN_RESULTS {
@@ -761,6 +763,7 @@ mod tests {
             container_type: "E01".to_string(),
             size: 42,
             segment_count: None,
+            segment_revision: None,
             segment_files: None,
             segment_sizes: None,
             total_segment_size: None,

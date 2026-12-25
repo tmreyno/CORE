@@ -48,19 +48,23 @@ export function getFormatIcon(format: string): string {
  * @returns Number of matches found
  */
 export function performSearch(contentRef: HTMLElement | undefined, searchQuery: string): number {
-  if (!searchQuery || !contentRef) {
+  if (!contentRef) {
     return 0;
   }
 
   // Clear previous highlights
   const highlighted = contentRef.querySelectorAll(".search-highlight");
+  const parents = new Set<Node>();
   highlighted.forEach((el) => {
     const parent = el.parentNode;
     if (parent) {
       parent.replaceChild(document.createTextNode(el.textContent || ""), el);
-      parent.normalize();
+      parents.add(parent);
     }
   });
+
+  parents.forEach(parent => parent.normalize());
+  if (!searchQuery) return 0;
 
   // Walk text nodes to find and highlight matches
   let count = 0;
@@ -76,9 +80,10 @@ export function performSearch(contentRef: HTMLElement | undefined, searchQuery: 
     let start = 0;
     let idx: number;
     while ((idx = searchText.indexOf(searchTerm, start)) !== -1) {
-      matches.push({ node, start: idx, length: searchQuery.length });
+      // Count all occurrences but bound DOM work for common terms.
+      if (count < 1000) matches.push({ node, start: idx, length: searchQuery.length });
       count++;
-      start = idx + 1;
+      start = idx + searchTerm.length;
     }
   }
 

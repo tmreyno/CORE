@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { Show } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import {
   HiOutlineDocumentText,
   HiOutlinePlusCircle,
@@ -21,6 +21,8 @@ interface EmptyStateNoProjectProps {
 
 /** Welcome screen shown when no project is loaded */
 export function EmptyStateNoProject(props: EmptyStateNoProjectProps) {
+  const [projectPath, setProjectPath] = createSignal("");
+  const validPath = () => /^(?:\/|[A-Za-z]:[\\/]|\\\\).+\.cffx$/i.test(projectPath().trim());
   return (
     <div class="text-center p-5 max-w-lg min-w-0 m-auto">
       <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-bg-secondary flex flex-wrap items-center justify-center">
@@ -51,6 +53,33 @@ export function EmptyStateNoProject(props: EmptyStateNoProjectProps) {
       
       {/* Recent Projects */}
       <Show when={props.onOpenProject && isTauri}>
+        <details class="mb-5 text-left">
+          <summary class="cursor-pointer text-accent text-sm text-center">Open by path</summary>
+          <form
+            class="mt-3 space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (validPath()) props.onOpenProject?.(projectPath().trim());
+            }}
+          >
+            <label class="text-xs text-txt-secondary" for="saved-project-path">Full path to the .cffx project file</label>
+            <div class="flex gap-2">
+              <input
+                id="saved-project-path"
+                class="min-w-0 flex-1 rounded border border-border bg-bg px-2 text-sm text-txt"
+                placeholder="Paste project path"
+                value={projectPath()}
+                onInput={(event) => setProjectPath(event.currentTarget.value)}
+                spellcheck={false}
+                autocomplete="off"
+              />
+              <button class="btn btn-primary" disabled={!validPath()} type="submit">Open</button>
+            </div>
+            <Show when={projectPath().trim() && !validPath()}>
+              <p class="text-xs text-warning" role="status">Enter an absolute path ending in .cffx.</p>
+            </Show>
+          </form>
+        </details>
         <div class="mt-2 mb-6 text-left">
           <RecentProjectsList 
             onOpenProject={props.onOpenProject!} 

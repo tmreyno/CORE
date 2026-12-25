@@ -113,6 +113,18 @@ describe("DocumentViewer", () => {
       });
     });
 
+    it("renders large plain text as a single text node", async () => {
+      const text = "sample <b>evidence</b>\n".repeat(4000);
+      mockInvoke.mockImplementation(async (cmd: string) => cmd === "document_read"
+        ? { ...mockDocumentResponse, content: { ...mockDocumentResponse.content, format: "Text", text } }
+        : mockMetadataResponse);
+      const { container } = renderComponent(() => <DocumentViewer path="/tmp/book.txt" />);
+      await tick();
+      const preview = container.querySelector(".document-content");
+      expect(preview?.textContent).toBe(text);
+      expect(preview?.childElementCount).toBe(0);
+    });
+
     it("calls source document commands when an evidence source is provided", async () => {
       const source = {
         containerPath: "/evidence/case.ad1",

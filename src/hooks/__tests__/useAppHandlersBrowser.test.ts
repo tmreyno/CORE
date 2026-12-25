@@ -48,6 +48,7 @@ function createDeps() {
     setLeftPanelTab: vi.fn(),
     setLeftCollapsed: vi.fn(),
     handleScanEvidence: vi.fn(),
+    onBookmarkActive: vi.fn(),
     setShowSearchPanel: vi.fn(),
     setShowReportWizard: vi.fn(),
     setShowSettingsPanel: vi.fn(),
@@ -57,6 +58,14 @@ function createDeps() {
 }
 
 describe("useAppHandlers browser runtime guards", () => {
+  it("routes the workspace bookmark command to the active entry", () => {
+    const deps = createDeps();
+    const handlers = useAppHandlers(deps as any);
+    handlers.handleQuickAction({ id: "bookmark", command: "bookmark_add", icon: "bookmark", name: "Add Bookmark", shortcut: "Ctrl+B" });
+    expect(deps.onBookmarkActive).toHaveBeenCalledOnce();
+    expect(deps.toast.info).not.toHaveBeenCalled();
+  });
+
   it("does not scan processed database locations outside Tauri", async () => {
     const deps = createDeps();
     const handlers = useAppHandlers(deps as any);

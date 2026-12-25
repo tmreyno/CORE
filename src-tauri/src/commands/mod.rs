@@ -28,6 +28,7 @@
 //! - `discovery`: Path and evidence discovery utilities
 //! - `export`: File export operations
 
+pub mod acquisition_manifest;
 pub mod analysis;
 pub mod archive; // Archive inspection only (no creation)
 pub mod archive_create; // Archive creation with sevenzip-ffi

@@ -281,6 +281,7 @@ pub(super) fn create_image(
     options: EwfExportOptions,
     mut emit: impl FnMut(EwfExportProgress),
 ) -> Result<EwfExportResult, String> {
+    let started = chrono::Utc::now().to_rfc3339();
     let verify = options.verify_after_write.unwrap_or(true);
     let write_percent = if verify { 50.0 } else { 99.0 };
     let start = std::time::Instant::now();
@@ -473,7 +474,7 @@ pub(super) fn create_image(
 
     // Set up streaming hashers
     use md5::Digest as _;
-    let mut source_hash = verify.then(sha2::Sha256::new);
+    let mut source_hash = sha2::Sha256::new();
     let mut md5_hasher: Option<md5::Md5> = if compute_md5 {
         Some(md5::Md5::new())
     } else {
@@ -577,9 +578,7 @@ pub(super) fn create_image(
 
             let data = &buf[..bytes_read];
 
-            if let Some(h) = &mut source_hash {
-                h.update(data);
-            }
+            source_hash.update(data);
             // Update hashers
             if let Some(ref mut hasher) = md5_hasher {
                 hasher.update(data);
@@ -673,12 +672,34 @@ pub(super) fn create_image(
         .close()
         .map_err(|e| format!("Failed to finalize and close EWF container: {e}"))?;
     created_outputs.disarm();
-    if let Some(device) = media.as_mut() {
-        device.finish()?;
+    let media_result = media.as_mut().map(|device| device.finish()).transpose();
+
+    let stream_sha256 = hex::encode(source_hash.finalize());
+    let primary = ewf_primary_output_path(&options.output_path, format);
+    let paths = libewf_ffi::EwfReader::open(&primary)
+        .map_err(|e| format!("Cannot inventory closed image: {e}"))?
+        .segment_paths()
+        .to_vec();
+    let prepared = super::acquisition_manifest::Capture {
+        base: options.output_path.clone(),
+        format: format.extension().trim_start_matches('.').into(),
+        started,
+        settings: serde_json::to_value(&options).map_err(|e| e.to_string())?,
+        size: total_bytes,
+        stream: stream_sha256.clone(),
+        media: media.as_ref().map(|m| m.provenance()),
+    }
+    .prepare(paths.as_slice(), &cancel_flag)?;
+    if let Err(error) = media_result {
+        let receipt = prepared.publish(None, true)?;
+        return Err(format!(
+            "{error}. Manifest {} SHA-256 {}",
+            receipt.path, receipt.sha256
+        ));
     }
 
     // Keep the finalized output for diagnosis if readback fails. Never emit Complete on failure.
-    let verified_sha256 = if let Some(expected) = source_hash.map(|h| hex::encode(h.finalize())) {
+    let verified_sha256 = if let Some(expected) = verify.then_some(stream_sha256) {
         super::post_acquisition::verify_ewf(
             &ewf_primary_output_path(&options.output_path, format),
             total_bytes,
@@ -713,6 +734,7 @@ pub(super) fn create_image(
     if cancel_flag.load(Ordering::Relaxed) {
         return Err("Acquisition cancelled. Finalized output retained as unverified.".into());
     }
+    let manifest = prepared.publish(verified_sha256.as_deref(), false)?;
     pending.finish()?;
     let duration = start.elapsed();
     let format_str = format.extension().trim_start_matches('.').to_string();
@@ -737,6 +759,7 @@ pub(super) fn create_image(
 
     Ok(EwfExportResult {
         verified_sha256,
+        manifest,
         output_path: format!("{}{}", options.output_path, format.extension()),
         format: format_str,
         bytes_written: global_bytes_written,

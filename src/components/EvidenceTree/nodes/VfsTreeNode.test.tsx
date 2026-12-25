@@ -128,6 +128,21 @@ describe("VfsTreeNode", () => {
     document.body.innerHTML = "";
   });
 
+  it("opens a collapsed NTFS folder from its label without previewing it as a file", () => {
+    const entry = makeVfsEntry({ name: "Acquisitions", path: "/Partition1_NTFS/Acquisitions", isDir: true });
+    const onToggle = vi.fn();
+    const onClick = vi.fn();
+    const { container, dispose } = renderComponent(() => (
+      <VfsTreeNode entry={entry} containerPath="/case/disk.E01" depth={1} partitionIndex={0}
+        isExpanded={() => false} isLoading={() => false} isSelected={() => false}
+        getChildren={() => []} onToggle={onToggle} onClick={onClick} />
+    ));
+    container.querySelector<HTMLElement>('[role="treeitem"]')!.click();
+    expect(onToggle).toHaveBeenCalledWith("/case/disk.E01", entry.path);
+    expect(onClick).not.toHaveBeenCalled();
+    dispose();
+  });
+
   it("caps expanded directory child rendering and loads more on demand", () => {
     const entry = makeVfsEntry({
       name: "System32",

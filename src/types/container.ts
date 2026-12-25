@@ -235,6 +235,7 @@ export type DiscoveredFile = {
   container_type: string;
   size: number;
   segment_count?: number;
+  segment_revision?: string;
   total_segment_size?: number | null;
   created?: string;
   modified?: string;

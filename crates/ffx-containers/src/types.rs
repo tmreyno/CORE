@@ -195,6 +195,8 @@ pub struct DiscoveredFile {
     pub container_type: String,
     pub size: u64,
     pub segment_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment_revision: Option<String>,
     pub segment_files: Option<Vec<String>>,
     pub segment_sizes: Option<Vec<u64>>,
     pub total_segment_size: Option<u64>,
@@ -411,6 +413,7 @@ mod tests {
             container_type: "E01".to_string(),
             size: 640 * 1024 * 1024,
             segment_count: Some(2),
+            segment_revision: None,
             segment_files: Some(vec!["disk.E01".to_string(), "disk.E02".to_string()]),
             segment_sizes: Some(vec![640 * 1024 * 1024, 300 * 1024 * 1024]),
             total_segment_size: Some(940 * 1024 * 1024),

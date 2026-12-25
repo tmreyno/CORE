@@ -63,7 +63,13 @@ export function VfsEntryRow(props: VfsEntryRowProps): JSX.Element {
       isExpanded={props.isExpanded}
       isLoading={props.isLoading}
       hasChildren={props.hasChildren}
-      onClick={props.onClick}
+      onClick={() => {
+        if (props.entry.isDir) {
+          if (!props.isLoading && !props.isExpanded) props.onToggle();
+          return;
+        }
+        props.onClick();
+      }}
       onToggle={props.onToggle}
       entryType={props.isNestedContainer ? "container" : undefined}
       data-entry-path={props.entry.path}

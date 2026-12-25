@@ -23,6 +23,12 @@ use crate::search::indexer::{IndexPhase, IndexProgress, IndexingState};
 use crate::search::query::{SearchOptions, SearchResults};
 use crate::search::IndexStats;
 
+fn window_index_state(window: tauri::Window) -> IndexingState {
+    IndexingState::with_progress(move |progress| {
+        let _ = window.emit("search-index-progress", progress);
+    })
+}
+
 // =============================================================================
 // Index Lifecycle Commands
 // =============================================================================
@@ -119,7 +125,7 @@ pub async fn search_index_container(
     let container = containerPath.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let state = IndexingState::new();
+        let state = window_index_state(window_clone.clone());
 
         // Emit initial progress
         let _ = window_clone.emit(
@@ -167,59 +173,17 @@ pub async fn search_index_all(
     let window_clone = window.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let state = IndexingState::new();
-        let mut total_indexed = 0u64;
-        let mut issues = Vec::new();
-
-        for (i, container) in containerPaths.iter().enumerate() {
-            // Emit progress
-            let _ = window_clone.emit(
-                "search-index-progress",
-                IndexProgress {
-                    container_path: container.clone(),
-                    phase: IndexPhase::IndexingMetadata,
-                    files_indexed: state.files_indexed.load(Ordering::Relaxed),
-                    files_total: state.files_total.load(Ordering::Relaxed),
-                    content_extracted: state.content_extracted.load(Ordering::Relaxed),
-                    current_file: format!("Container {}/{}", i + 1, containerPaths.len()),
-                    percent: if !containerPaths.is_empty() {
-                        (i as f64 / containerPaths.len() as f64) * 100.0
-                    } else {
-                        0.0
-                    },
-                },
-            );
-
-            // Delete existing entries for this container
-            idx.delete_container(container)?;
-            let name = std::path::Path::new(container)
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy();
-            if crate::ad1::is_ad1(container).unwrap_or(false) {
-                if let Ok(status) = crate::ad1::get_container_status_v2(container) {
-                    if !status.is_complete {
-                        issues.push(format!("{name} — {}", status.status_message));
-                    }
-                }
-            }
-
-            let before = state.content_errors.load(Ordering::Relaxed);
-            match search::indexer::index_container(&idx, container, indexContent, &state) {
-                Ok(count) => total_indexed += count,
-                Err(e) => {
-                    // Publish the deletion even if the last container could not be opened.
-                    idx.commit()?;
-                    issues.push(format!("{name} — {e}"));
-                }
-            }
-            let errors = state.content_errors.load(Ordering::Relaxed) - before;
-            if errors > 0 {
-                issues.push(format!(
-                    "{name} — could not read content for {errors} entries"
-                ));
-            }
+        let state = window_index_state(window_clone.clone());
+        let stamp = search::inventory::inventory(&containerPaths, indexContent);
+        if stamp
+            .as_deref()
+            .is_some_and(|revision| idx.matches_inventory(revision))
+        {
+            return Ok(idx.searcher().num_docs());
         }
+        // A changed inventory can also mean evidence was removed. Replace
+        // the prior set so those hits cannot survive a rescan.
+        let result = search::indexer::rebuild_index(&idx, &containerPaths, indexContent, &state);
 
         // Emit done
         let _ = window_clone.emit(
@@ -235,15 +199,7 @@ pub async fn search_index_all(
             },
         );
 
-        info!(
-            "Indexed {} files across {} containers",
-            total_indexed,
-            containerPaths.len()
-        );
-        if !issues.is_empty() {
-            return Err(format!("Partial index. {}", issues.join(" · ")));
-        }
-        Ok(total_indexed)
+        result
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?
@@ -262,7 +218,7 @@ pub async fn search_rebuild_index(
     let window_clone = window.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let state = IndexingState::new();
+        let state = window_index_state(window_clone.clone());
 
         let _ = window_clone.emit(
             "search-index-progress",

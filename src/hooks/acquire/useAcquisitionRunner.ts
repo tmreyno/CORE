@@ -25,6 +25,7 @@ import type {
   AcquisitionTaskType,
   AcquisitionPhase,
 } from "./types";
+import { requireManifest } from "../../api/acquisitionManifest";
 import { ACQUISITION_PRIORITY, defaultConfig } from "./types";
 
 // API wrappers
@@ -253,10 +254,10 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
           await dbSync.updateExport({
             ...exportRecord,
             status: "completed",
-            optionsJson: JSON.stringify({ verifyResult: result.verified ? "verified" : "skipped" }),
+            optionsJson: JSON.stringify({ manifest: result.manifest, mediaSha256: result.hashes.sha256, verifyResult: result.verified ? "verified" : "skipped" }),
             totalBytes: result.outputSize,
             completedAt,
-            manifestHash: result.hashes.sha256 || result.hashes.sha1 || result.hashes.md5 || "",
+            manifestHash: result.manifest?.sha256 || result.hashes.sha256 || result.hashes.sha1 || result.hashes.md5 || "",
           });
         }
 
@@ -270,6 +271,8 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
             format: task.config.format || task.type,
             status: "completed",
             verified: result.verified === true,
+            verifiedAtAcquisition: result.verified === true,
+            manifest: result.manifest,
             startedAt,
             completedAt,
             durationMs,
@@ -293,6 +296,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
 
         // Write companion file + update evidence collection
         handleAcquisitionComplete({
+          manifest: result.manifest,
           acquisitionType: mapAcquisitionType(task),
           verifyResult: result.verified ? "verified" : "skipped",
           outputPath: result.outputPath,
@@ -535,6 +539,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
     return {
       verified: true,
       outputPath: result.outputPath,
+      manifest: requireManifest(result.manifest, true),
       outputSize: result.bytesWritten,
       hashes: {
         sha256: result.verifiedSha256,
@@ -592,6 +597,7 @@ export function useAcquisitionRunner(opts: AcquisitionRunnerOptions) {
     return {
       verified: true,
       outputPath: result.outputPath,
+      manifest: requireManifest(result.manifest, true),
       outputSize: result.bytesWritten,
       hashes: {
         sha256: result.verifiedSha256,

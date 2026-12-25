@@ -127,6 +127,7 @@ export interface AcquisitionTaskProgress {
 
 export interface AcquisitionTaskResult {
   verified?: boolean;
+  manifest?: import("../../api/acquisitionManifest").AcquisitionManifest;
   outputPath: string;
   outputSize: number;
   hashes: Record<string, string>;

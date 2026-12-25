@@ -311,6 +311,7 @@ fn run_full(context: tauri::Context) {
             commands::ufed::ufed_extract,
             // EWF/E01 verify
             commands::e01_v3_verify,
+            commands::ad1_verify_embedded,
             // RAW verify
             commands::raw_verify,
             // VFS commands
@@ -579,6 +580,7 @@ fn run_full(context: tauri::Context) {
             commands::ewf_read_image_info,
             // Raw disk image export commands (.dd/.img)
             commands::raw_create_image,
+            commands::acquisition_manifest::recheck_acquisition_manifest,
             commands::raw_cancel_export,
             // L01 export commands (pure-Rust writer)
             commands::l01_create_image,
@@ -794,6 +796,7 @@ pub fn run_acquire(context: tauri::Context) {
             commands::ufed::ufed_extract,
             // EWF/E01 verify
             commands::e01_v3_verify,
+            commands::ad1_verify_embedded,
             // RAW verify
             commands::raw_verify,
             // VFS commands
@@ -1012,6 +1015,7 @@ pub fn run_acquire(context: tauri::Context) {
             commands::ewf_read_image_info,
             // Raw disk image export commands (.dd/.img)
             commands::raw_create_image,
+            commands::acquisition_manifest::recheck_acquisition_manifest,
             commands::raw_cancel_export,
             // L01 export commands (pure-Rust writer)
             commands::l01_create_image,

@@ -8,6 +8,7 @@
  * useEwfExportState — E01/EWF physical image creation state and handler.
  */
 
+import { requireManifest } from "../../api/acquisitionManifest";
 import { createEffect, createSignal, on } from "solid-js";
 import { createE01Image, buildEwfExportOptions } from "../../api/ewfExport";
 import { formatBytes } from "../../api/archiveCreate";
@@ -156,6 +157,7 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
         throw new Error("The desktop backend did not confirm SHA-256 readback.");
       }
       const verified = ewfOptions.verifyAfterWrite !== false;
+      const manifest = requireManifest(result.manifest, verified);
       const verifyStatus = verified ? " | Verified (SHA-256)" : " | Verification skipped";
 
       options.onActivityUpdate?.(activity.id, completeActivity(activity));
@@ -168,17 +170,21 @@ export function useEwfExportState(options: UseEwfExportStateOptions) {
       );
       options.onComplete?.(result.outputPath);
 
-      await dbSync.updateExport({
+      const recorded = await dbSync.updateExport({
         ...dbRecord,
         status: "completed",
-        optionsJson: JSON.stringify({ ...JSON.parse(dbRecord.optionsJson ?? "{}"), verifyResult: verified ? "verified" : "skipped" }),
+        optionsJson: JSON.stringify({ ...JSON.parse(dbRecord.optionsJson ?? "{}"), manifest, mediaSha256: result.verifiedSha256, verifyResult: verified ? "verified" : "skipped" }),
         completedAt: new Date().toISOString(),
         totalBytes: result.bytesWritten,
         totalFiles: result.filesIncluded,
-        manifestHash: result.verifiedSha256 || result.md5Hash || result.sha1Hash || undefined,
+        manifestHash: manifest.sha256,
       });
 
+      if (recorded === false) {
+        toast.warning("Project receipt unavailable", "Preserve this manifest SHA-256 separately. " + manifest.sha256);
+      }
       handleAcquisitionComplete({
+        manifest,
         acquisitionType: "e01",
         outputPath: result.outputPath,
         sources: capturedSources,

@@ -41,6 +41,11 @@ describe("normalizeContainerFields", () => {
         },
       }) as unknown as ContainerInfo;
 
+    it("does not present the fast scan placeholder as an empty image", () => {
+      const fields = normalizeContainerFields(makeAd1Info({ item_count: 0 }), []);
+      expect(findField(fields, "Items")?.value).toBe("Not counted");
+    });
+
     it("maps all AD1 fields", () => {
       const fields = normalizeContainerFields(makeAd1Info(), []);
       expect(findField(fields, "Format")?.value).toBe("AD1 (ADSEGMENTEDFILE)");

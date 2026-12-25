@@ -15,6 +15,7 @@
 //! named `<project>.ffxdb-index/`.
 
 pub mod indexer;
+pub(crate) mod inventory;
 pub mod query;
 
 use std::collections::HashMap;
@@ -24,7 +25,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use tantivy::directory::MmapDirectory;
-use tantivy::query::AllQuery;
 use tantivy::schema::*;
 use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
 use tracing::{info, warn};
@@ -268,12 +268,22 @@ impl SearchIndex {
 
     /// Commit all pending writes to disk.
     pub fn commit(&self) -> Result<(), String> {
+        self.commit_with_inventory(None)
+    }
+
+    fn commit_with_inventory(&self, inventory: Option<&str>) -> Result<(), String> {
         let mut writer_guard = self
             .writer
             .lock()
             .map_err(|e| format!("Writer lock poisoned: {}", e))?;
         if let Some(ref mut writer) = *writer_guard {
-            writer
+            let mut commit = writer
+                .prepare_commit()
+                .map_err(|e| format!("Failed to prepare search index: {e}"))?;
+            if let Some(stamp) = inventory {
+                commit.set_payload(stamp);
+            }
+            commit
                 .commit()
                 .map_err(|e| format!("Failed to commit index: {}", e))?;
             // A search immediately after indexing must see this commit.
@@ -359,45 +369,44 @@ impl SearchIndex {
         let mut container_type_counts = HashMap::new();
         let mut extension_counts = HashMap::new();
 
-        if num_docs > 0 {
-            let limit = usize::try_from(num_docs).unwrap_or(usize::MAX);
-            if let Ok(doc_addrs) =
-                searcher.search(&AllQuery, &tantivy::collector::TopDocs::with_limit(limit))
+        // Statistics need every live document, without scoring or allocating
+        // a ranked hit for each entry in a large evidence set.
+        for segment in searcher.segment_readers() {
+            let Ok(store) = segment.get_store_reader(1) else {
+                continue;
+            };
+            for doc in store
+                .iter::<TantivyDocument>(segment.alive_bitset())
+                .flatten()
             {
-                for (_score, doc_addr) in doc_addrs {
-                    let Ok(doc) = searcher.doc::<TantivyDocument>(doc_addr) else {
-                        continue;
-                    };
+                let size = get_u64_field(&doc, self.fields.size);
+                let has_content = get_text_field(&doc, self.fields.content)
+                    .map(|content| !content.trim().is_empty())
+                    .unwrap_or(false);
 
-                    let size = get_u64_field(&doc, self.fields.size);
-                    let has_content = get_text_field(&doc, self.fields.content)
-                        .map(|content| !content.trim().is_empty())
-                        .unwrap_or(false);
-
-                    total_indexed_bytes = total_indexed_bytes.saturating_add(size);
-                    if has_content {
-                        content_docs = content_docs.saturating_add(1);
-                    }
-
-                    add_summary(
-                        &mut category_counts,
-                        get_text_field(&doc, self.fields.file_category),
-                        size,
-                        has_content,
-                    );
-                    add_summary(
-                        &mut container_type_counts,
-                        get_text_field(&doc, self.fields.container_type),
-                        size,
-                        has_content,
-                    );
-                    add_summary(
-                        &mut extension_counts,
-                        get_text_field(&doc, self.fields.extension),
-                        size,
-                        has_content,
-                    );
+                total_indexed_bytes = total_indexed_bytes.saturating_add(size);
+                if has_content {
+                    content_docs = content_docs.saturating_add(1);
                 }
+
+                add_summary(
+                    &mut category_counts,
+                    get_text_field(&doc, self.fields.file_category),
+                    size,
+                    has_content,
+                );
+                add_summary(
+                    &mut container_type_counts,
+                    get_text_field(&doc, self.fields.container_type),
+                    size,
+                    has_content,
+                );
+                add_summary(
+                    &mut extension_counts,
+                    get_text_field(&doc, self.fields.extension),
+                    size,
+                    has_content,
+                );
             }
         }
 

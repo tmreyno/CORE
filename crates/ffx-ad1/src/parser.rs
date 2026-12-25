@@ -1354,6 +1354,111 @@ fn checked_ad1_item_output_path(
 // TESTS
 // =============================================================================
 
+/// Verify the embedded MD5 and SHA-1 values in one pass. Counts refer to
+/// files, including those for which only one of the digests was stored.
+#[derive(Default, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedCheck {
+    pub matched: u64,
+    pub mismatched: u64,
+    pub no_digest: u64,
+    pub md5_checked: u64,
+    pub sha1_checked: u64,
+    pub examples: Vec<String>,
+}
+
+pub fn verify_embedded(path: &str) -> Result<EmbeddedCheck, String> {
+    let status = crate::get_container_status_v2(path).map_err(|e| e.to_string())?;
+    if !status.is_complete {
+        return Err(status.status_message);
+    }
+    let mut session = Session::open(path).map_err(|e| e.to_string())?;
+    let mut result = EmbeddedCheck::default();
+    for item in std::mem::take(&mut session.root_items) {
+        session.check_embedded_item(&item, "", &mut result)?;
+    }
+    Ok(result)
+}
+
+impl Session {
+    fn check_embedded_item(
+        &mut self,
+        item: &Item,
+        parent: &str,
+        result: &mut EmbeddedCheck,
+    ) -> Result<(), String> {
+        let path = join_path(parent, &item.name);
+        if item.item_type != AD1_FOLDER_SIGNATURE {
+            let md5 = find_hash(&item.metadata, MD5_HASH);
+            let sha1 = find_hash(&item.metadata, SHA1_HASH);
+            if md5.is_none() && sha1.is_none() {
+                result.no_digest += 1;
+            } else {
+                let (m, s) = self
+                    .embedded_digests(item)
+                    .map_err(|e| format!("{path} — {e}"))?;
+                result.md5_checked += u64::from(md5.is_some());
+                result.sha1_checked += u64::from(sha1.is_some());
+                if md5.is_some_and(|h| !m.eq_ignore_ascii_case(&h))
+                    || sha1.is_some_and(|h| !s.eq_ignore_ascii_case(&h))
+                {
+                    result.mismatched += 1;
+                    if result.examples.len() < 5 {
+                        result.examples.push(path.clone());
+                    }
+                } else {
+                    result.matched += 1;
+                }
+            }
+        }
+        for child in &item.children {
+            self.check_embedded_item(child, &path, result)?;
+        }
+        Ok(())
+    }
+
+    fn embedded_digests(&mut self, item: &Item) -> Result<(String, String), ContainerError> {
+        use ffx_common::hash::StreamingHasher;
+        let mut md5 = StreamingHasher::new(HashAlgorithm::Md5);
+        let mut sha1 = StreamingHasher::new(HashAlgorithm::Sha1);
+        let mut remaining = item.decompressed_size;
+        if remaining > 0 {
+            if item.zlib_metadata_addr == 0 {
+                return Err(ContainerError::ParseError(
+                    "Missing compressed data address".into(),
+                ));
+            }
+            // Read each block once without caching a decompressed multi-GB file.
+            const MAX_BLOCK: usize = 64 * 1024 * 1024;
+            for pair in self.read_zlib_chunk_addresses(item)?.windows(2) {
+                let len = Self::checked_compressed_len(pair[0], pair[1])?;
+                if len == 0 {
+                    continue;
+                }
+                if len > MAX_BLOCK {
+                    return Err(ContainerError::ParseError(
+                        "AD1 compressed block exceeds 64 MiB".into(),
+                    ));
+                }
+                let compressed = self.read_bytes(pair[0], len)?;
+                let chunk = Self::read_zlib_chunk_limited(
+                    &compressed,
+                    remaining.min(MAX_BLOCK as u64) as usize,
+                )?;
+                md5.update(&chunk);
+                sha1.update(&chunk);
+                remaining -= chunk.len() as u64;
+            }
+        }
+        if remaining != 0 {
+            return Err(ContainerError::ParseError(format!(
+                "Missing {remaining} decompressed bytes"
+            )));
+        }
+        Ok((md5.finalize(), sha1.finalize()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1697,6 +1802,47 @@ mod tests {
         let data = session.read_file_data_range(&item, 8, 4).unwrap();
 
         assert_eq!(data, b"cccc");
+        // A successful preview does not cover earlier compressed blocks.
+        assert!(session.embedded_digests(&item).is_err());
+    }
+
+    #[test]
+    fn embedded_hashes_span_chunks_and_require_the_declared_length() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("embedded.ad1");
+        let mut logical = vec![0u8; 128];
+        write_u64_le(&mut logical, 32, 2);
+        write_u64_le(&mut logical, 40, 128);
+        logical.extend(zlib_bytes(b"abcd"));
+        let next = logical.len() as u64;
+        write_u64_le(&mut logical, 48, next);
+        logical.extend(zlib_bytes(b"ef"));
+        let end = logical.len() as u64;
+        write_u64_le(&mut logical, 56, end);
+        let mut data = vec![0u8; AD1_LOGICAL_MARGIN as usize];
+        data.extend(logical);
+        std::fs::write(&path, data).unwrap();
+        let mut session = test_session_for_logical_data(&path, end);
+        let mut item = Item {
+            id: 1,
+            name: "test".into(),
+            item_type: 0,
+            decompressed_size: 6,
+            zlib_metadata_addr: 32,
+            metadata: vec![],
+            children: vec![],
+        };
+        assert_eq!(
+            session.embedded_digests(&item).unwrap(),
+            (
+                compute_hash(b"abcdef", HashAlgorithm::Md5),
+                compute_hash(b"abcdef", HashAlgorithm::Sha1)
+            )
+        );
+        for size in [5, 7] {
+            item.decompressed_size = size;
+            assert!(session.embedded_digests(&item).is_err());
+        }
     }
 
     #[test]

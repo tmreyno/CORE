@@ -79,7 +79,7 @@ impl Drop for CreatedRawSegments {
 }
 
 /// Options for creating a raw disk image
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawExportOptions {
     /// Reopen the closed image and compare its SHA-256 with the source stream (default true).
@@ -132,6 +132,7 @@ pub struct RawExportProgress {
 pub struct RawExportResult {
     /// Present only after a successful comparison with the original bytes.
     pub verified_sha256: Option<String>,
+    pub manifest: super::acquisition_manifest::Receipt,
     pub output_path: String,
     pub bytes_written: u64,
     pub files_included: usize,
@@ -282,6 +283,7 @@ pub(super) fn create_image(
     options: RawExportOptions,
     mut emit: impl FnMut(RawExportProgress),
 ) -> Result<RawExportResult, String> {
+    let started = chrono::Utc::now().to_rfc3339();
     let verify = options.verify_after_write.unwrap_or(true);
     let write_percent = if verify { 50.0 } else { 99.0 };
     let start = std::time::Instant::now();
@@ -425,12 +427,7 @@ pub(super) fn create_image(
     } else {
         None
     };
-    let mut sha256_hasher: Option<sha2::Sha256> = if compute_sha256 || verify {
-        Some(sha2::Sha256::new())
-    } else {
-        None
-    };
-
+    let mut sha256_hasher = sha2::Sha256::new();
     let segment_size = options.segment_size.unwrap_or(0);
     let chunk_size: usize = 1024 * 1024; // 1 MB read chunks
 
@@ -547,9 +544,7 @@ pub(super) fn create_image(
             if let Some(ref mut h) = sha1_hasher {
                 h.update(data);
             }
-            if let Some(ref mut h) = sha256_hasher {
-                h.update(data);
-            }
+            sha256_hasher.update(data);
 
             // Handle segmentation: split data across segments if needed
             let mut data_offset = 0;
@@ -663,14 +658,12 @@ pub(super) fn create_image(
         .map_err(|e| format!("Failed to sync segment {current_segment}: {e}"))?;
     drop(output_file);
     created_segments.disarm();
-    if let Some(device) = media.as_mut() {
-        device.finish()?;
-    }
+    let media_result = media.as_mut().map(|device| device.finish()).transpose();
 
     // Compute final hashes
     let md5_hex = md5_hasher.map(|h| hex::encode(h.finalize()));
     let sha1_hex = sha1_hasher.map(|h| hex::encode(h.finalize()));
-    let sha256_hex = sha256_hasher.map(|h| hex::encode(h.finalize()));
+    let sha256_hex = hex::encode(sha256_hasher.finalize());
 
     // Emit finalization progress
     emit(RawExportProgress {
@@ -685,8 +678,28 @@ pub(super) fn create_image(
         current_segment,
     });
 
+    let stream_sha256 = sha256_hex.clone();
+    let paths = &created_segments.paths;
+    let prepared = super::acquisition_manifest::Capture {
+        base: options.output_path.clone(),
+        format: "dd".into(),
+        started,
+        settings: serde_json::to_value(&options).map_err(|e| e.to_string())?,
+        size: total_bytes,
+        stream: stream_sha256.clone(),
+        media: media.as_ref().map(|m| m.provenance()),
+    }
+    .prepare(paths.as_slice(), &cancel_flag)?;
+    if let Err(error) = media_result {
+        let receipt = prepared.publish(None, true)?;
+        return Err(format!(
+            "{error}. Manifest {} SHA-256 {}",
+            receipt.path, receipt.sha256
+        ));
+    }
+
     // Keep the finalized output for diagnosis if readback fails. Never emit Complete on failure.
-    let verified_sha256 = if let Some(expected) = sha256_hex.clone().filter(|_| verify) {
+    let verified_sha256 = if let Some(expected) = verify.then_some(sha256_hex.clone()) {
         super::post_acquisition::verify_raw(
             &created_segments.paths,
             total_bytes,
@@ -722,6 +735,7 @@ pub(super) fn create_image(
     if cancel_flag.load(Ordering::Relaxed) {
         return Err("Acquisition cancelled. Finalized output retained as unverified.".into());
     }
+    let manifest = prepared.publish(verified_sha256.as_deref(), false)?;
     pending.finish()?;
     let duration = start.elapsed();
 
@@ -749,13 +763,14 @@ pub(super) fn create_image(
 
     Ok(RawExportResult {
         verified_sha256,
+        manifest,
         output_path: output_path_final,
         bytes_written: global_bytes_written,
         files_included: file_sizes.len(),
         segments_created: current_segment,
         md5_hash: md5_hex,
         sha1_hash: sha1_hex,
-        sha256_hash: sha256_hex.filter(|_| compute_sha256),
+        sha256_hash: compute_sha256.then_some(sha256_hex),
         duration_ms: duration.as_millis() as u64,
     })
 }

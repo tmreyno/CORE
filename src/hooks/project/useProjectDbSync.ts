@@ -542,10 +542,14 @@ async function syncInsertExport(record: DbExportRecord): Promise<void> {
   });
 }
 
-async function syncUpdateExport(record: DbExportRecord): Promise<void> {
-  await asyncInvoke<void>("project_db_update_export", { record }).catch((err) => {
+async function syncUpdateExport(record: DbExportRecord): Promise<boolean> {
+  try {
+    await asyncInvoke<void>("project_db_update_export", { record });
+    return isTauri;
+  } catch (err) {
     log.warn("Export history update failed", err);
-  });
+    return false;
+  }
 }
 
 // =============================================================================

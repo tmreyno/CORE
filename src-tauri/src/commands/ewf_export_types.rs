@@ -43,6 +43,7 @@ pub struct EwfExportProgress {
 pub struct EwfExportResult {
     /// Present only after a successful comparison with the original bytes.
     pub verified_sha256: Option<String>,
+    pub manifest: super::acquisition_manifest::Receipt,
     /// Path to the created E01/L01 file
     pub output_path: String,
     /// Format used (e.g., "E01", "L01")
@@ -62,7 +63,7 @@ pub struct EwfExportResult {
 }
 
 /// Options for creating an E01 export
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EwfExportOptions {
     /// Reopen the closed image and compare its SHA-256 with the source stream (default true).
@@ -135,6 +136,13 @@ mod tests {
     #[test]
     fn test_export_result_serialization() {
         let result = EwfExportResult {
+            manifest: super::super::acquisition_manifest::Receipt {
+                path: "case.core-manifest.json".into(),
+                sha256: "a".repeat(64),
+                acquisition_id: "test".into(),
+                segment_count: 1,
+                readback: "skipped".into(),
+            },
             verified_sha256: None,
             output_path: "/tmp/evidence.E01".to_string(),
             format: "E01".to_string(),

@@ -989,21 +989,37 @@ fn exports_function(exports: &[ExportInfo], function: &str) -> bool {
 
 fn extract_pe_version_info_strings(data: &[u8]) -> BTreeMap<String, String> {
     let mut version_info = BTreeMap::new();
-    for key in PE_VERSION_INFO_KEYS {
+    // Compile the fixed UTF-16LE literals once. A byte search can skip
+    // nonmatching regions instead of comparing every window of every PE.
+    static KEYS: std::sync::LazyLock<Vec<regex::bytes::Regex>> = std::sync::LazyLock::new(|| {
+        PE_VERSION_INFO_KEYS
+            .iter()
+            .map(|key| {
+                let literal = key
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .flat_map(u16::to_le_bytes)
+                    .map(|byte| format!(r"\x{byte:02x}"))
+                    .collect::<String>();
+                regex::bytes::Regex::new(&format!("(?-u){literal}")).expect("fixed PE version key")
+            })
+            .collect()
+    });
+    for (key, pattern) in PE_VERSION_INFO_KEYS.iter().zip(KEYS.iter()) {
         if version_info.len() >= MAX_PE_VERSION_INFO_FIELDS {
             break;
         }
-        if let Some(value) = find_utf16le_version_value(data, key) {
+        if let Some(value) = pattern
+            .find(data)
+            .and_then(|m| find_utf16le_version_value(data, m.end()))
+        {
             version_info.insert((*key).to_string(), value);
         }
     }
     version_info
 }
 
-fn find_utf16le_version_value(data: &[u8], key: &str) -> Option<String> {
-    let key_pattern = utf16le_nul_terminated_pattern(key);
-    let key_offset = find_subslice(data, &key_pattern)?;
-    let value_search_start = key_offset.checked_add(key_pattern.len())?;
+fn find_utf16le_version_value(data: &[u8], value_search_start: usize) -> Option<String> {
     let mut candidate_offsets = Vec::new();
     for skipped in (0..=32).step_by(2) {
         if let Some(offset) = value_search_start.checked_add(skipped) {
@@ -1018,22 +1034,6 @@ fn find_utf16le_version_value(data: &[u8], key: &str) -> Option<String> {
         .into_iter()
         .filter_map(|offset| read_utf16le_string_at(data, offset))
         .find(|value| looks_like_version_resource_value(value))
-}
-
-fn utf16le_nul_terminated_pattern(value: &str) -> Vec<u8> {
-    value
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
-fn find_subslice(data: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > data.len() {
-        return None;
-    }
-    data.windows(needle.len())
-        .position(|window| window == needle)
 }
 
 fn align_up(value: usize, alignment: usize) -> Option<usize> {

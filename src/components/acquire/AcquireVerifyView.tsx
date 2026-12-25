@@ -12,6 +12,7 @@
  * progress bars per file with hash results, duration, and throughput.
  */
 
+import { ManifestCheck } from "../export/ManifestCheck";
 import {
   Component,
   Show,
@@ -403,6 +404,7 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
         </Show>
 
         <div class="flex-1 min-h-0 overflow-y-auto px-3 py-2 w-full max-w-[640px] mx-auto space-y-5">
+          <ManifestCheck />
           {/* Hash all evidence button (if project loaded) */}
           <Show when={props.hasProject() && props.evidenceCount() > 0}>
             <div class="callout">

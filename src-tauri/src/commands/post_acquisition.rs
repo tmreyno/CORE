@@ -97,6 +97,7 @@ pub(super) struct PendingImage {
 impl PendingImage {
     pub(super) fn begin(base: &str, primary: PathBuf, size: u64) -> Result<Self, String> {
         use std::io::Write;
+        super::acquisition_manifest::reserve_check(base)?;
         if primary.try_exists().map_err(|e| e.to_string())? {
             return Err(format!(
                 "Output already exists and will not be overwritten: {}",

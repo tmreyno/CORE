@@ -56,6 +56,15 @@ use tracing::{info, warn};
 static PROJECT_DBS: LazyLock<Mutex<HashMap<String, ProjectDatabase>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+pub(super) fn manifest_pins(label: &str) -> Result<super::acquisition_manifest::Pins, String> {
+    match PROJECT_DBS.lock().get(label) {
+        None => Ok(Default::default()),
+        Some(db) => db
+            .manifest_pins()
+            .map_err(|e| format!("Cannot load project acquisition records: {e}")),
+    }
+}
+
 /// Helper: execute a closure with the project database for a specific window.
 /// Accessible to sibling command modules within this directory.
 pub(crate) fn with_project_db<F, T>(window_label: &str, f: F) -> Result<T, String>

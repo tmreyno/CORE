@@ -12,6 +12,7 @@ import type { StoredHash, HashAlgorithm } from "../../types";
 import { formatHashDate } from "../../utils";
 
 interface HashDisplayProps {
+  isAd1?: boolean;
   fileHash: FileHashInfo | undefined;
   isHashing: Accessor<boolean>;
   currentProgress: Accessor<number>;
@@ -115,7 +116,10 @@ export const HashDisplay: Component<HashDisplayProps> = (props) => {
           
           <Show when={props.fileHash!.verified === false}>
             <div class="mt-2 text-xs text-red-400 flex items-center gap-1">
-              <HiOutlineExclamationTriangle class="w-3 h-3" /> Computed hash does NOT match stored hash!
+              <HiOutlineExclamationTriangle class="w-3 h-3" />
+              {props.isAd1
+                ? "The combined AD1 segment hash differs from the stored hash. Verify embedded file hashes separately."
+                : "Computed hash does not match the stored hash."}
             </div>
           </Show>
 

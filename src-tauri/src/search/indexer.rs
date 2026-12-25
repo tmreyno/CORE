@@ -64,6 +64,7 @@ pub struct IndexingState {
     pub content_extracted: AtomicU64,
     pub content_errors: AtomicU64,
     pub cancel: AtomicBool,
+    emit: Option<Box<dyn Fn(IndexProgress) + Send + Sync>>,
 }
 
 impl Default for IndexingState {
@@ -74,6 +75,7 @@ impl Default for IndexingState {
             content_extracted: AtomicU64::new(0),
             content_errors: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
+            emit: None,
         }
     }
 }
@@ -81,6 +83,25 @@ impl Default for IndexingState {
 impl IndexingState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_progress(emit: impl Fn(IndexProgress) + Send + Sync + 'static) -> Self {
+        Self {
+            emit: Some(Box::new(emit)),
+            ..Self::default()
+        }
+    }
+
+    fn scan_progress(&self, path: &str, discovered: usize) {
+        if let Some(emit) = &self.emit {
+            let mut progress = self.progress(path, IndexPhase::Scanning, "");
+            // The denominator is unknown during traversal. Send per-container
+            // progress separately from the cumulative counters.
+            progress.files_indexed = discovered as u64;
+            progress.files_total = 0;
+            progress.percent = 0.0;
+            emit(progress);
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -139,6 +160,9 @@ struct CrawledEntry {
     is_dir: bool,
     /// File category
     category: String,
+    /// Only a successful live VFS lookup can confirm an empty data stream.
+    /// A zero from a missing size hint still requires opening the source.
+    empty_stream: bool,
     /// Is this entry text-eligible for content extraction?
     text_eligible: bool,
     data_addr: Option<u64>,
@@ -149,25 +173,19 @@ struct CrawledEntry {
 // =============================================================================
 
 /// Crawl files from an AD1 container.
-fn crawl_ad1(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
-    let root = ad1::get_root_children_v2(container_path).map_err(|e| e.to_string())?;
-    let mut entries = Vec::new();
-    crawl_ad1_recursive(container_path, &root, &mut entries, 0)?;
-    Ok(entries)
-}
-
 fn crawl_ad1_recursive(
     container_path: &str,
     items: &[ad1::TreeEntry],
-    entries: &mut Vec<CrawledEntry>,
+    stream: &mut EntryStream,
+    state: &IndexingState,
     depth: usize,
 ) -> Result<(), String> {
     if depth > MAX_SEARCH_CRAWL_DEPTH {
         return Err("AD1 folder depth exceeds the search limit".into());
     }
     for item in items {
-        if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
-            return Err("AD1 entry count exceeds the search limit".into());
+        if !stream.ready(state, container_path) {
+            return Ok(());
         }
         let ext = Path::new(&item.name)
             .extension()
@@ -176,7 +194,7 @@ fn crawl_ad1_recursive(
             .to_lowercase();
         let category = classify_extension(&ext);
 
-        entries.push(CrawledEntry {
+        (stream.visit)(&CrawledEntry {
             data_addr: item.data_addr,
             doc_id: format!("{}:{}", container_path, item.path),
             container_path: container_path.to_string(),
@@ -188,8 +206,10 @@ fn crawl_ad1_recursive(
             modified: parse_timestamp_opt(item.modified.as_deref()),
             is_dir: item.is_dir,
             category: category.to_string(),
+            empty_stream: false,
             text_eligible: !item.is_dir && is_text_eligible(category),
-        });
+        })?;
+        stream.seen += 1;
 
         // Recurse into children
         if item.is_dir && item.first_child_addr.is_some_and(|addr| addr != 0) {
@@ -199,7 +219,7 @@ fn crawl_ad1_recursive(
                 .ok_or_else(|| format!("Missing AD1 directory address for {}", item.path))?;
             let children = ad1::get_children_at_addr_v2(container_path, parent, &item.path)
                 .map_err(|error| error.to_string())?;
-            crawl_ad1_recursive(container_path, &children, entries, depth + 1)?;
+            crawl_ad1_recursive(container_path, &children, stream, state, depth + 1)?;
         }
     }
     Ok(())
@@ -231,6 +251,7 @@ fn crawl_l01(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
             modified: entry.modification_time,
             is_dir: entry.is_directory,
             category: category.to_string(),
+            empty_stream: false,
             text_eligible: !entry.is_directory && is_text_eligible(category),
         });
     }
@@ -268,6 +289,7 @@ fn crawl_archive(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
             modified: item.mtime.unwrap_or(0),
             is_dir: item.is_dir,
             category: category.to_string(),
+            empty_stream: false,
             text_eligible: !item.is_dir && is_text_eligible(category),
         });
     }
@@ -275,64 +297,119 @@ fn crawl_archive(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
 }
 
 /// Crawl files from a VFS (E01 / Raw disk image with filesystem).
-fn crawl_vfs_ewf(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
-    let vfs = ewf::vfs::EwfVfs::open(container_path)
-        .map_err(|e| format!("Failed to open E01 VFS: {:?}", e))?;
-
-    let mut entries = Vec::new();
-    crawl_vfs_recursive(&vfs, container_path, "e01", "/", &mut entries, 0);
-    Ok(entries)
+// Stream disk-image and AD1 entries directly into Tantivy's bounded writer. The
+// traversal budget protects against cycles and malformed directory trees
+// without retaining hundreds of thousands of paths in a second in-memory list.
+const MAX_STREAM_ENTRIES: usize = 2_000_000;
+struct EntryStream<'a> {
+    seen: usize,
+    skipped_dirs: usize,
+    truncated: bool,
+    visit: &'a mut dyn FnMut(&CrawledEntry) -> Result<(), String>,
 }
 
-fn crawl_vfs_raw(container_path: &str) -> Result<Vec<CrawledEntry>, String> {
+impl EntryStream<'_> {
+    fn ready(&mut self, state: &IndexingState, container_path: &str) -> bool {
+        if state.is_cancelled() || self.truncated {
+            return false;
+        }
+        if self.seen >= MAX_STREAM_ENTRIES {
+            self.truncated = true;
+            return false;
+        }
+        if self.seen.is_multiple_of(1000) {
+            state.scan_progress(container_path, self.seen);
+        }
+        true
+    }
+}
+
+fn crawl_vfs_ewf(
+    container_path: &str,
+    state: &IndexingState,
+    stream: &mut EntryStream,
+) -> Result<(), String> {
+    let vfs =
+        crate::containers::open_cached_ewf_vfs(container_path, "/", "e01").map_err(
+            |e| match e {
+                crate::common::EvidenceSourceError::Container { message, .. } => message
+                    .trim_start_matches("I/O error: ")
+                    .trim_start_matches("Segment error: ")
+                    .to_owned(),
+                other => other.to_string(),
+            },
+        )?;
+
+    crawl_vfs_recursive(vfs.as_ref(), container_path, "e01", "/", stream, 0, state)?;
+    Ok(())
+}
+
+fn crawl_vfs_raw(
+    container_path: &str,
+    state: &IndexingState,
+    stream: &mut EntryStream,
+) -> Result<(), String> {
     let vfs = raw::vfs::RawVfs::open_with_physical_fallback(container_path)
         .map_err(|e| format!("Failed to open raw VFS: {:?}", e))?;
 
-    let mut entries = Vec::new();
-    crawl_vfs_recursive(&vfs, container_path, "raw", "/", &mut entries, 0);
-    Ok(entries)
+    crawl_vfs_recursive(&vfs, container_path, "raw", "/", stream, 0, state)?;
+    Ok(())
 }
 
-fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem>(
+// A directory and its NTFS 8.3 alias may appear in the same listing.
+// Index both names, but visit the shared subtree once via the long name.
+// Never infer identity from a tilde alone, or merge file hard links.
+fn long_directory_inodes(
+    listing: &[crate::common::vfs::DirEntry],
+) -> std::collections::HashSet<u64> {
+    let mut long_names = std::collections::HashSet::new();
+    for item in listing {
+        if item.is_directory && item.inode != 0 && !short_directory_name(&item.name) {
+            long_names.insert(item.inode);
+        }
+    }
+    long_names
+}
+
+fn short_directory_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    stem.len() <= 8
+        && stem
+            .rsplit_once('~')
+            .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem + ?Sized>(
     vfs: &V,
     container_path: &str,
     container_type: &str,
     dir_path: &str,
-    entries: &mut Vec<CrawledEntry>,
+    stream: &mut EntryStream,
     depth: usize,
-) {
+    state: &IndexingState,
+) -> Result<(), String> {
     if depth > MAX_SEARCH_CRAWL_DEPTH {
         warn!(
             "Skipping search VFS crawl directory {}: maximum depth {} exceeded",
             dir_path, MAX_SEARCH_CRAWL_DEPTH
         );
-        return;
+        stream.skipped_dirs += 1;
+        return Ok(());
     }
-    if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
-        warn!(
-            "Stopping search VFS crawl at {} entries",
-            MAX_SEARCH_CRAWLED_ENTRIES
-        );
-        return;
-    }
-
     let listing = match vfs.readdir(dir_path) {
         Ok(items) => items,
         Err(e) => {
             debug!("VFS readdir failed for {}: {:?}", dir_path, e);
-            return;
+            stream.skipped_dirs += 1;
+            return Ok(());
         }
     };
 
+    let long_names = long_directory_inodes(&listing);
     for item in &listing {
-        if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
-            warn!(
-                "Stopping search VFS crawl at {} entries",
-                MAX_SEARCH_CRAWLED_ENTRIES
-            );
-            return;
+        if !stream.ready(state, container_path) {
+            return Ok(());
         }
-
         let full_path = if dir_path == "/" {
             format!("/{}", item.name)
         } else {
@@ -340,18 +417,19 @@ fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem>(
         };
 
         // DirEntry only has name + is_directory; get size/modified from getattr
-        let (file_size, modified_ts) = if !item.is_directory {
+        let (file_size, modified_ts, empty_stream) = if !item.is_directory {
             match vfs.getattr(&full_path) {
                 Ok(attr) => (
                     attr.size,
                     attr.modified
                         .map(|ns| ns / 1_000_000_000) // nanoseconds → seconds
                         .unwrap_or(0),
+                    attr.size == 0,
                 ),
-                Err(_) => (0u64, 0i64),
+                Err(_) => (0u64, 0i64, false),
             }
         } else {
-            (0u64, 0i64)
+            (0u64, 0i64, false)
         };
 
         let ext = Path::new(&item.name)
@@ -361,7 +439,7 @@ fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem>(
             .to_lowercase();
         let category = classify_extension(&ext);
 
-        entries.push(CrawledEntry {
+        (stream.visit)(&CrawledEntry {
             data_addr: None,
             doc_id: format!("{}:{}", container_path, full_path),
             container_path: container_path.to_string(),
@@ -373,20 +451,26 @@ fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem>(
             modified: modified_ts,
             is_dir: item.is_directory,
             category: category.to_string(),
+            empty_stream,
             text_eligible: !item.is_directory && is_text_eligible(category),
-        });
+        })?;
+        stream.seen += 1;
 
-        if item.is_directory {
+        if item.is_directory
+            && !(long_names.contains(&item.inode) && short_directory_name(&item.name))
+        {
             crawl_vfs_recursive(
                 vfs,
                 container_path,
                 container_type,
                 &full_path,
-                entries,
+                stream,
                 depth + 1,
-            );
+                state,
+            )?;
         }
     }
+    Ok(())
 }
 
 /// Crawl disk files (items directly on the filesystem, e.g., case documents).
@@ -474,6 +558,7 @@ fn make_disk_entry(path: &Path) -> Option<CrawledEntry> {
         modified,
         is_dir: false,
         category: category.to_string(),
+        empty_stream: false,
         text_eligible: is_text_eligible(category),
     })
 }
@@ -1349,6 +1434,7 @@ pub fn index_container(
         container_path, index_content
     );
 
+    crate::containers::invalidate_byte_sources_under(Path::new(container_path));
     // Determine container type and crawl
     let is_ewf = ewf::is_ewf(container_path).unwrap_or(false);
     let is_l01 = ewf::is_l01_file(container_path).unwrap_or(false);
@@ -1356,37 +1442,24 @@ pub fn index_container(
     let is_ad1 = ad1::is_ad1(container_path).unwrap_or(false);
     let is_archive = archive::is_archive(container_path).unwrap_or(false);
 
-    let entries = if is_ad1 {
-        crawl_ad1(container_path)?
-    } else if is_l01 {
-        crawl_l01(container_path)?
-    } else if is_archive {
-        crawl_archive(container_path)?
-    } else if is_ewf {
-        crawl_vfs_ewf(container_path)?
-    } else if is_raw {
-        crawl_vfs_raw(container_path)?
-    } else {
-        warn!("Unknown container type, skipping: {}", container_path);
-        return Ok(0);
-    };
-
-    state
-        .files_total
-        .fetch_add(entries.len() as u64, Ordering::Relaxed);
-
-    info!("Crawled {} entries from {}", entries.len(), container_path);
-
-    // Index each entry
+    let streaming = is_ad1 || ((is_ewf || is_raw) && !(is_l01 || is_archive));
     let mut indexed = 0u64;
-    for entry in &entries {
-        if state.is_cancelled() {
-            info!("Indexing cancelled for {}", container_path);
-            break;
+    let mut visit = |entry: &CrawledEntry| -> Result<(), String> {
+        if streaming {
+            state.files_total.fetch_add(1, Ordering::Relaxed);
         }
-
+        if !streaming && indexed.is_multiple_of(1000) {
+            if let Some(emit) = &state.emit {
+                let phase = if index_content {
+                    IndexPhase::ExtractingContent
+                } else {
+                    IndexPhase::IndexingMetadata
+                };
+                emit(state.progress(container_path, phase, &entry.filename));
+            }
+        }
         // Extract content if requested and eligible
-        let content = if index_content && !entry.is_dir {
+        let content = if index_content && !entry.is_dir && !entry.empty_stream {
             let text =
                 extract_content_tracking_errors(container_path, entry, &state.content_errors);
             if !text.is_empty() {
@@ -1398,24 +1471,69 @@ pub fn index_container(
         };
 
         // Add document to index
-        if let Err(e) = search_index.add_document(
-            &entry.doc_id,
-            &entry.container_path,
-            &entry.container_type,
-            &entry.entry_path,
-            &entry.filename,
-            &entry.extension,
-            &content,
-            entry.size,
-            entry.modified,
-            entry.is_dir,
-            &entry.category,
-        ) {
-            warn!("Failed to index {}: {}", entry.entry_path, e);
-        }
+        search_index
+            .add_document(
+                &entry.doc_id,
+                &entry.container_path,
+                &entry.container_type,
+                &entry.entry_path,
+                &entry.filename,
+                &entry.extension,
+                &content,
+                entry.size,
+                entry.modified,
+                entry.is_dir,
+                &entry.category,
+            )
+            .map_err(|e| format!("Failed to index {}: {}", entry.entry_path, e))?;
 
         indexed += 1;
         state.files_indexed.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    };
+    if streaming {
+        let mut stream = EntryStream {
+            seen: 0,
+            skipped_dirs: 0,
+            truncated: false,
+            visit: &mut visit,
+        };
+        if is_ad1 {
+            let root = ad1::get_root_children_v2(container_path).map_err(|e| e.to_string())?;
+            crawl_ad1_recursive(container_path, &root, &mut stream, state, 0)?;
+        } else if is_ewf {
+            crawl_vfs_ewf(container_path, state, &mut stream)?;
+        } else {
+            crawl_vfs_raw(container_path, state, &mut stream)?;
+        }
+        if stream.truncated {
+            return Err(format!(
+                "reached the {MAX_STREAM_ENTRIES} entry limit. Results may be incomplete."
+            ));
+        }
+        if stream.skipped_dirs > 0 {
+            return Err(format!(
+                "{} directories could not be scanned",
+                stream.skipped_dirs
+            ));
+        }
+    } else {
+        let entries = if is_l01 {
+            crawl_l01(container_path)?
+        } else if is_archive {
+            crawl_archive(container_path)?
+        } else {
+            return Err("Unsupported container type".into());
+        };
+        state
+            .files_total
+            .fetch_add(entries.len() as u64, Ordering::Relaxed);
+        for entry in &entries {
+            if state.is_cancelled() {
+                break;
+            }
+            visit(entry)?;
+        }
     }
 
     // Commit after each container
@@ -1483,6 +1601,49 @@ pub fn index_disk_files(
     Ok(indexed)
 }
 
+/// Continue with readable evidence after a gap. A failed container must not
+/// retain its old results or prevent later containers from being indexed.
+pub(crate) fn index_with_issues(
+    index: &SearchIndex,
+    path: &str,
+    content: bool,
+    state: &IndexingState,
+    issues: &mut Vec<String>,
+) -> Result<u64, String> {
+    let name = Path::new(path)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let mut incomplete = false;
+    if ad1::is_ad1(path).unwrap_or(false) {
+        if let Ok(status) = ad1::get_container_status_v2(path) {
+            if !status.is_complete {
+                incomplete = true;
+                issues.push(format!("{name} — {}", status.status_message));
+            }
+        }
+    }
+    let before = state.content_errors.load(Ordering::Relaxed);
+    let count = match index_container(index, path, content, state) {
+        Ok(count) => count,
+        Err(e) => {
+            index.commit()?;
+            if !incomplete {
+                issues.push(format!("{name} — {e}"));
+            }
+            0
+        }
+    };
+    let errors = state.content_errors.load(Ordering::Relaxed) - before;
+    if errors > 0 {
+        let noun = if errors == 1 { "entry" } else { "entries" };
+        issues.push(format!(
+            "{name} — could not read content for {errors} {noun}"
+        ));
+    }
+    Ok(count)
+}
+
 /// Re-index everything: delete all documents and re-crawl all containers.
 pub fn rebuild_index(
     search_index: &SearchIndex,
@@ -1490,6 +1651,7 @@ pub fn rebuild_index(
     index_content: bool,
     state: &IndexingState,
 ) -> Result<u64, String> {
+    let stamp = super::inventory::inventory(container_paths, index_content);
     // Clear the entire index
     {
         let mut writer_guard = search_index
@@ -1500,12 +1662,10 @@ pub fn rebuild_index(
             writer
                 .delete_all_documents()
                 .map_err(|e| format!("Failed to clear index: {}", e))?;
-            writer
-                .commit()
-                .map_err(|e| format!("Failed to commit clear: {}", e))?;
         }
     }
-
+    search_index.commit()?;
+    let mut issues = Vec::new();
     let mut total = 0u64;
     for path in container_paths {
         if state.is_cancelled() {
@@ -1513,10 +1673,16 @@ pub fn rebuild_index(
         }
         total = add_indexed_count(
             total,
-            index_container(search_index, path, index_content, state)?,
+            index_with_issues(search_index, path, index_content, state, &mut issues)?,
         );
     }
 
+    if !issues.is_empty() {
+        return Err(format!("Partial index. {}", issues.join(" · ")));
+    }
+    if !state.is_cancelled() {
+        search_index.finish_inventory(stamp, container_paths, index_content)?;
+    }
     Ok(total)
 }
 
@@ -1525,6 +1691,71 @@ mod tests {
     use super::*;
     use crate::common::{EvidenceSourceError, EvidenceSourceRef, EvidenceSourceResult};
     use std::io::{Cursor, Write};
+
+    #[test]
+    fn stream_crosses_old_ceiling_and_only_warns_on_an_extra_entry() {
+        let state = IndexingState::new();
+        let mut stream = EntryStream {
+            seen: MAX_SEARCH_CRAWLED_ENTRIES,
+            skipped_dirs: 0,
+            truncated: false,
+            visit: &mut |_| Ok(()),
+        };
+        let file = ad1::TreeEntry {
+            name: "note.txt".into(),
+            ..Default::default()
+        };
+        let items = std::slice::from_ref(&file);
+        crawl_ad1_recursive("image.ad1", items, &mut stream, &state, 0).unwrap();
+        assert_eq!(stream.seen, MAX_SEARCH_CRAWLED_ENTRIES + 1);
+        stream.seen = MAX_STREAM_ENTRIES - 1;
+        crawl_ad1_recursive("image.ad1", items, &mut stream, &state, 0).unwrap();
+        assert!(!stream.truncated);
+        crawl_ad1_recursive("image.ad1", items, &mut stream, &state, 0).unwrap();
+        assert!(stream.truncated);
+        assert_eq!(stream.seen, MAX_STREAM_ENTRIES);
+    }
+
+    #[test]
+    fn stream_propagates_writer_errors_and_stops_on_cancel() {
+        let state = IndexingState::new();
+        let mut stream = EntryStream {
+            seen: 0,
+            skipped_dirs: 0,
+            truncated: false,
+            visit: &mut |_| Err("writer failed".into()),
+        };
+        let items = [ad1::TreeEntry::default()];
+        assert_eq!(
+            crawl_ad1_recursive("image.ad1", &items, &mut stream, &state, 0).unwrap_err(),
+            "writer failed"
+        );
+        state.cancel.store(true, Ordering::Relaxed);
+        crawl_ad1_recursive("image.ad1", &items, &mut stream, &state, 0).unwrap();
+        assert_eq!(stream.seen, 0);
+        assert!(!stream.truncated);
+    }
+
+    #[test]
+    fn short_directory_aliases_require_a_matching_sibling_inode() {
+        use crate::common::vfs::DirEntry;
+        let dir = |name: &str, inode| DirEntry {
+            name: name.to_string(),
+            is_directory: true,
+            file_type: 4,
+            inode,
+        };
+        let listing = [
+            dir("INFORM~1", 11),
+            dir("informant", 11),
+            dir("OTHER~1", 12),
+            dir("unrelated", 0),
+        ];
+        let long_names = long_directory_inodes(&listing);
+        assert!(short_directory_name("INFORM~1"));
+        assert!(!short_directory_name("informant"));
+        assert_eq!(long_names, std::collections::HashSet::from([11]));
+    }
 
     struct ChunkedByteSource {
         source_ref: EvidenceSourceRef,
@@ -1645,6 +1876,7 @@ mod tests {
             modified: 0,
             is_dir: false,
             category: "unknown".to_string(),
+            empty_stream: false,
             text_eligible: false,
         };
 
@@ -1673,6 +1905,7 @@ mod tests {
             modified: 0,
             is_dir: false,
             category: category.to_string(),
+            empty_stream: false,
             text_eligible,
         }
     }
