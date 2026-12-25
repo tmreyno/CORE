@@ -1,0 +1,135 @@
+name: Check Linux AppImage compatibility
+on:
+  push:
+    branches: [ci/release-compat]
+    paths: [.github/workflows/verify-linux.yml, scripts/check-appimage.sh]
+permissions:
+  contents: read
+jobs:
+  build-linux:
+    name: Build Linux
+    # Bundle WebKit and GLib against the Ubuntu 24.04 glibc baseline.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Checkout core-shared (local dependency)
+        env:
+          GH_TOKEN: ${{ secrets.CORE_SHARED_TOKEN }}
+        run: gh repo clone tmreyno/core-shared ../core-shared -- --depth 1
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          cache: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev \
+            libarchive-dev libbz2-dev pkg-config cmake xvfb xdotool \
+            libssl-dev libayatana-appindicator3-dev
+
+      - name: Set up libewf (Linux — prebuilt required)
+        run: |
+          PREBUILT="libewf-ffi/prebuilt/linux-x64/libewf.a"
+          if [ -f "$PREBUILT" ]; then
+            PREBUILT_DIR="$(cd libewf-ffi/prebuilt/linux-x64 && pwd)"
+            echo "LIBEWF_DIR=$PREBUILT_DIR" >> "$GITHUB_ENV"
+            echo "✅ Using pre-built libewf.a ($(ls -lh "$PREBUILT" | awk '{print $5}'))"
+          else
+            echo "::error::Pre-built libewf.a not found at $PREBUILT"
+            echo "Run the 'Pre-build Native Dependencies' workflow (platform: linux) to build it"
+            exit 1
+          fi
+
+      - name: Verify sevenzip-ffi library
+        run: |
+          if [ -f sevenzip-ffi/prebuilt/linux-x64/lib7z_ffi.a ]; then
+            echo "✅ Pre-built lib7z_ffi.a found ($(ls -lh sevenzip-ffi/prebuilt/linux-x64/lib7z_ffi.a | awk '{print $5}'))"
+          else
+            echo "::error::Pre-built lib7z_ffi.a not found at sevenzip-ffi/prebuilt/linux-x64/lib7z_ffi.a"
+            echo "Run the 'Pre-build Native Dependencies' workflow (platform: linux) to build it"
+            exit 1
+          fi
+
+      - name: Install core-shared dependencies
+        run: cd ../core-shared && npm install
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Align Tauri plugin versions (NPM ↔ Rust)
+        run: |
+          echo "Checking for Tauri plugin version mismatches..."
+          for plugin in dialog updater process; do
+            RUST_VER=$(grep -A1 "name = \"tauri-plugin-${plugin}\"" Cargo.lock | grep version | head -1 | sed 's/.*"\(.*\)"/\1/')
+            NPM_PKG="@tauri-apps/plugin-${plugin}"
+            NPM_VER=$(node -e "try{console.log(require('./node_modules/${NPM_PKG}/package.json').version)}catch{console.log('none')}")
+            if [ "$NPM_VER" = "none" ]; then
+              continue
+            fi
+            RUST_MINOR="${RUST_VER%.*}"
+            NPM_MINOR="${NPM_VER%.*}"
+            if [ "$RUST_MINOR" != "$NPM_MINOR" ]; then
+              echo "⚠️  Mismatch: tauri-plugin-${plugin} (Rust ${RUST_VER}) vs ${NPM_PKG} (NPM ${NPM_VER})"
+              echo "   Updating NPM package to ^${RUST_VER}..."
+              npm install "${NPM_PKG}@^${RUST_VER}" --save
+            else
+              echo "✅ ${plugin}: Rust ${RUST_VER} ↔ NPM ${NPM_VER}"
+            fi
+          done
+          TAURI_RUST=$(grep -A1 'name = "tauri"' Cargo.lock | grep version | head -1 | sed 's/.*"\(.*\)"/\1/')
+          TAURI_NPM=$(node -e "console.log(require('./node_modules/@tauri-apps/api/package.json').version)")
+          TAURI_RUST_MINOR="${TAURI_RUST%.*}"
+          TAURI_NPM_MINOR="${TAURI_NPM%.*}"
+          if [ "$TAURI_RUST_MINOR" != "$TAURI_NPM_MINOR" ]; then
+            echo "⚠️  Mismatch: tauri (Rust ${TAURI_RUST}) vs @tauri-apps/api (NPM ${TAURI_NPM})"
+            echo "   Updating @tauri-apps/api to ^${TAURI_RUST}..."
+            npm install "@tauri-apps/api@^${TAURI_RUST}" --save
+          else
+            echo "✅ tauri core: Rust ${TAURI_RUST} ↔ NPM ${TAURI_NPM}"
+          fi
+
+      - name: Build Tauri app (Linux)
+        run: |
+          npm run tauri -- build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: List build artifacts
+        run: |
+          echo "=== AppImage ==="
+          find target/release/bundle/appimage -type f 2>/dev/null || echo "No AppImage found"
+          echo "=== DEB ==="
+          find target/release/bundle/deb -type f 2>/dev/null || echo "No deb found"
+          echo "=== Updater artifacts ==="
+          find target/release/bundle -name "*.tar.gz" -o -name "*.sig" 2>/dev/null || echo "No updater artifacts"
+          ls -lhR target/release/bundle/ 2>/dev/null | head -50
+
+
+      - name: Verify AppImage startup on Ubuntu 24.04
+        run: bash scripts/check-appimage.sh target/release/bundle/appimage/*.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-compatibility-check
+          path: target/release/bundle/appimage/*.AppImage
+          retention-days: 1
+  newer-linux:
+    needs: build-linux
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-compatibility-check
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xdotool libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+      - run: bash scripts/check-appimage.sh *.AppImage
