@@ -29,17 +29,31 @@ try {
 
     npm run tauri -- build --config $config
     if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed.' }
-    $files = @('target/release/core-ffx.exe', 'target/release/bundle/msi/*.msi', 'target/release/bundle/nsis/*-setup.exe')
-    foreach ($pattern in $files) {
-        $items = @(Get-Item $pattern)
-        if (!$items.Count) { throw "No build output for $pattern" }
-        foreach ($item in $items) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $item.FullName
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint -or !$signature.TimeStamperCertificate) {
-                throw "Invalid signer, trust or timestamp on $($item.Name): $($signature.StatusMessage)"
-            }
-            Write-Host "Verified Authenticode and timestamp on $($item.Name) from $($signature.SignerCertificate.Subject)"
+    function Assert-CoreSignature([System.IO.FileInfo]$File) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $File.FullName
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint -or !$signature.TimeStamperCertificate) {
+            throw "Invalid signer, trust or timestamp on $($File.FullName): $($signature.StatusMessage)"
         }
+        Write-Host "Verified Authenticode and timestamp on $($File.FullName) from $($signature.SignerCertificate.Subject)"
+    }
+
+    # Tauri restores the unsigned Cargo executable after bundling. Inspect what ships.
+    $msi = @(Get-Item target/release/bundle/msi/*.msi)
+    $nsis = @(Get-Item target/release/bundle/nsis/*-setup.exe)
+    if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected one MSI and one NSIS installer.' }
+    Assert-CoreSignature $msi[0]
+    Assert-CoreSignature $nsis[0]
+
+    $msiDir = Join-Path $work 'MSI'
+    $nsisDir = Join-Path $work 'NSIS'
+    $process = Start-Process msiexec.exe -ArgumentList "/a `"$($msi[0].FullName)`" /qn TARGETDIR=`"$msiDir`"" -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "MSI extraction failed: $($process.ExitCode)" }
+    $process = Start-Process $nsis[0].FullName -ArgumentList "/S /D=$nsisDir" -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "NSIS installation failed: $($process.ExitCode)" }
+    foreach ($directory in @($msiDir, $nsisDir)) {
+        $apps = @(Get-ChildItem $directory -Filter core-ffx.exe -File -Recurse)
+        if ($apps.Count -ne 1) { throw "Expected one application in $directory" }
+        Assert-CoreSignature $apps[0]
     }
 } finally {
     foreach ($cert in $imported) {

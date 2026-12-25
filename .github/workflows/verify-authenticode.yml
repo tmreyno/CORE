@@ -216,6 +216,9 @@ jobs:
             npx tauri signer generate --ci -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -w "$env:RUNNER_TEMP\update.key" > $null
             if ($LASTEXITCODE -ne 0) { throw 'Updater fixture generation failed' }
             $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content "$env:RUNNER_TEMP\update.key" -Raw).Trim()
+            $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+            $config.plugins.updater.pubkey = (Get-Content "$env:RUNNER_TEMP\update.key.pub" -Raw).Trim()
+            $config | ConvertTo-Json -Depth 30 | Set-Content src-tauri/tauri.conf.json -Encoding utf8NoBOM
             ./scripts/build-windows-signed.ps1
             Get-Item target/release/bundle/nsis/*.exe.sig
           } finally {
