@@ -174,8 +174,22 @@ fn crash_worker() {
     let mode = std::env::var("CORE_TEST_CRASH").unwrap();
     let db_path = root.join("test.ffxdb");
     let db = ProjectDatabase::open(&db_path).unwrap();
-    let base = root.join("out/image");
-    db.insert_export(&serde_json::from_value(serde_json::json!({"id":"job","exportType":kind,"destination":base,"sourcePathsJson":"[]","startedAt":"2026-01-01","initiatedBy":"test","status":"in_progress","totalFiles":1,"totalBytes":0,"encrypted":false})).unwrap()).unwrap();
+    // Windows verbatim paths from current_dir require native separators.
+    let base = root.join("out").join("image");
+    let record = serde_json::from_value(serde_json::json!({
+        "id": "job",
+        "exportType": kind,
+        "destination": base,
+        "sourcePathsJson": "[]",
+        "startedAt": "2026-01-01",
+        "initiatedBy": "test",
+        "status": "in_progress",
+        "totalFiles": 1,
+        "totalBytes": 0,
+        "encrypted": false,
+    }))
+    .unwrap();
+    db.insert_export(&record).unwrap();
     assert_eq!(
         ProjectDatabase::open(&db_path)
             .unwrap()
