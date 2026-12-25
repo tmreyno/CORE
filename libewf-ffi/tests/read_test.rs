@@ -9,7 +9,7 @@
 // These tests use write-then-read round-trips to validate the reader
 // since we create known E01 images with the writer and then read them back.
 
-use libewf_ffi::reader::{EwfDetectedFormat, EwfReader};
+use libewf_ffi::reader::{EwfDetectedCompressionMethod, EwfDetectedFormat, EwfReader};
 use libewf_ffi::{
     EwfCaseInfo, EwfCompression, EwfCompressionMethod, EwfFormat, EwfWriter, EwfWriterConfig,
 };
@@ -570,7 +570,10 @@ fn test_detected_format_properties() {
 // =============================================================================
 
 #[test]
-#[ignore = "BZIP2 V2 read-back may require libewf fix — write succeeds but open for reading fails with file IO pool error"]
+#[cfg_attr(
+    not(all(target_os = "macos", target_arch = "aarch64")),
+    ignore = "Requires libewf built with patches/libewf/ewf2-compression.patch"
+)]
 fn test_reader_v2_bzip2_round_trip() {
     let tmp = TempDir::new().unwrap();
     let output_path = tmp.path().join("test_bzip2");
@@ -600,6 +603,7 @@ fn test_reader_v2_bzip2_round_trip() {
     assert_eq!(info.format, EwfDetectedFormat::V2Encase7);
     assert!(info.format.is_v2());
     assert_eq!(info.media_size, 32 * 1024);
+    assert_eq!(info.compression_method, EwfDetectedCompressionMethod::Bzip2);
     assert_eq!(info.case_info.case_number.as_deref(), Some("BZIP2-TEST"));
 
     // Read data back and verify

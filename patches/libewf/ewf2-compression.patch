@@ -1,0 +1,14 @@
+--- a/libewf/libewf_handle.c
++++ b/libewf/libewf_handle.c
+@@ -3187,6 +3187,11 @@
+ 	{
+ 		return( 1 );
+ 	}
++	/* Device information is compressed with the segment header method.
++	 * The main segment loop initializes this field only after this read.
++	 */
++	internal_handle->io_handle->compression_method = segment_file->compression_method;
++
+ 	if( segment_file->device_information_section_index == -1 )
+ 	{
+ 		/* Lx01 stores the device information in the last segment file

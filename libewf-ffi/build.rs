@@ -8,9 +8,10 @@
 //
 // Discovery order:
 //   1. LIBEWF_DIR env var → link directly
-//   2. pkg-config → system-installed libewf (Homebrew, apt, etc.)
-//   3. Common library paths (/opt/homebrew/lib, /usr/local/lib)
-//   4. Stub fallback → compiles stub.c providing all FFI symbols
+//   2. Patched bundled static library on Apple Silicon
+//   3. pkg-config → system-installed libewf (Homebrew, apt, etc.)
+//   4. Other prebuilt libraries and common library paths (/opt/homebrew/lib, /usr/local/lib)
+//   5. Stub fallback → compiles stub.c providing all FFI symbols
 //      (EWF C-library features return errors at runtime; pure-Rust
 //       EWF reader and L01 writer are unaffected)
 
@@ -40,9 +41,18 @@ fn main() {
         return;
     }
 
+    // Stock libewf reads EWF2 device information before selecting BZIP2.
+    // Prefer the patched archive on Apple Silicon, even with Homebrew installed.
+    let bundled_mac = target == "aarch64-apple-darwin";
+    if bundled_mac {
+        println!("cargo:rerun-if-changed=prebuilt/macos-arm64/libewf.a");
+    }
+    let prefer_prebuilt =
+        bundled_mac && std::path::Path::new("prebuilt/macos-arm64/libewf.a").is_file();
+
     // --- Step 2: pkg-config (only when not cross-compiling) ---
     // When cross-compiling, pkg-config would find host libraries, not target ones.
-    if !is_cross && pkg_config::Config::new().probe("libewf").is_ok() {
+    if !prefer_prebuilt && !is_cross && pkg_config::Config::new().probe("libewf").is_ok() {
         println!("cargo:warning=Found libewf via pkg-config");
         link_system_deps_for_target(&target);
         return;
@@ -56,7 +66,7 @@ fn main() {
         // Determine platform-specific prebuilt directory and library name
         let (prebuilt_subdir, lib_name) = if is_windows_target {
             ("windows-x64-msvc", "ewf.lib")
-        } else if is_macos_target {
+        } else if bundled_mac {
             ("macos-arm64", "libewf.a")
         } else if _is_linux_target {
             ("linux-x64", "libewf.a")

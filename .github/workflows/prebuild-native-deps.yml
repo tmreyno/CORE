@@ -159,6 +159,7 @@ jobs:
           curl -L -o libewf.tar.gz \
             "https://github.com/libyal/libewf/releases/download/${LIBEWF_VERSION}/libewf-experimental-${LIBEWF_VERSION}.tar.gz"
           tar xzf libewf.tar.gz
+          git apply --directory="libewf-${LIBEWF_VERSION}" patches/libewf/ewf2-compression.patch
           cd libewf-${LIBEWF_VERSION}
 
           echo "=== Configuring libewf ==="
@@ -323,6 +324,7 @@ jobs:
           curl -L -o libewf.tar.gz \
             "https://github.com/libyal/libewf/releases/download/${LIBEWF_VERSION}/libewf-experimental-${LIBEWF_VERSION}.tar.gz"
           tar xzf libewf.tar.gz
+          git apply --directory="libewf-${LIBEWF_VERSION}" patches/libewf/ewf2-compression.patch
           cd libewf-${LIBEWF_VERSION}
 
           echo "=== Configuring libewf ==="
@@ -538,6 +540,8 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/libyal/libewf/releases/download/${env:LIBEWF_VERSION}/libewf-experimental-${env:LIBEWF_VERSION}.tar.gz" `
             -OutFile "libewf.tar.gz" -MaximumRetryCount 3
           tar xzf libewf.tar.gz
+          git apply --directory="libewf-${env:LIBEWF_VERSION}" patches/libewf/ewf2-compression.patch
+          if ($LASTEXITCODE -ne 0) { throw "Failed to patch libewf" }
           $ewfSrc = "$env:GITHUB_WORKSPACE\libewf-${env:LIBEWF_VERSION}"
 
           # Verify the tarball extracted with bundled dependencies
