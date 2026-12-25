@@ -503,7 +503,7 @@ fn tzif_abbreviations(data: &[u8]) -> Vec<String> {
     let mut char_offset = tzif_char_offset(offset, counts, 4);
     let mut char_len = counts.char_count;
 
-    if matches!(data.get(4), Some(b'2' | b'3' | b'4')) {
+    if matches!(data.get(4), Some(b'2'..=b'4')) {
         offset = offset.saturating_add(first_block);
         if offset + 44 <= data.len() && data.get(offset..offset + 4) == Some(b"TZif") {
             if let Some(counts) = tzif_counts(data, offset + 20) {

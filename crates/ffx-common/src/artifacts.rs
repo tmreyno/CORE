@@ -2035,7 +2035,7 @@ fn unix_timezone_metadata(path: &str, header: &[u8]) -> BTreeMap<String, String>
 fn tzif_posix_rule(data: &[u8]) -> Option<String> {
     data.get(4)
         .copied()
-        .filter(|byte| matches!(*byte, b'2' | b'3' | b'4'))?;
+        .filter(|byte| matches!(*byte, b'2'..=b'4'))?;
     let last_newline = data.iter().rposition(|byte| *byte == b'\n')?;
     let previous_newline = data[..last_newline]
         .iter()
