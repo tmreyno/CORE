@@ -14,9 +14,9 @@ try {
     Remove-Item Env:WINDOWS_CERTIFICATE_BASE64, Env:WINDOWS_CERTIFICATE_PASSWORD
     $imported = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password)
     Remove-Item $pfx
-    $signers = @($imported | Where-Object {
+    $signers = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
         $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) -and
-        $_.EnhancedKeyUsageList.ObjectId.Value -contains '1.3.6.1.5.5.7.3.3'
+        $_.Thumbprint -in $imported.Thumbprint
     })
     if ($signers.Count -ne 1) { throw 'Expected one current code-signing certificate with a private key.' }
     $thumbprint = $signers[0].Thumbprint
