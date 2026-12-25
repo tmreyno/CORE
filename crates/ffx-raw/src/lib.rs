@@ -103,7 +103,11 @@ use std::sync::mpsc;
 use std::thread;
 use tracing::{debug, instrument, trace};
 
-use ffx_common::{hash::StreamingHasher, segments::discover_numbered_segments, BUFFER_SIZE};
+use ffx_common::{
+    hash::{HashAlgorithm, StreamingHasher},
+    segments::discover_numbered_segments,
+    BUFFER_SIZE,
+};
 use ffx_errors::ContainerError;
 
 // =============================================================================
@@ -462,7 +466,7 @@ where
     use ffx_common::MMAP_THRESHOLD;
     use memmap2::Mmap;
 
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = StreamingHasher::new(HashAlgorithm::Blake3);
     let mut bytes_processed = 0u64;
     let report_interval = (total_size / 50).max(BUFFER_SIZE as u64); // Report ~50 times
     let mut last_report = 0u64;
@@ -483,7 +487,7 @@ where
             // Process in chunks for progress reporting
             let chunk_size = BUFFER_SIZE;
             for chunk in mmap.chunks(chunk_size) {
-                hasher.update_rayon(chunk);
+                hasher.update_parallel(chunk);
                 bytes_processed += chunk.len() as u64;
 
                 if bytes_processed - last_report >= report_interval {
@@ -505,7 +509,7 @@ where
                     break;
                 }
 
-                hasher.update_rayon(buf);
+                hasher.update_parallel(buf);
                 reader.consume(len);
 
                 bytes_processed += len as u64;
@@ -519,7 +523,7 @@ where
 
     ensure_verified_byte_count("BLAKE3", bytes_processed, total_size)?;
     progress_callback(total_size, total_size);
-    Ok(hasher.finalize().to_hex().to_string())
+    Ok(hasher.finalize())
 }
 
 /// XXH3 optimized path - uses memory-mapped I/O for maximum speed

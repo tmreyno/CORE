@@ -4,6 +4,8 @@
 
 The performance workflow measures five hash algorithms at five input sizes on Ubuntu and macOS. Each result is elapsed nanoseconds per iteration. A value **above 1.5 times** the previous value on the same runner produces an advisory warning. Check repeated measurements before attributing a change to code, since hosted runner hardware and load can vary.
 
+The workflow also runs `cargo bench --locked -p ffx-common --bench blake3_dispatch` from `src-tauri` on Linux, macOS and Windows. Its log compares the previous serial BLAKE3 path with the current implementation in the same process. It verifies digest equality, alternates measurement order and reports median time and speedup. These paired results help distinguish runner variation from code changes. The historical series and its warning threshold remain independent.
+
 Pull requests targeting `main` and manual runs only compare. A new push to a pull request cancels its previous comparison. The job summary and `regression-results` artifact show the baseline commit and all 50 deltas. To compare against an older baseline, run **Performance Regression Testing** manually with a full SHA from the history.
 
 Only pushes to `main` update the history. Each run compares first, then publishes those same measurements in one commit on `gh-pages`. Rerunning the latest push replaces its point. Missing or invalid data fails the job. The Pages source must be **GitHub Actions**. The deployment serves only `index.html` and `history.json`.

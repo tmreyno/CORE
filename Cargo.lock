@@ -2073,7 +2073,6 @@ dependencies = [
 name = "ffx-ad1"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "chrono",
  "ffx-common",
  "ffx-errors",
@@ -2260,7 +2259,6 @@ dependencies = [
 name = "ffx-raw"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "ffx-common",
  "ffx-errors",
  "memmap2",
@@ -2275,7 +2273,6 @@ dependencies = [
 name = "ffx-ufed"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "chrono",
  "dashmap",
  "ffx-common",

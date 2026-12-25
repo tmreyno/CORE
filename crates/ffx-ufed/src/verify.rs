@@ -62,7 +62,7 @@ where
     if algorithm_lower == "blake3" {
         use memmap2::Mmap;
 
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = StreamingHasher::new(HashAlgorithm::Blake3);
 
         if total_size >= MMAP_THRESHOLD {
             // Large file: memory-mapped I/O
@@ -70,7 +70,7 @@ where
                 .map_err(|e| format!("Failed to memory-map file: {e}"))?;
 
             for chunk in mmap.chunks(BUFFER_SIZE) {
-                hasher.update_rayon(chunk);
+                hasher.update_parallel(chunk);
                 bytes_processed += chunk.len() as u64;
 
                 if bytes_processed - last_report >= report_interval {
@@ -89,7 +89,7 @@ where
                     break;
                 }
 
-                hasher.update_rayon(buf);
+                hasher.update_parallel(buf);
                 reader.consume(len);
 
                 bytes_processed += len as u64;
@@ -101,7 +101,7 @@ where
         }
 
         progress_callback(total_size, total_size);
-        return Ok(hasher.finalize().to_hex().to_string());
+        return Ok(hasher.finalize());
     }
 
     // XXH3: Use memory-mapped I/O for maximum speed

@@ -105,15 +105,6 @@ where
     let file = File::open(path)
         .map_err(|e| ContainerError::IoError(format!("Failed to open segment: {}", e)))?;
 
-    let algorithm_lower = algorithm.to_lowercase();
-
-    // For BLAKE3 with large files, use mmap + parallel hashing
-    if algorithm_lower == "blake3" && total_size >= MMAP_THRESHOLD {
-        trace!("Using BLAKE3 with memory-mapped parallel hashing");
-        return hash_blake3_mmap(&file, total_size, &mut progress_callback);
-    }
-
-    // For other algorithms with large files, use mmap for better I/O
     if total_size >= MMAP_THRESHOLD {
         trace!("Using memory-mapped I/O for large file");
         return hash_mmap(&file, total_size, algorithm, &mut progress_callback);
@@ -122,13 +113,6 @@ where
     // Standard buffered path for smaller files
     let mut reader = BufReader::with_capacity(BUFFER_SIZE, file);
 
-    // For BLAKE3 without mmap, still use parallel hashing
-    if algorithm_lower == "blake3" {
-        trace!("Using BLAKE3 parallel hashing (buffered)");
-        return hash_blake3_buffered(&mut reader, total_size, &mut progress_callback);
-    }
-
-    // For other algorithms, use StreamingHasher
     trace!("Using streaming hasher for {}", algorithm);
     hash_streaming(&mut reader, total_size, algorithm, &mut progress_callback)
 }
@@ -201,33 +185,6 @@ fn ensure_hash_complete(processed: u64, total_size: u64) -> Result<(), Container
     }
 }
 
-/// BLAKE3 hashing with memory-mapped I/O and parallel processing
-fn hash_blake3_mmap<F>(
-    file: &File,
-    total_size: u64,
-    progress_callback: &mut F,
-) -> Result<String, ContainerError>
-where
-    F: FnMut(u64, u64),
-{
-    let mmap = unsafe { Mmap::map(file) }
-        .map_err(|e| ContainerError::IoError(format!("Failed to memory-map file: {}", e)))?;
-
-    let mut hasher = blake3::Hasher::new();
-    let chunk_size = 64 * 1024 * 1024; // 64MB chunks for progress
-    let mut bytes_processed = 0u64;
-
-    for chunk in mmap.chunks(chunk_size) {
-        hasher.update_rayon(chunk);
-        bytes_processed =
-            checked_hash_progress_increment(bytes_processed, chunk.len(), total_size)?;
-        progress_callback(bytes_processed, total_size);
-    }
-
-    ensure_hash_complete(bytes_processed, total_size)?;
-    Ok(hasher.finalize().to_hex().to_string())
-}
-
 /// Generic hashing with memory-mapped I/O
 fn hash_mmap<F>(
     file: &File,
@@ -246,7 +203,7 @@ where
     let mut bytes_processed = 0u64;
 
     for chunk in mmap.chunks(chunk_size) {
-        hasher.update(chunk);
+        hasher.update_parallel(chunk);
         bytes_processed =
             checked_hash_progress_increment(bytes_processed, chunk.len(), total_size)?;
         progress_callback(bytes_processed, total_size);
@@ -254,45 +211,6 @@ where
 
     ensure_hash_complete(bytes_processed, total_size)?;
     Ok(hasher.finalize())
-}
-
-/// BLAKE3 hashing with buffered I/O and parallel processing
-fn hash_blake3_buffered<R, F>(
-    reader: &mut BufReader<R>,
-    total_size: u64,
-    progress_callback: &mut F,
-) -> Result<String, ContainerError>
-where
-    R: std::io::Read,
-    F: FnMut(u64, u64),
-{
-    let mut hasher = blake3::Hasher::new();
-    let mut bytes_read_total = 0u64;
-    let report_interval = (total_size / 20).max(BUFFER_SIZE as u64);
-    let mut last_report = 0u64;
-
-    loop {
-        let buf = reader
-            .fill_buf()
-            .map_err(|e| ContainerError::IoError(format!("Read error: {}", e)))?;
-        let len = buf.len();
-        if len == 0 {
-            break;
-        }
-
-        hasher.update_rayon(buf);
-        reader.consume(len);
-
-        bytes_read_total = checked_hash_progress_increment(bytes_read_total, len, total_size)?;
-        if bytes_read_total - last_report >= report_interval {
-            progress_callback(bytes_read_total, total_size);
-            last_report = bytes_read_total;
-        }
-    }
-
-    ensure_hash_complete(bytes_read_total, total_size)?;
-    progress_callback(total_size, total_size);
-    Ok(hasher.finalize().to_hex().to_string())
 }
 
 /// Generic streaming hash with buffered I/O
@@ -320,7 +238,7 @@ where
             break;
         }
 
-        hasher.update(buf);
+        hasher.update_parallel(buf);
         reader.consume(len);
         bytes_read_total = checked_hash_progress_increment(bytes_read_total, len, total_size)?;
 
@@ -375,46 +293,7 @@ where
         total_size, algorithm, "Hashing combined segments"
     );
 
-    let algorithm_lower = algorithm.to_lowercase();
     let mut bytes_processed = 0u64;
-
-    // For BLAKE3, use parallel hashing
-    if algorithm_lower == "blake3" {
-        let mut hasher = blake3::Hasher::new();
-
-        for segment_path in segment_paths {
-            let file = File::open(segment_path).map_err(|e| {
-                ContainerError::IoError(format!(
-                    "Failed to open segment {}: {}",
-                    segment_path.display(),
-                    e
-                ))
-            })?;
-            let mut reader = BufReader::with_capacity(BUFFER_SIZE, file);
-
-            loop {
-                let buf = reader
-                    .fill_buf()
-                    .map_err(|e| ContainerError::IoError(format!("Read error: {}", e)))?;
-                let len = buf.len();
-                if len == 0 {
-                    break;
-                }
-
-                hasher.update_rayon(buf);
-                reader.consume(len);
-
-                bytes_processed =
-                    checked_hash_progress_increment(bytes_processed, len, total_size)?;
-                progress_callback(bytes_processed, total_size);
-            }
-        }
-
-        ensure_hash_complete(bytes_processed, total_size)?;
-        return Ok(hasher.finalize().to_hex().to_string());
-    }
-
-    // For other algorithms, use StreamingHasher
     let mut hasher: StreamingHasher = algorithm.parse()?;
 
     for segment_path in segment_paths {
@@ -436,7 +315,7 @@ where
                 break;
             }
 
-            hasher.update(buf);
+            hasher.update_parallel(buf);
             reader.consume(len);
 
             bytes_processed = checked_hash_progress_increment(bytes_processed, len, total_size)?;

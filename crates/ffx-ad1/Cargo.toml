@@ -20,7 +20,6 @@ parking_lot = "0.12"
 memmap2 = "0.9"
 xxhash-rust = { workspace = true }
 md-5 = { workspace = true }
-blake3 = "1"
 hex = { workspace = true }
 
 [dev-dependencies]

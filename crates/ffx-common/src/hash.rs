@@ -291,7 +291,7 @@ impl StreamingHasher {
     /// Falls back to regular update for other algorithms
     pub fn update_parallel(&mut self, data: &[u8]) {
         match self {
-            StreamingHasher::Blake3(h) => {
+            StreamingHasher::Blake3(h) if parallel_blake3(data.len()) => {
                 h.update_rayon(data);
             }
             _ => self.update(data),
@@ -318,7 +318,21 @@ impl StreamingHasher {
 // One-shot Hash Computation
 // =============================================================================
 
-/// Compute hash of data using specified algorithm (one-shot, for small data)
+// Scheduling work for short buffers or the tail of a stream can cost more
+// than hashing them directly. Check the size before initializing Rayon.
+const BLAKE3_PARALLEL_MIN: usize = 1024 * 1024;
+
+fn parallel_blake3(len: usize) -> bool {
+    if len < BLAKE3_PARALLEL_MIN {
+        return false;
+    }
+    // Amortize scheduling across the pool. Cap the crossover so a large
+    // machine can still parallelize the standard 16 MiB evidence buffer.
+    let workers = rayon::current_num_threads();
+    workers > 1 && len >= workers.min(32) * 256 * 1024
+}
+
+/// Compute a digest for a buffer already in memory.
 pub fn compute_hash(data: &[u8], algorithm: HashAlgorithm) -> String {
     match algorithm {
         HashAlgorithm::Md5 => {
@@ -342,20 +356,19 @@ pub fn compute_hash(data: &[u8], algorithm: HashAlgorithm) -> String {
             hex::encode(hasher.finalize())
         }
         HashAlgorithm::Blake3 => {
-            let mut hasher = Blake3Hasher::new();
-            hasher.update(data);
-            hasher.finalize().to_hex().to_string()
+            let digest = if parallel_blake3(data.len()) {
+                Blake3Hasher::new().update_rayon(data).finalize()
+            } else {
+                blake3::hash(data)
+            };
+            digest.to_hex().to_string()
         }
         HashAlgorithm::Blake2 => {
             let mut hasher = Blake2b512::new();
             hasher.update(data);
             hex::encode(hasher.finalize())
         }
-        HashAlgorithm::Xxh3 => {
-            let mut hasher = Xxh3::new();
-            hasher.update(data);
-            format!("{:032x}", hasher.digest128())
-        }
+        HashAlgorithm::Xxh3 => format!("{:032x}", xxhash_rust::xxh3::xxh3_128(data)),
         HashAlgorithm::Xxh64 => {
             let hash = xxhash_rust::xxh64::xxh64(data, 0);
             format!("{:016x}", hash)
@@ -416,15 +429,6 @@ where
     let file = File::open(path).map_err(|e| format!("Failed to open file: {}", e))?;
     let mut reader = BufReader::with_capacity(buffer_size, file);
 
-    let algorithm_lower = algorithm.to_lowercase();
-
-    // For BLAKE3, use parallel hashing for best performance
-    if algorithm_lower == "blake3" {
-        trace!("Using BLAKE3 parallel hashing");
-        return hash_file_blake3_parallel(&mut reader, total_size, &mut progress_callback);
-    }
-
-    // For other algorithms, use streaming hasher
     trace!("Using streaming hasher for {}", algorithm);
     let mut hasher: StreamingHasher = algorithm.parse()?;
     let mut bytes_read_total = 0u64;
@@ -442,7 +446,7 @@ where
         if len == 0 {
             break;
         }
-        hasher.update(buf);
+        hasher.update_parallel(buf);
         reader.consume(len);
 
         bytes_read_total =
@@ -489,7 +493,6 @@ where
 
     let progress_chunks = AdaptiveBuffer::progress_chunks(total_size);
     let report_interval = (total_size / progress_chunks).max(buffer_size as u64);
-    let use_parallel_updates = algorithm.eq_ignore_ascii_case("blake3");
     let mut last_report = 0u64;
 
     progress_callback(0, total_size);
@@ -519,11 +522,7 @@ where
             )));
         }
 
-        if use_parallel_updates {
-            hasher.update_parallel(&chunk);
-        } else {
-            hasher.update(&chunk);
-        }
+        hasher.update_parallel(&chunk);
 
         bytes_read_total = checked_hash_bytes_read_advance(
             bytes_read_total,
@@ -598,51 +597,6 @@ fn ensure_hash_bytes_complete(
             "Short read hashing {source_id}: processed {processed} bytes but expected {total_size}"
         )))
     }
-}
-
-/// BLAKE3 optimized path using rayon parallel hashing
-fn hash_file_blake3_parallel<R, F>(
-    reader: &mut BufReader<R>,
-    total_size: u64,
-    progress_callback: &mut F,
-) -> Result<String, ContainerError>
-where
-    R: std::io::Read,
-    F: FnMut(u64, u64),
-{
-    let mut hasher = Blake3Hasher::new();
-    let mut bytes_read_total = 0u64;
-
-    // Use adaptive progress chunk count
-    let progress_chunks = AdaptiveBuffer::progress_chunks(total_size);
-    let buffer_size = AdaptiveBuffer::optimal_size(total_size, IoOperation::Hash);
-    let report_interval = (total_size / progress_chunks).max(buffer_size as u64);
-    let mut last_report = 0u64;
-
-    loop {
-        let buf = reader
-            .fill_buf()
-            .map_err(|e| format!("Read error: {}", e))?;
-        let len = buf.len();
-        if len == 0 {
-            break;
-        }
-
-        // BLAKE3 update_rayon uses all cores for parallel hashing
-        hasher.update_rayon(buf);
-        reader.consume(len);
-
-        bytes_read_total =
-            checked_hash_bytes_read_advance(bytes_read_total, len, total_size, "file")?;
-        if bytes_read_total - last_report >= report_interval {
-            progress_callback(bytes_read_total, total_size);
-            last_report = bytes_read_total;
-        }
-    }
-
-    ensure_hash_bytes_complete(bytes_read_total, total_size, "file")?;
-    progress_callback(total_size, total_size);
-    Ok(hasher.finalize().to_hex().to_string())
 }
 
 /// Hash a file without progress reporting (convenience wrapper)
@@ -992,6 +946,67 @@ mod tests {
 
         let sha1 = compute_hash(data, HashAlgorithm::Sha1);
         assert_eq!(sha1, "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed");
+    }
+
+    #[test]
+    fn blake3_dispatch_matches_reference_across_boundaries_and_worker_counts() {
+        let n = BLAKE3_PARALLEL_MIN;
+        let data: Vec<_> = (0..2 * n + 37).map(|i| (i % 251) as u8).collect();
+        for workers in [1, 2, 5] {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap()
+                .install(|| {
+                    assert!(!parallel_blake3(n - 1));
+                    assert_eq!(parallel_blake3(n), workers == 2);
+                    assert_eq!(parallel_blake3(2 * n), workers > 1);
+                    for len in [0, 1, 1023, 1024, 1025, n - 1, n, n + 1, data.len()] {
+                        let bytes = &data[..len];
+                        let expected = blake3::hash(bytes).to_hex().to_string();
+                        assert_eq!(compute_hash(bytes, HashAlgorithm::Blake3), expected);
+                        let mut stream = StreamingHasher::new(HashAlgorithm::Blake3);
+                        for chunk in bytes.chunks(n + 1) {
+                            stream.update_parallel(chunk);
+                        }
+                        assert_eq!(stream.finalize(), expected);
+                        let mut xx = StreamingHasher::new(HashAlgorithm::Xxh3);
+                        for chunk in bytes.chunks(4093) {
+                            xx.update_parallel(chunk);
+                        }
+                        assert_eq!(compute_hash(bytes, HashAlgorithm::Xxh3), xx.finalize());
+                    }
+                });
+        }
+    }
+
+    #[test]
+    fn blake3_file_and_segments_preserve_byte_order_and_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let data: Vec<_> = (0..BLAKE3_PARALLEL_MIN + 37)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let whole = dir.path().join("whole");
+        std::fs::write(&whole, &data).unwrap();
+        let parts = [dir.path().join("first"), dir.path().join("second")];
+        std::fs::write(&parts[0], &data[..13]).unwrap();
+        std::fs::write(&parts[1], &data[13..]).unwrap();
+        let expected = blake3::hash(&data).to_hex().to_string();
+        assert_eq!(hash_file(&whole, "BLAKE3").unwrap(), expected);
+        assert_eq!(
+            hash_byte_source(&LocalFileByteSource::new(&whole), "blake3").unwrap(),
+            expected
+        );
+        let mut progress = Vec::new();
+        let combined =
+            crate::segment_hash::hash_segments_combined(&parts, "blake3", |done, total| {
+                assert_eq!(total, data.len() as u64);
+                progress.push(done);
+            })
+            .unwrap();
+        assert_eq!(combined, expected);
+        assert!(progress.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(progress.last(), Some(&(data.len() as u64)));
     }
 
     #[test]

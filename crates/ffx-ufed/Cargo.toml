@@ -15,7 +15,6 @@ dashmap = "6"
 chrono = { workspace = true }
 memmap2 = "0.9"
 xxhash-rust = { workspace = true }
-blake3 = "1"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]

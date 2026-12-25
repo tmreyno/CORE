@@ -304,7 +304,7 @@ where
     if algorithm_lower == "blake3" {
         use memmap2::Mmap;
 
-        let mut hasher = blake3::Hasher::new();
+        let mut hasher = StreamingHasher::new(HashAlgorithm::Blake3);
 
         for (idx, segment_path) in segment_paths.iter().enumerate() {
             let seg_size = segment_sizes[idx];
@@ -321,7 +321,7 @@ where
 
                 // Process in chunks for progress reporting with parallel hashing
                 for chunk in mmap.chunks(buffer_size) {
-                    hasher.update_rayon(chunk);
+                    hasher.update_parallel(chunk);
                     bytes_processed += chunk.len() as u64;
 
                     if bytes_processed - last_report >= report_interval {
@@ -342,7 +342,7 @@ where
                         break;
                     }
 
-                    hasher.update_rayon(buf);
+                    hasher.update_parallel(buf);
                     reader.consume(len);
 
                     bytes_processed += len as u64;
@@ -356,7 +356,7 @@ where
 
         ensure_ad1_segment_bytes_hashed(bytes_processed, total_size)?;
         progress_callback(total_size, total_size);
-        let hash = hasher.finalize().to_hex().to_string();
+        let hash = hasher.finalize();
         debug!(hash = %hash, "AD1 segment hash complete (BLAKE3 optimized)");
         return Ok(hash);
     }
