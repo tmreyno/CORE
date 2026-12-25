@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "core-ffx"
-version = "0.1.123"
+version = "0.1.124"
 dependencies = [
  "apple-dmg",
  "async-openai",

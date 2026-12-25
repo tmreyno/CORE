@@ -4,6 +4,11 @@ All notable changes to CORE-FFX are documented here. Format follows Keep a Chang
 
 ## [Unreleased]
 
+## [0.1.124] - 2026-12-25
+
+### Changed
+- Nightly release build (patch bump)
+
 ## [0.1.123] - 2026-12-25
 
 ### Changed
@@ -1407,7 +1412,8 @@ Cumulative release covering all changes from v0.1.31 through v0.1.41.
 [0.1.89]: https://github.com/tmreyno/CORE/releases/tag/v0.1.89
 [0.1.88]: https://github.com/tmreyno/CORE/releases/tag/v0.1.88
 [0.1.87]: https://github.com/tmreyno/CORE/releases/tag/v0.1.87
-[Unreleased]: https://github.com/tmreyno/CORE/compare/v0.1.123...HEAD
+[Unreleased]: https://github.com/tmreyno/CORE/compare/v0.1.124...HEAD
+[0.1.124]: https://github.com/tmreyno/CORE/compare/v0.1.123...v0.1.124
 [0.1.123]: https://github.com/tmreyno/CORE/compare/v0.1.122...v0.1.123
 [0.1.122]: https://github.com/tmreyno/CORE/compare/v0.1.121...v0.1.122
 [0.1.121]: https://github.com/tmreyno/CORE/compare/v0.1.120...v0.1.121
