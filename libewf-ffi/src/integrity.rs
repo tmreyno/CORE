@@ -28,8 +28,11 @@ fn check_stored_chunks(
 ) -> Result<()> {
     let base = u64::from_le_bytes(table[8..16].try_into().unwrap());
     let offsets = entries[..entries.len() - 4]
-        .chunks_exact(4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_le_bytes);
     let mut iter = offsets.peekable();
     let mut buf = [0u8; 32768];
     let mut since_poll = 0;
