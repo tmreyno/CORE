@@ -412,7 +412,8 @@ jobs:
   build-linux:
     name: Build Linux
     needs: create-release
-    runs-on: ubuntu-latest
+    # Bundle WebKit and GLib against the Ubuntu 24.04 glibc baseline.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -439,7 +440,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev \
-            libarchive-dev libbz2-dev pkg-config cmake \
+            libarchive-dev libbz2-dev pkg-config cmake xvfb xdotool \
             libssl-dev libayatana-appindicator3-dev
 
       - name: Set up libewf (Linux — prebuilt required)
@@ -584,6 +585,11 @@ jobs:
           echo "=== Updater artifacts ==="
           find target/release/bundle -name "*.tar.gz" -o -name "*.sig" 2>/dev/null || echo "No updater artifacts"
           ls -lhR target/release/bundle/ 2>/dev/null | head -50
+
+      - name: Verify AppImage startup on Ubuntu 24.04
+        run: |
+          unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD VITE_GITHUB_UPDATE_TOKEN
+          bash scripts/check-appimage.sh target/release/bundle/appimage/*.AppImage
 
       - name: Upload Linux installers
         uses: softprops/action-gh-release@v2
@@ -865,8 +871,19 @@ jobs:
           Write-Host "✅ Tauri signing secrets are configured"
         shell: pwsh
 
-      - name: Build Tauri app (Windows)
-        run: npm run tauri build
+      - name: Build and verify Windows installers
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          REQUIRE_AUTHENTICODE: ${{ vars.REQUIRE_AUTHENTICODE }}
+        run: |
+          if ($env:WINDOWS_CERTIFICATE_BASE64 -or $env:WINDOWS_CERTIFICATE_PASSWORD -or $env:REQUIRE_AUTHENTICODE -eq 'true') {
+            ./scripts/build-windows-signed.ps1
+          } else {
+            Write-Output '::warning::Windows installers lack Authenticode. See docs/WINDOWS_SIGNING.md.'
+            npm run tauri build
+          }
 
       - name: List build artifacts
         run: |
