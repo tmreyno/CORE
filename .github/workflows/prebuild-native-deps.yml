@@ -699,7 +699,7 @@ jobs:
 
       - name: Test Windows EWF reads and writes before uploading
         if: ${{ inputs.build_libewf }}
-        run: cargo test --locked -p libewf-ffi --tests --no-fail-fast -- --include-ignored
+        run: cargo test --locked -p libewf-ffi --tests --no-fail-fast -- --include-ignored --test-threads=1
 
       - name: Upload pre-built libewf
         if: ${{ inputs.build_libewf }}
