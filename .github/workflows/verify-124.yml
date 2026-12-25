@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -44,7 +44,7 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$app"
             codesign -dv --verbose=2 "$app"
             test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.1.124
-            lipo -verify_arch arm64 "$app/Contents/MacOS/core-ffx"
+            lipo "$app/Contents/MacOS/core-ffx" -verify_arch arm64
           done
           cmp CORE-FFX.app/Contents/MacOS/core-ffx updater/CORE-FFX.app/Contents/MacOS/core-ffx
           spctl --assess --type execute -vv CORE-FFX.app
