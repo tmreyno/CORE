@@ -585,15 +585,13 @@ jobs:
           if (-Not $vs2022Dir) { Write-Host "::error::vs2022 directory not created"; exit 1 }
           Write-Host "vs2022 directory: $vs2022Dir"
 
-          # Strip ZLIB_DLL from all vcxproj preprocessor definitions.
-          # libewf projects define ZLIB_DLL which causes __declspec(dllimport) on
-          # zlib functions. Since we link zlib statically, this produces unresolved
-          # __imp_compress2 / __imp_compressBound / __imp_uncompress symbols.
-          Write-Host "=== Patching vcxproj: removing ZLIB_DLL (static zlib) ==="
+          # ZLIB_DLL enables compression but imports symbols from a DLL.
+          # Keep the codec enabled using libewf's static zlib feature flags.
+          $staticZlib = 'HAVE_ZLIB;HAVE_ZLIB_COMPRESS2;HAVE_ZLIB_UNCOMPRESS;HAVE_ZLIB_ADLER32'
           Get-ChildItem -Path "$vs2022Dir" -Recurse -Filter "*.vcxproj" | ForEach-Object {
             $content = Get-Content $_.FullName -Raw
             if ($content -match 'ZLIB_DLL') {
-              $content = $content -replace ';?ZLIB_DLL;?', ';' -replace ';;', ';' -replace ';<', '<'
+              $content = $content -replace 'ZLIB_DLL', $staticZlib
               Set-Content $_.FullName -Value $content -NoNewline
               Write-Host "  Patched: $($_.Name)"
             }
@@ -692,6 +690,16 @@ jobs:
           name: prebuilt-sevenzip-ffi-windows-x64
           path: sevenzip-ffi/prebuilt/windows-x64-msvc/
           retention-days: 1
+
+      - name: Checkout core-shared for native EWF tests
+        if: ${{ inputs.build_libewf }}
+        uses: ./.github/actions/checkout-core-shared
+        with:
+          token: ${{ secrets.CORE_SHARED_TOKEN }}
+
+      - name: Test Windows EWF reads and writes before uploading
+        if: ${{ inputs.build_libewf }}
+        run: cargo test --locked -p libewf-ffi --tests --no-fail-fast -- --include-ignored
 
       - name: Upload pre-built libewf
         if: ${{ inputs.build_libewf }}
