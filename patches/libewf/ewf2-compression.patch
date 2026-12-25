@@ -12,3 +12,14 @@
  	if( segment_file->device_information_section_index == -1 )
  	{
  		/* Lx01 stores the device information in the last segment file
+--- a/libewf/libewf_chunk_data.c
++++ b/libewf/libewf_chunk_data.c
+@@ -863,7 +863,7 @@
+ 			 chunk_data->checksum );
+ 		}
+ /* TODO bzip2 support */
+-#ifdef IGNORE
++#if 0 /* Windows defines IGNORE. Keep this unfinished header removal disabled. */
+ 		else if( io_handle->compression_method == LIBEWF_COMPRESSION_METHOD_BZIP2 )
+ 		{
+ 			/* Some parts of the bzip2 compressed block are not stored

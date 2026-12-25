@@ -597,7 +597,6 @@ fn test_reader_v2_bzip2_round_trip() {
 
     // Read back — V2Encase7 uses .Ex01 extension
     let ex01_path = tmp.path().join("test_bzip2.Ex01");
-    eprintln!("synthetic image {}", hex::encode(std::fs::read(&ex01_path).unwrap()));
     let reader = EwfReader::open(&ex01_path).unwrap();
     let info = reader.image_info().unwrap();
 
@@ -610,7 +609,6 @@ fn test_reader_v2_bzip2_round_trip() {
     // Read data back and verify
     let mut read_buf = vec![0u8; 32 * 1024];
     let n = reader.read_at(0, &mut read_buf).unwrap();
-    eprintln!("synthetic read {:?}", &read_buf[..16]);
     assert_eq!(n, 32 * 1024);
     for (i, byte) in read_buf.iter().enumerate() {
         assert_eq!(
