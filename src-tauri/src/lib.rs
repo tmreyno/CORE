@@ -29,8 +29,10 @@
 //!
 //! `app/` wires the desktop runtime and the two command sets. `commands/`
 //! adapts IPC payloads and progress events. `adapters/` connects format
-//! crates to application facilities. Shared paths and tracing live in
-//! `infrastructure/`. External Rust callers keep the same module paths.
+//! crates to application facilities. `services/` owns hashing, acquisition
+//! and verified export. `storage/` owns project I/O and SQLite sessions.
+//! Shared paths and tracing live in `infrastructure/`. External Rust callers
+//! keep the same module paths.
 //!
 //! ## Tauri Integration
 //!
@@ -97,6 +99,7 @@ pub use adapters::{ad1, archive, containers, ewf, formats, l01_writer, raw, ufed
 mod infrastructure;
 pub use infrastructure::{app_paths, common, logging};
 
+mod services;
 mod storage;
 #[cfg(feature = "flavor-review")]
 pub use storage::project_recovery;

@@ -11,7 +11,7 @@
 //! copy with optional segmentation and concurrent hash computation.
 //!
 //! Safety validations and helpers are shared with the EWF exporter via
-//! [`super::ewf_helpers`].
+//! [`crate::services::acquisition::image`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{Emitter, Window};
 use tracing::{debug, info, warn};
 
-use super::ewf_helpers::{
+use crate::services::acquisition::image::{
     checked_segment_write_len, checked_stream_read_size, format_byte_size, is_system_boot_volume,
     nix_stat, validate_snapshot_byte_count, walk_dir_files,
 };
@@ -279,7 +279,7 @@ pub async fn raw_create_image(
     .map_err(|e| format!("Raw image task failed: {e}"))?
 }
 
-pub(super) fn create_image(
+pub(crate) fn create_image(
     options: RawExportOptions,
     mut emit: impl FnMut(RawExportProgress),
 ) -> Result<RawExportResult, String> {
@@ -436,7 +436,7 @@ pub(super) fn create_image(
     let mut segment_bytes_written: u64 = 0;
 
     // Open first output segment
-    let pending = super::post_acquisition::PendingImage::begin(
+    let pending = crate::services::acquisition::verify::PendingImage::begin(
         &options.output_path,
         std::path::PathBuf::from(segment_path(&options.output_path, 1)),
         total_bytes,
@@ -485,7 +485,7 @@ pub(super) fn create_image(
 
         // Read and write file in chunks
         let mut ordinary = if media.is_none() {
-            super::physical_media::check_evidence(path_str)?;
+            crate::services::acquisition::manifest::check_evidence(path_str)?;
             Some(
                 std::fs::File::open(path_str)
                     .map_err(|e| format!("Failed to open {path_str}: {e}"))?,
@@ -680,7 +680,7 @@ pub(super) fn create_image(
 
     let stream_sha256 = sha256_hex.clone();
     let paths = &created_segments.paths;
-    let prepared = super::acquisition_manifest::Capture {
+    let prepared = crate::services::acquisition::manifest::Capture {
         base: options.output_path.clone(),
         format: "dd".into(),
         started,
@@ -700,7 +700,7 @@ pub(super) fn create_image(
 
     // Keep the finalized output for diagnosis if readback fails. Never emit Complete on failure.
     let verified_sha256 = if let Some(expected) = verify.then_some(sha256_hex.clone()) {
-        super::post_acquisition::verify_raw(
+        crate::services::acquisition::verify::verify_raw(
             &created_segments.paths,
             total_bytes,
             &expected,

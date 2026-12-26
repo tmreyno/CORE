@@ -22,7 +22,6 @@ mod source_analysis;
 mod utilities;
 mod workflow;
 
-pub(super) use crate::storage::sessions::manifest_pins;
 pub use activity::*;
 pub use artifacts::*;
 pub use bookmarks::*;

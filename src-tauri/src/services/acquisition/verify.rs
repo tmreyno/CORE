@@ -18,7 +18,7 @@ fn report(done: u64, size: u64, emit: &mut impl FnMut(f64)) {
     emit(50.0 + 49.0 * done as f64 / size.max(1) as f64);
 }
 
-pub(super) fn verify_ewf(
+pub(crate) fn verify_ewf(
     path: &Path,
     size: u64,
     expected: &str,
@@ -48,7 +48,7 @@ pub(super) fn verify_ewf(
     compare(expected, actual)
 }
 
-pub(super) fn verify_raw(
+pub(crate) fn verify_raw(
     paths: &[PathBuf],
     size: u64,
     expected: &str,
@@ -89,15 +89,15 @@ pub(super) fn verify_raw(
 
 /// Survives process death. Presence always means incomplete or unverified.
 /// Never infer verification from absence (verification can be disabled).
-pub(super) struct PendingImage {
+pub(crate) struct PendingImage {
     path: PathBuf,
     primary: PathBuf,
     armed: bool,
 }
 impl PendingImage {
-    pub(super) fn begin(base: &str, primary: PathBuf, size: u64) -> Result<Self, String> {
+    pub(crate) fn begin(base: &str, primary: PathBuf, size: u64) -> Result<Self, String> {
         use std::io::Write;
-        super::acquisition_manifest::reserve_check(base)?;
+        super::manifest::reserve_check(base)?;
         if primary.try_exists().map_err(|e| e.to_string())? {
             return Err(format!(
                 "Output already exists and will not be overwritten: {}",
@@ -117,7 +117,7 @@ impl PendingImage {
         Ok(pending)
     }
 
-    pub(super) fn finish(mut self) -> Result<(), String> {
+    pub(crate) fn finish(mut self) -> Result<(), String> {
         std::fs::remove_file(&self.path)
             .map_err(|e| format!("Cannot clear {}: {e}", self.path.display()))?;
         self.armed = false;

@@ -9,10 +9,10 @@ const PAUSED: u8 = 1;
 const STOPPED: u8 = 2;
 pub(crate) struct Queue(AtomicU8);
 impl Queue {
-    pub(super) fn paused(&self) -> bool {
+    pub(crate) fn paused(&self) -> bool {
         self.0.load(Ordering::Acquire) == PAUSED
     }
-    pub(super) fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.0.load(Ordering::Acquire) == STOPPED
     }
 }
@@ -20,7 +20,7 @@ impl Queue {
 static QUEUES: LazyLock<Mutex<HashMap<String, Weak<Queue>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(super) fn begin(label: &str) -> Result<Arc<Queue>, String> {
+pub(crate) fn begin(label: &str) -> Result<Arc<Queue>, String> {
     let mut queues = QUEUES.lock().unwrap_or_else(|e| e.into_inner());
     queues.retain(|_, queue| queue.strong_count() > 0);
     if queues.contains_key(label) {
@@ -44,7 +44,7 @@ fn change(label: &str, state: u8) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn set_paused(label: &str, paused: bool) -> Result<(), String> {
+pub(crate) fn set_paused(label: &str, paused: bool) -> Result<(), String> {
     change(label, if paused { PAUSED } else { RUNNING })
 }
 

@@ -22,7 +22,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{Emitter, Window};
 use tracing::{debug, info};
 
-use super::ewf_helpers::{is_system_boot_volume, nix_stat};
+use crate::services::acquisition::image::{is_system_boot_volume, nix_stat};
 
 const MAX_L01_TRAVERSAL_DEPTH: usize = 128;
 const MAX_L01_SOURCE_PATHS: usize = 10_000;

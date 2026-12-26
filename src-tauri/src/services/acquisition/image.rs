@@ -15,7 +15,7 @@ const MAX_WALK_DIR_DEPTH: usize = 128;
 // Format & Compression Parsing
 // =============================================================================
 
-pub(super) fn parse_format(format: &str) -> Result<EwfFormat, String> {
+pub(crate) fn parse_format(format: &str) -> Result<EwfFormat, String> {
     match format.to_lowercase().as_str() {
         "e01" | "encase5" => Ok(EwfFormat::Encase5),
         "encase6" => Ok(EwfFormat::Encase6),
@@ -33,7 +33,7 @@ pub(super) fn parse_format(format: &str) -> Result<EwfFormat, String> {
     }
 }
 
-pub(super) fn parse_compression(compression: &str) -> Result<EwfCompression, String> {
+pub(crate) fn parse_compression(compression: &str) -> Result<EwfCompression, String> {
     match compression.to_lowercase().as_str() {
         "none" | "store" => Ok(EwfCompression::None),
         "fast" => Ok(EwfCompression::Fast),
@@ -42,7 +42,7 @@ pub(super) fn parse_compression(compression: &str) -> Result<EwfCompression, Str
     }
 }
 
-pub(super) fn parse_compression_method(method: &str) -> Result<EwfCompressionMethod, String> {
+pub(crate) fn parse_compression_method(method: &str) -> Result<EwfCompressionMethod, String> {
     match method.to_lowercase().as_str() {
         "deflate" | "zlib" => Ok(EwfCompressionMethod::Deflate),
         "bzip2" | "bz2" => Ok(EwfCompressionMethod::Bzip2),
@@ -57,7 +57,7 @@ pub(super) fn parse_compression_method(method: &str) -> Result<EwfCompressionMet
 
 /// Check if a canonicalized path is the system boot volume.
 /// Cross-platform: detects macOS root, Windows C:\ drive, and Linux root.
-pub(super) fn is_system_boot_volume(canon: &Path) -> bool {
+pub(crate) fn is_system_boot_volume(canon: &Path) -> bool {
     let canon_str = canon.to_string_lossy();
     #[cfg(target_os = "macos")]
     {
@@ -83,12 +83,12 @@ pub(super) fn is_system_boot_volume(canon: &Path) -> bool {
 }
 
 /// Result of a quick statvfs / disk-space query.
-pub(super) struct DiskSpaceInfo {
+pub(crate) struct DiskSpaceInfo {
     pub available_space: u64,
 }
 
 /// Query the available space on the filesystem containing `path`.
-pub(super) fn nix_stat(path: &Path) -> Result<DiskSpaceInfo, String> {
+pub(crate) fn nix_stat(path: &Path) -> Result<DiskSpaceInfo, String> {
     // Use std::fs metadata approach — works cross-platform.
     // On Unix we can use statvfs for accuracy.
     #[cfg(unix)]
@@ -125,7 +125,7 @@ pub(super) fn nix_stat(path: &Path) -> Result<DiskSpaceInfo, String> {
 }
 
 /// Format a byte count as a human-readable string (e.g. "12.3 GB").
-pub(super) fn format_byte_size(bytes: u64) -> String {
+pub(crate) fn format_byte_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB", "PB"];
     if bytes == 0 {
         return "0 B".to_string();
@@ -140,7 +140,7 @@ pub(super) fn format_byte_size(bytes: u64) -> String {
     }
 }
 
-pub(super) fn validate_snapshot_byte_count(
+pub(crate) fn validate_snapshot_byte_count(
     operation: &str,
     path: &Path,
     expected: u64,
@@ -159,7 +159,7 @@ pub(super) fn validate_snapshot_byte_count(
     ))
 }
 
-pub(super) fn checked_stream_read_size(remaining: u64, chunk_size: usize) -> Result<usize, String> {
+pub(crate) fn checked_stream_read_size(remaining: u64, chunk_size: usize) -> Result<usize, String> {
     if chunk_size == 0 {
         return Err("Stream read chunk size must be greater than zero".to_string());
     }
@@ -171,7 +171,7 @@ pub(super) fn checked_stream_read_size(remaining: u64, chunk_size: usize) -> Res
         .map_err(|_| "Stream read range is too large for this platform".to_string())
 }
 
-pub(super) fn checked_segment_write_len(
+pub(crate) fn checked_segment_write_len(
     remaining_in_chunk: usize,
     segment_space: u64,
 ) -> Result<usize, String> {
@@ -183,7 +183,7 @@ pub(super) fn checked_segment_write_len(
 /// Recursively walk a directory and collect all files with their sizes.
 /// Returned paths are absolute. Skips symlinks, unreadable entries, and
 /// directories that cannot be read (e.g. macOS TCC-protected folders).
-pub(super) fn walk_dir_files(dir: &Path) -> Result<Vec<(String, u64)>, String> {
+pub(crate) fn walk_dir_files(dir: &Path) -> Result<Vec<(String, u64)>, String> {
     walk_dir_files_at_depth(dir, 0)
 }
 

@@ -100,48 +100,6 @@ fn media_error(e: &io::Error) -> bool {
     }
 }
 
-pub(super) fn check_evidence(path: &str) -> Result<(), String> {
-    let p = Path::new(path);
-    let base = p.with_extension("");
-    for name in [p, base.as_path()] {
-        let pending = format!("{}.core-pending", name.display());
-        if Path::new(&pending)
-            .try_exists()
-            .map_err(|e| format!("Cannot inspect {pending}: {e}"))?
-        {
-            return Err(format!("Incomplete or compromised acquisition. Cannot verify {path}. Preserve {pending} and any sector log."));
-        }
-        let map = format!("{}.core-sectors.jsonl", name.display());
-        if Path::new(&map)
-            .try_exists()
-            .map_err(|e| format!("Cannot inspect {map}: {e}"))?
-        {
-            // A missing terminal record is not a clean bill of health.
-            let mut f = File::open(&map).map_err(|e| e.to_string())?;
-            let len = f.metadata().map_err(|e| e.to_string())?.len();
-            f.seek(SeekFrom::Start(len.saturating_sub(512)))
-                .map_err(|e| e.to_string())?;
-            let mut tail = Vec::new();
-            f.take(512)
-                .read_to_end(&mut tail)
-                .map_err(|e| e.to_string())?;
-            let clean = tail
-                .strip_suffix(b"\n")
-                .and_then(|t| t.rsplit(|b| *b == b'\n').next())
-                .and_then(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
-                .is_some_and(|v| {
-                    v["event"] == "summary" && v["unreadable"] == 0 && v["zeroFilled"] == 0
-                });
-            if !clean {
-                return Err(format!(
-                    "Unresolved media read errors. Cannot verify {path}. See {map}"
-                ));
-            }
-        }
-    }
-    super::acquisition_manifest::check_attached(path)
-}
-
 impl Media {
     pub(super) fn provenance(&self) -> serde_json::Value {
         let identity = if is_device(&self.source) {
@@ -373,6 +331,7 @@ impl Read for Media {
 mod tests {
     use super::*;
     use crate::commands::{ewf_export, raw_export};
+    use crate::services::acquisition::manifest::check_evidence;
     use sha2::{Digest, Sha256};
     use std::{collections::BTreeMap, io::Cursor};
 

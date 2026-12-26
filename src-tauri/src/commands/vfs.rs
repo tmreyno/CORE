@@ -605,7 +605,7 @@ pub async fn vfs_export_file(
     if !destination.is_absolute() || normalize_path(&file_path) != file_path {
         return Err("Expected absolute destination and canonical VFS path".into());
     }
-    let flag = super::export::register_vfs_export(&operation_id)?;
+    let flag = crate::services::export::register_vfs_export(&operation_id)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let handle = get_or_open_vfs(&container_path)?;
         let attr = handle.getattr_cached(&file_path)?;
@@ -620,7 +620,7 @@ pub async fn vfs_export_file(
         )
     })
     .await;
-    super::export::finish_vfs_export(&operation_id);
+    crate::services::export::finish_vfs_export(&operation_id);
     result.map_err(|e| format!("Export task failed: {e}"))?
 }
 
@@ -635,7 +635,7 @@ pub async fn vfs_export_ntfs_tree(
     if !destination.is_absolute() {
         return Err("Expected absolute export parent".into());
     }
-    let flag = super::export::register_vfs_export(&operation_id)?;
+    let flag = crate::services::export::register_vfs_export(&operation_id)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let handle = get_or_open_vfs(&container_path)?;
         let image: &dyn VirtualFileSystem = match &handle.inner {
@@ -647,7 +647,7 @@ pub async fn vfs_export_ntfs_tree(
         })
     })
     .await;
-    super::export::finish_vfs_export(&operation_id);
+    crate::services::export::finish_vfs_export(&operation_id);
     result.map_err(|e| format!("Export task failed: {e}"))?
 }
 
@@ -663,7 +663,7 @@ pub async fn vfs_export_verified(
     if !destination.is_absolute() {
         return Err("Expected absolute export parent".into());
     }
-    let flag = super::export::register_vfs_export(&operation_id)?;
+    let flag = crate::services::export::register_vfs_export(&operation_id)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let handle = get_or_open_vfs(&container_path)?;
         let image: &dyn VirtualFileSystem = match &handle.inner {
@@ -683,7 +683,7 @@ pub async fn vfs_export_verified(
         )
     })
     .await;
-    super::export::finish_vfs_export(&operation_id);
+    crate::services::export::finish_vfs_export(&operation_id);
     result.map_err(|e| format!("Export task failed: {e}"))?
 }
 
