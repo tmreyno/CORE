@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { SearchPanel } from "./SearchPanelComponent";
 import { SearchResultItem } from "./SearchResultItem";
-import type { SearchPanelProps } from "./types";
+import type { SearchPanelProps } from "../types";
 
 it("keeps bookmark text literal while displaying full-text search highlights", () => {
   const host = document.createElement("div");

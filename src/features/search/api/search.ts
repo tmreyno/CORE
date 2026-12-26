@@ -14,10 +14,10 @@
  * - Index statistics
  */
 
-import { listenForJob } from "./jobEvents";
+import { listenForJob } from "@/api/jobEvents";
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
-import { isTauri } from "../utils/platform";
+import { isTauri } from "@/utils/platform";
 
 // =============================================================================
 // Types (mirror Rust search::query types)

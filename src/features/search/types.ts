@@ -9,7 +9,7 @@
  */
 
 export interface SearchFilter {
-  matchMode?: import("../../api/search").MatchMode;
+  matchMode?: import("./api/search").MatchMode;
   contentOnly?: boolean;
   source?: "records" | "evidence";
   containerPath?: string;
@@ -76,7 +76,7 @@ export interface UseSearchOptions {
 
 export interface EvidencePage {
   snapshot?: string;
-  options?: import("../../api/search").TantivySearchOptions;
+  options?: import("./api/search").TantivySearchOptions;
   totalHits: number;
   count: number;
   nextCursor?: string | null;
@@ -89,12 +89,12 @@ export interface EvidencePageRequest {
 
 export interface SearchPanelProps {
   projectKey?: string;
-  resumeSearch?: import("../../hooks/project/reviewWorkspace").SearchResume;
-  registerSearch?: (get: () => import("../../hooks/project/reviewWorkspace").SearchResume) => void;
+  resumeSearch?: import("@/hooks/project/reviewWorkspace").SearchResume;
+  registerSearch?: (get: () => import("@/hooks/project/reviewWorkspace").SearchResume) => void;
   onSearchChange?: () => void;
   sources?: string[];
   onBookmarkResults?: (results: SearchResult[], query: string) => void;
-  searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;
+  searchIndex?: ReturnType<typeof import("./hooks/useSearchIndex").useSearchIndex>;
   /** Whether the panel is open */
   isOpen: boolean;
   /** Close handler */

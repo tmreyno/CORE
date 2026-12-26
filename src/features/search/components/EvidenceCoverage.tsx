@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { Coverage } from "../../api/search";
+import type { Coverage } from "../api/search";
 
 const labels: Record<string, string> = {
   extracted: "Decoded text",

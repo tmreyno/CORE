@@ -11,7 +11,7 @@ import { RunningJobs } from "./components/activity/RunningJobs";
 import { SourceReview } from "./components/project-dashboard/SourceReview";
 import { readWorkspace, TextPositions, sourceKey, type SearchResume, type ReviewWorkspace } from "./hooks/project/reviewWorkspace";
 import { ProjectHealth } from "./components/project-dashboard/ProjectHealth";
-import { IndexControls, indexingLabel } from "./components/search/IndexControls";
+import { IndexControls, indexingLabel } from "./features/search/components/IndexControls";
 import { useEvidenceAvailability } from "./hooks/useEvidenceAvailability";
 import { ReportHistory } from "./components/report/ReportHistory";
 import { searchEntry } from "./hooks/useAppActions";

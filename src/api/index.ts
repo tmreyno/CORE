@@ -57,7 +57,7 @@ export {
   type IndexStats,
   type IndexProgress,
   type IndexPhase,
-} from './search';
+} from '../features/search/api/search';
 
 // LZMA compression API
 export {

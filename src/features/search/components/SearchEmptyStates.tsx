@@ -5,8 +5,8 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { HiOutlineMagnifyingGlass } from "../icons";
-import { Kbd, ModifierKeys } from "../ui/Kbd";
+import { HiOutlineMagnifyingGlass } from "@/components/icons";
+import { Kbd, ModifierKeys } from "@/components/ui/Kbd";
 
 interface SearchEmptyStatesProps {
   /** Current search query */

@@ -34,14 +34,14 @@ vi.mock("../../utils/platform", () => ({
   isTauri: true,
 }));
 
-vi.mock("../../api/search", () => ({
+vi.mock("@/features/search/api/search", () => ({
   searchQuery: vi.fn(),
 }));
 
 import { invoke } from "@tauri-apps/api/core";
 const mockInvoke = vi.mocked(invoke);
 
-import { searchQuery } from "../../api/search";
+import { searchQuery } from "@/features/search/api/search";
 const mockSearchQuery = vi.mocked(searchQuery);
 
 import { createSearchHandlers, createContextMenuBuilders } from "../useAppActions";

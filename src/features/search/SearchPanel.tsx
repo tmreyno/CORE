@@ -5,5 +5,5 @@
 // =============================================================================
 
 // Re-export from decomposed search/ module for backward compatibility.
-export { SearchPanel, useSearch } from "./search";
-export type { SearchFilter, SearchResult, SavedSearch, UseSearchOptions, SearchPanelProps } from "./search";
+export { SearchPanel, useSearch } from "./";
+export type { SearchFilter, SearchResult, SavedSearch, UseSearchOptions, SearchPanelProps } from "./";

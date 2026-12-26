@@ -5,10 +5,10 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { HiOutlineFolder, HiOutlineDocument, HiOutlineBookmark, HiOutlineDocumentText, HiOutlineClock } from "../icons";
-import { formatBytes, getBasename } from "../../utils";
+import { HiOutlineFolder, HiOutlineDocument, HiOutlineBookmark, HiOutlineDocumentText, HiOutlineClock } from "@/components/icons";
+import { formatBytes, getBasename } from "@/utils";
 
-import type { SearchResult } from "./types";
+import type { SearchResult } from "../types";
 
 interface SearchResultItemProps {
   result: SearchResult;

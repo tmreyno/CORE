@@ -1,9 +1,9 @@
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mockInvoke } from "../../__tests__/setup";
+import { mockInvoke } from "@/__tests__/setup";
 import { useSearchIndex } from "../useSearchIndex";
 
-vi.mock("../../utils/platform", () => ({ isTauri: true }));
+vi.mock("@/utils/platform", () => ({ isTauri: true }));
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const original = { numDocs: 10, numSegments: 2 };

@@ -33,7 +33,7 @@ vi.mock("../../utils/platform", () => ({
   isTauri: false,
 }));
 
-vi.mock("../../api/search", () => ({
+vi.mock("@/features/search/api/search", () => ({
   searchQuery: vi.fn().mockRejectedValue(new Error("Search index unavailable")),
 }));
 

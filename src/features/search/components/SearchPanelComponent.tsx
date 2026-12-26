@@ -17,19 +17,19 @@ import {
   HiOutlineXMark,
   HiOutlineAdjustmentsHorizontal,
   HiOutlineClock,
-} from "../icons";
-import { Kbd, ModifierKeys } from "../ui/Kbd";
+} from "@/components/icons";
+import { Kbd, ModifierKeys } from "@/components/ui/Kbd";
 import { save } from "@tauri-apps/plugin-dialog";
-import { exportSearchResults } from "../../api/search";
+import { exportSearchResults } from "../api/search";
 import { EvidenceCoverage } from "./EvidenceCoverage";
 import { SearchFilters } from "./SearchFilters";
 import { SearchHistory } from "./SearchHistory";
 import { SearchResultItem } from "./SearchResultItem";
 import { SearchEmptyStates } from "./SearchEmptyStates";
-import { useSearch } from "./useSearch";
+import { useSearch } from "../hooks/useSearch";
 import { IndexControls, indexingLabel } from "./IndexControls";
-import type { EvidencePage, SearchFilter, SearchPanelProps } from "./types";
-import { logger } from "../../utils/logger";
+import type { EvidencePage, SearchFilter, SearchPanelProps } from "../types";
+import { logger } from "@/utils/logger";
 
 const log = logger.scope("SearchPanel");
 

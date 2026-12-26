@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { describe, expect, it, vi } from "vitest";
-import { mockListen } from "../../__tests__/setup";
+import { mockListen } from "@/__tests__/setup";
 import { onIndexProgress } from "../search";
 
 describe("search api runtime guards", () => {

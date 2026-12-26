@@ -325,8 +325,8 @@ export type { AppActionsDeps } from "./useAppActions";
  * Search index lifecycle (Tantivy full-text search).
  * @see {@link useSearchIndex}
  */
-export { useSearchIndex } from "./useSearchIndex";
-export type { UseSearchIndexDeps } from "./useSearchIndex";
+export { useSearchIndex } from "../features/search/hooks/useSearchIndex";
+export type { UseSearchIndexDeps } from "../features/search/hooks/useSearchIndex";
 
 /**
  * Factory for command palette actions.

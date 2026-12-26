@@ -2,12 +2,12 @@ import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { SearchPanel } from "./SearchPanelComponent";
 import { coverageDescription } from "./EvidenceCoverage";
-import type { SearchPanelProps } from "./types";
+import type { SearchPanelProps } from "../types";
 import { save } from "@tauri-apps/plugin-dialog";
-import { exportSearchResults } from "../../api/search";
+import { exportSearchResults } from "../api/search";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
-vi.mock("../../api/search", () => ({ exportSearchResults: vi.fn() }));
+vi.mock("../api/search", () => ({ exportSearchResults: vi.fn() }));
 
 it("shows limited coverage on zero results and exports the bound evidence snapshot", async () => {
   const host = document.createElement("div");

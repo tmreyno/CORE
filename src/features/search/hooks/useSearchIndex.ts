@@ -26,8 +26,8 @@ import {
   type IndexStats,
   type IndexProgress,
 } from "../api/search";
-import { logger } from "../utils/logger";
-import { isTauri } from "../utils/platform";
+import { logger } from "@/utils/logger";
+import { isTauri } from "@/utils/platform";
 
 const log = logger.scope("SearchIndex");
 

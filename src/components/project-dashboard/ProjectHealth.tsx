@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { useEvidenceAvailability } from "../../hooks/useEvidenceAvailability";
-import { indexingLabel, type SearchIndexTask } from "../search/IndexControls";
-import { coverageDescription } from "../search/EvidenceCoverage";
+import { indexingLabel, type SearchIndexTask } from "@/features/search/components/IndexControls";
+import { coverageDescription } from "@/features/search/components/EvidenceCoverage";
 
 export function ProjectHealth(props: {
   review?: import("solid-js").JSX.Element;

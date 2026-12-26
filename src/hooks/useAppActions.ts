@@ -14,11 +14,11 @@
 
 import { getContainerBrowserMode } from "../components/EvidenceTree/containerDetection";
 import type { Accessor, Setter } from "solid-js";
-import type { EvidencePageRequest } from "../components/search/types";
+import type { EvidencePageRequest } from "../features/search/types";
 import type { ContextMenuItem, SearchFilter, SearchResult, TabViewMode } from "../components";
 import type { DiscoveredFile } from "../types";
 import type { useFileManager, useHashManager, useProject, BuildProjectOptions } from "./index";
-import { searchQuery, type TantivySearchOptions } from "../api/search";
+import { searchQuery, type TantivySearchOptions } from "../features/search/api/search";
 import { commands } from "../api/commands";
 import { announce } from "../utils/accessibility";
 import { logger } from "../utils/logger";

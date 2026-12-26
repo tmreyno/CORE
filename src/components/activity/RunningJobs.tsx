@@ -1,6 +1,6 @@
 import { Index, Show } from "solid-js";
 import type { ProgressItem } from "../StatusBar";
-import { IndexControls, type SearchIndexTask } from "../search/IndexControls";
+import { IndexControls, type SearchIndexTask } from "@/features/search/components/IndexControls";
 
 export function RunningJobs(props: {
   jobs: ProgressItem[];

@@ -14,11 +14,11 @@ export type {
 } from "./types";
 
 // Hook
-export { useSearch } from "./useSearch";
+export { useSearch } from "./hooks/useSearch";
 
 // Components
-export { SearchPanel } from "./SearchPanelComponent";
-export { SearchFilters } from "./SearchFilters";
-export { SearchHistory } from "./SearchHistory";
-export { SearchResultItem } from "./SearchResultItem";
-export { SearchEmptyStates } from "./SearchEmptyStates";
+export { SearchPanel } from "./components/SearchPanelComponent";
+export { SearchFilters } from "./components/SearchFilters";
+export { SearchHistory } from "./components/SearchHistory";
+export { SearchResultItem } from "./components/SearchResultItem";
+export { SearchEmptyStates } from "./components/SearchEmptyStates";

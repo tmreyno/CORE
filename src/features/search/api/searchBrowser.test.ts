@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mockInvoke, mockListen } from "../__tests__/setup";
+import { mockInvoke, mockListen } from "@/__tests__/setup";
 import {
   closeSearchIndex,
   deleteSearchIndex,
@@ -12,7 +12,7 @@ import {
   searchQuery,
 } from "./search";
 
-vi.mock("../utils/platform", () => ({
+vi.mock("@/utils/platform", () => ({
   isTauri: false,
 }));
 

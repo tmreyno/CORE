@@ -59,7 +59,7 @@ export interface AppModalsProps {
   
   // Search Panel
   showSearchPanel: Accessor<boolean>;
-  searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;
+  searchIndex?: ReturnType<typeof import("@/features/search/hooks/useSearchIndex").useSearchIndex>;
   setShowSearchPanel: Setter<boolean>;
   onSearch: SearchPanelProps["onSearch"];
   sources?: string[];

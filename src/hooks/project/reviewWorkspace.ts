@@ -1,4 +1,4 @@
-import type { SearchFilter } from "../../components/search/types";
+import type { SearchFilter } from "@/features/search/types";
 import type { EntryViewMode } from "../../components/container-viewer/types";
 
 export type Position = { top: number; left: number; bytes: number };

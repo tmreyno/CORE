@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { RunningJobs } from "./RunningJobs";
-import type { SearchIndexTask } from "../search/IndexControls";
+import type { SearchIndexTask } from "@/features/search/components/IndexControls";
 
 it("preserves the keyboard target across progress updates and shows stopped coverage", () => {
   const host = document.createElement("div");

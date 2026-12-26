@@ -1,9 +1,9 @@
 import { createRoot, createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mockInvoke } from "../../__tests__/setup";
+import { mockInvoke } from "@/__tests__/setup";
 import { useSearchIndex } from "../useSearchIndex";
 
-vi.mock("../../utils/platform", () => ({
+vi.mock("@/utils/platform", () => ({
   isTauri: false,
 }));
 

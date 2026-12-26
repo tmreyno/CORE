@@ -10,8 +10,8 @@
  */
 
 import { createSignal, createEffect, onMount } from "solid-js";
-import type { SearchFilter, SearchResult, SavedSearch, UseSearchOptions } from "./types";
-import { logger } from "../../utils/logger";
+import type { SearchFilter, SearchResult, SavedSearch, UseSearchOptions } from "../types";
+import { logger } from "@/utils/logger";
 
 const log = logger.scope("useSearch");
 

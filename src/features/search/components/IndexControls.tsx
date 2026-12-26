@@ -1,6 +1,6 @@
-import type { IndexProgress } from "../../api/search";
+import type { IndexProgress } from "../api/search";
 import { Show } from "solid-js";
-import type { useSearchIndex } from "../../hooks/useSearchIndex";
+import type { useSearchIndex } from "../hooks/useSearchIndex";
 
 export type SearchIndexTask = ReturnType<typeof useSearchIndex>;
 
