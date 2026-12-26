@@ -6,8 +6,8 @@
 
 //! Path portability (relative/absolute conversion) and project version migration.
 
-use super::types::*;
-use super::FFXProject;
+use crate::project::types::*;
+use crate::project::FFXProject;
 use std::collections::HashMap;
 use std::path::Path;
 use tracing::info;

@@ -65,9 +65,7 @@
 mod test_fixtures;
 
 pub mod commands; // Tauri command handlers (organized by feature)
-pub mod database; // SQLite persistence layer
 pub mod project; // Project file handling (.cffx)
-pub mod project_db; // Per-project SQLite database (.ffxdb)
 
 // --- Review/Full only (viewers, reports, search, analysis, processed DBs) ---
 #[cfg(feature = "flavor-review")]
@@ -78,8 +76,6 @@ pub mod dedup; // File deduplication engine
 pub mod processed; // Processed forensic databases (AXIOM, PA, etc.)
 #[cfg(feature = "flavor-review")]
 pub mod project_comparison; // Project comparison and merge
-#[cfg(feature = "flavor-review")]
-pub mod project_recovery; // Project backup, recovery, and version history
 #[cfg(feature = "flavor-review")]
 pub mod project_templates; // Project templates for rapid initialization
 #[cfg(feature = "flavor-review")]
@@ -100,6 +96,11 @@ mod adapters;
 pub use adapters::{ad1, archive, containers, ewf, formats, l01_writer, raw, ufed};
 mod infrastructure;
 pub use infrastructure::{app_paths, common, logging};
+
+mod storage;
+#[cfg(feature = "flavor-review")]
+pub use storage::project_recovery;
+pub use storage::{database, project_db};
 
 mod app;
 pub use app::{menu, run_acquire};

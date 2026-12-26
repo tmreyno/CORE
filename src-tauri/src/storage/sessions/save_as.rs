@@ -100,7 +100,7 @@ pub(crate) fn save_project_as(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::project_db::with_project_db;
+    use crate::storage::sessions::with_project_db;
     use tempfile::TempDir;
 
     fn add_transfer(db: &ProjectDatabase, id: &str) -> rusqlite::Result<()> {

@@ -39,8 +39,13 @@ pub async fn project_save(
         proj.touch(); // Update saved_at timestamp
         if let (Some(source), Some(destination)) = (source_path.as_deref(), path.as_deref()) {
             if source != destination {
-                return super::project_db::save_project_as(&label, &mut proj, source, destination)
-                    .unwrap_or_else(project::ProjectSaveResult::failure);
+                return crate::storage::sessions::save_project_as(
+                    &label,
+                    &mut proj,
+                    source,
+                    destination,
+                )
+                .unwrap_or_else(project::ProjectSaveResult::failure);
             }
         }
         project::save_project(&proj, path.as_deref())

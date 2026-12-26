@@ -6,9 +6,11 @@
 
 //! Project file I/O — save, load, and path helper functions.
 
-use super::migration::{make_paths_absolute, make_paths_relative, migrate_project};
-use super::types::{ProjectLoadResult, ProjectSaveResult};
-use super::{FFXProject, PROJECT_EXTENSION, PROJECT_VERSION};
+pub(crate) mod migration;
+
+use crate::project::types::{ProjectLoadResult, ProjectSaveResult};
+use crate::project::{FFXProject, PROJECT_EXTENSION, PROJECT_VERSION};
+use migration::{make_paths_absolute, make_paths_relative, migrate_project};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -73,7 +75,7 @@ pub fn check_project_exists(root_path: &str) -> Option<String> {
 
 /// Stage a complete replacement on the destination filesystem. Dropping the
 /// temporary file on any error leaves the last saved project intact.
-pub(super) fn replace_project_file(
+pub(crate) fn replace_project_file(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
