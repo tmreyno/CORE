@@ -43,8 +43,9 @@ disabled selects the smaller registration list. The separate CORE-ACQ project
 owns standalone Acquire releases. See [the acquisition boundary](../ACQUIRE_BOUNDARY.md).
 
 Both lists install the same plugin chain, native menus, event handlers and
-deferred initialization. Portable mode must resolve before opening the global
-database. The application registers both the UFED archive bridge and the
+deferred initialization. The first call to `portable::get_config()` resolves the storage location.
+Logging, IPC requests and deferred setup share the result via `OnceLock`.
+This keeps early database requests and audit logs on the correct volume. The application registers both the UFED archive bridge and the
 archive UFED detector. Window destruction stops the window's hash job, drops
 its review index when enabled, and closes its project database. The final
 project closure releases shared image readers.
@@ -71,6 +72,7 @@ Run from the workspace root with the native prerequisites installed.
 node scripts/validation/check-commands.mjs
 cargo test --locked -p core-ffx --lib -- --test-threads=1
 cargo test --locked -p core-ffx --test project_compatibility
+cargo test --locked -p core-ffx --test portable_startup
 cargo test --locked -p core-ffx --test ewf_roundtrip
 cargo check --locked -p core-ffx --no-default-features --features review
 cargo check --locked -p core-ffx --no-default-features --features acquire
