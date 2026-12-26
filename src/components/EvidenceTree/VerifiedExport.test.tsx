@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { requestVerifiedExport, VerifiedExportDialog } from "./VerifiedExport";
+import { registerNtfsProject } from "../../hooks/project/ntfsExport";
+import { createEmptyProject, type FFXProject } from "../../types/project";
 import type { VfsEntry } from "../../types/vfs";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -42,6 +44,33 @@ function start() {
   stream.dispatchEvent(new Event("change", { bubbles: true }));
   button("Export and verify").click();
 }
+const releases: (() => void)[] = [];
+function bindCase(path = "/case/test.cffx") {
+  const owner = { current: createEmptyProject("/case", "reviewer", "1") as FFXProject | null };
+  const markModified = vi.fn();
+  const release = registerNtfsProject({
+    signals: {
+      project: () => owner.current,
+      projectPath: () => path,
+      currentSessionId: () => owner.current?.current_session_id ?? null,
+    },
+    update: value => { owner.current = typeof value === "function" ? value(owner.current) : value; },
+    markModified,
+  });
+  releases.push(release);
+  return { owner, markModified, release };
+}
+
+const output = { entries: 1, streams: 1, bytes: 1, directory: "/output/core-export-test", manifestSha256: "a".repeat(64) };
+function activity(job: { operationId: string; project: { user: string; projectId: string; sessionId: string } }, status: string) {
+  return {
+    id: job.operationId, user: job.project.user, category: "export", action: "ntfs_export",
+    file_path: "/image.E01::" + file.path, description: "NTFS export " + status, timestamp: new Date().toISOString(),
+    details: { operationId: job.operationId, projectId: job.project.projectId, sessionId: job.project.sessionId,
+      stream: "Δstream", status, manifestSha256: status === "completed" ? output.manifestSha256 : undefined },
+  };
+}
+
 describe("verified desktop export", () => {
   beforeEach(() => {
     invoke.mockReset();
@@ -62,8 +91,99 @@ describe("verified desktop export", () => {
   afterEach(() => {
     document.querySelector("dialog")?.close();
     dispose();
+    releases.splice(0).forEach(release => release());
     vi.unstubAllGlobals();
   });
+  it("mirrors a single committed event for the originating project through the export command", async () => {
+    const { owner, markModified } = bindCase();
+    invoke.mockImplementationOnce(async (_, args) => ({ ...output, activity: activity(args, "completed") }));
+    start();
+    await vi.waitFor(() => expect(phase()).toBe("verified"));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0][1].project).toEqual({
+      projectId: owner.current!.project_id, sessionId: owner.current!.current_session_id,
+      projectPath: "/case/test.cffx", user: "reviewer",
+    });
+    expect(markModified).toHaveBeenCalledTimes(1);
+    expect(owner.current!.activity_log[0].details?.manifestSha256).toBe(output.manifestSha256);
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it.each([["failed","Missing destination"],["cancelled","Export cancelled"]])(
+    "preserves the terminal %s result with no success digest", async (status, reason) => {
+      const { owner } = bindCase();
+      invoke.mockImplementationOnce(async (_, args) => { throw { reason, activity: activity(args, status) }; });
+      start();
+      await vi.waitFor(() => expect(phase()).toBe(status));
+      expect(owner.current!.activity_log[0].details?.status).toBe(status);
+      expect(document.querySelector("code")).toBeNull();
+      expect(document.querySelector("[role=alert]")).toBeNull();
+    },
+  );
+
+  it("shows an audit failure separately from a verified file", async () => {
+    const { markModified } = bindCase();
+    invoke.mockResolvedValueOnce({ ...output, auditError: "database unavailable" });
+    start();
+    await vi.waitFor(() => expect(phase()).toBe("verified"));
+    expect(document.querySelector("code")?.textContent).toBe(output.manifestSha256);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("database unavailable");
+    expect(markModified).not.toHaveBeenCalled();
+  });
+
+  it("reports both errors when the export and database write fail", async () => {
+    bindCase();
+    invoke.mockRejectedValueOnce({ reason: "write denied", auditError: "database busy" });
+    start();
+    await vi.waitFor(() => expect(phase()).toBe("failed"));
+    expect(document.querySelector("[role=status]")?.textContent).toBe("write denied");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("database busy");
+  });
+
+  it("keeps an unconfirmed disconnect separate from a failed native result", async () => {
+    const { markModified } = bindCase();
+    invoke.mockRejectedValueOnce("disconnected");
+    start();
+    await vi.waitFor(() => expect(phase()).toBe("unknown"));
+    expect(markModified).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("could not be confirmed");
+  });
+
+  it("never attaches a delayed receipt to another session or duplicate project hook", async () => {
+    const first = bindCase();
+    let finish!: () => void;
+    invoke.mockImplementationOnce((_, args) => new Promise(resolve => {
+      finish = () => resolve({ ...output, activity: activity(args, "completed") });
+    }));
+    start();
+    first.release();
+    const second = bindCase("/case/two.cffx");
+    finish();
+    await vi.waitFor(() => expect(phase()).toBe("verified"));
+    expect(first.markModified).not.toHaveBeenCalled();
+    expect(second.markModified).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("original project");
+  });
+
+  it("does not attribute an export to an ambiguous project", async () => {
+    bindCase();
+    bindCase("/case/other.cffx");
+    start();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=status]")?.textContent).toContain("Select the source again");
+  });
+
+  it("rejects receipt metadata for an unrelated operation", async () => {
+    const { markModified } = bindCase();
+    invoke.mockImplementationOnce(async (_, args) => ({
+      ...output, activity: { ...activity(args, "completed"), id: "not-this-operation" },
+    }));
+    start();
+    await vi.waitFor(() => expect(phase()).toBe("verified"));
+    expect(markModified).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("could not be confirmed");
+  });
+
   it("passes the exact named stream and requires a digest", async () => {
     invoke.mockResolvedValueOnce({
       entries: 1,

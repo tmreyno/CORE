@@ -9,6 +9,7 @@
 use parking_lot::Mutex;
 use rusqlite::{Connection, Result as SqlResult};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tracing::info;
 
 const PROJECT_DB_WAL_AUTOCHECKPOINT_PAGES: i64 = 256;
@@ -19,6 +20,9 @@ const PROJECT_DB_WAL_SIZE_LIMIT_BYTES: i64 = 8 * 1024 * 1024;
 /// Unlike the global `ffx.db` (which tracks app-level sessions), this database
 /// lives alongside the `.cffx` manifest in the case folder and is portable.
 pub struct ProjectDatabase {
+    /// Identity for this open instance, independent of the window and file path.
+    /// Background readers can retain the token without keeping SQLite open.
+    pub(crate) instance: Arc<()>,
     pub(crate) conn: Mutex<Connection>,
     pub(crate) path: PathBuf,
     pub(crate) last_wal_checkpoint: Mutex<Option<super::types::ProjectDbWalCheckpointStatus>>,
@@ -71,6 +75,7 @@ impl ProjectDatabase {
         }
 
         let db = Self {
+            instance: Arc::new(()),
             conn: Mutex::new(conn),
             path: db_path.to_path_buf(),
             last_wal_checkpoint: Mutex::new(None),

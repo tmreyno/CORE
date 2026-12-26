@@ -5,7 +5,6 @@
 // =============================================================================
 
 import { Component, Show, For } from 'solid-js';
-import { findCaseDocuments } from '../../discovery';
 import { getBasename } from '../../utils';
 import {
   HiOutlineArchiveBox,
@@ -56,7 +55,7 @@ interface ConfigureLocationsStepProps {
   caseDocsChips: () => string[];
   suggestedCaseDocs: () => string[];
   browseCaseDocs: () => void;
-  setDiscoveredCaseDocCount: (count: number) => void;
+  discoverCaseDocuments: (path: string) => Promise<void>;
   
   // Options
   loadStoredHashes: () => boolean;
@@ -157,10 +156,11 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
           <input
             type="text"
             value={props.evidencePath()}
+            aria-label="Evidence folder"
             onInput={(e) => props.setEvidencePath(e.currentTarget.value)}
             placeholder="Evidence path..."
           />
-          <button class="btn-browse" onClick={props.browseEvidence}>...</button>
+          <button class="btn-browse" aria-label="Browse for evidence folder" onClick={props.browseEvidence}>...</button>
         </div>
         <Show when={props.suggestedEvidence().length > 1}>
           <div class="path-chips">
@@ -197,6 +197,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
               type="text"
               value={props.processedDbPath()}
               onInput={(e) => props.setProcessedDbPath(e.currentTarget.value)}
+              onChange={(e) => void props.discoverDatabases(e.currentTarget.value)}
               placeholder="Processed DB path..."
             />
             <button class="btn-browse" onClick={props.browseProcessed}>...</button>
@@ -237,6 +238,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
               type="text"
               value={props.caseDocumentsPath()}
               onInput={(e) => props.setCaseDocumentsPath(e.currentTarget.value)}
+              onChange={(e) => void props.discoverCaseDocuments(e.currentTarget.value)}
               placeholder="Case documents path..."
             />
             <button class="btn-browse" onClick={props.browseCaseDocs}>...</button>
@@ -248,15 +250,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
                   <button
                     class="chip"
                     classList={{ active: props.caseDocumentsPath() === path }}
-                    onClick={async () => {
-                      props.setCaseDocumentsPath(path);
-                      try {
-                        const docs = await findCaseDocuments(path);
-                        props.setDiscoveredCaseDocCount(Array.isArray(docs) ? docs.length : 0);
-                      } catch {
-                        props.setDiscoveredCaseDocCount(0);
-                      }
-                    }}
+                    onClick={() => void props.discoverCaseDocuments(path)}
                   >
                     {getBasename(path)}
                   </button>

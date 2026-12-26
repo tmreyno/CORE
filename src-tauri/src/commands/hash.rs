@@ -7,15 +7,15 @@
 //! Parallel batch hashing operations for multiple files.
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::Emitter;
 use tracing::{debug, info, instrument, warn};
 
 use crate::common::health::QUEUE_METRICS;
 use crate::common::{
-    hash_byte_source_with_progress, hash_cache, EvidenceByteSource, EvidenceSourceError,
-    EvidenceSourceRef, HashAlgorithm, LocalFileByteSource,
+    hash_byte_source_with_progress, EvidenceByteSource, EvidenceSourceError, EvidenceSourceRef,
+    HashAlgorithm, LocalFileByteSource,
 };
 use crate::containers::{open_container_entry_source_with_options, ContainerEntrySourceOptions};
 use crate::raw;
@@ -551,6 +551,7 @@ pub async fn hash_source(
 fn aff4_verify_with_progress(
     path: &str,
     algorithm: &str,
+    cancel: &AtomicBool,
     progress_cb: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
     let mut reader = Aff4Reader::open(path).map_err(|e| format!("Failed to open AFF4: {e}"))?;
@@ -579,6 +580,7 @@ fn aff4_verify_with_progress(
     progress_cb(0, total);
 
     while bytes_read < total {
+        ensure_batch_open(cancel)?;
         let Some(to_read) = aff4_read_chunk_size(total, bytes_read, chunk_size)? else {
             break;
         };
@@ -651,61 +653,34 @@ fn progress_counter_value(value: u64) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-fn batch_hash_cache_scope(container_type: &str) -> String {
-    let normalized = container_type.trim().to_lowercase();
-    if is_ewf_type(&normalized) {
-        "decoded-ewf-v2".to_string()
-    } else if is_ad1_type(&normalized) {
-        "ad1-verification-v2".to_string()
-    } else if is_aff4_type(&normalized) {
-        "decoded-aff4-v2".to_string()
-    } else if normalized.is_empty() {
-        "raw-file:disk".to_string()
-    } else {
-        format!("raw-file:{normalized}")
+fn ensure_batch_open(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(super::ewf::CANCELLED.into());
     }
+    Ok(())
 }
 
-fn batch_hash_cache_scope_for_path(container_type: &str, path: &str) -> Option<String> {
-    // A numbered path can gain, lose or replace companions without changing
-    // its own metadata. Always discover and read the complete set, including
-    // when the first request saw just one part.
-    if crate::common::segments::is_numbered_segment(path) {
-        return None;
-    }
-
-    // The same path, length and timestamp can describe changed evidence bytes.
-    if is_ad1_type(container_type) || is_ewf_type(container_type) {
-        return None;
-    }
-    Some(batch_hash_cache_scope(container_type))
-}
-
+// A path, size and timestamp identify a cache hint, never the bytes that
+// are on disk now. Every explicit verification must reread the source.
 fn hash_batch_file(
     container_type: &str,
     path: &str,
     algorithm: &str,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<String, String> {
+    ensure_batch_open(cancel)?;
     if !is_ewf_type(container_type) {
-        super::physical_media::check_evidence(path)?;
-    }
-    let scope = batch_hash_cache_scope_for_path(container_type, path);
-    if let Some(cached) = scope
-        .as_deref()
-        .and_then(|key| hash_cache::get_cached_hash_scoped(path, algorithm, key))
-    {
-        debug!(path, algorithm, "Cache hit");
-        progress(1, 1);
-        return Ok(cached);
+        super::physical_media::check_evidence_with_cancel(path, cancel)?;
+        ensure_batch_open(cancel)?;
     }
 
     let hash = if is_ewf_type(container_type) {
-        super::ewf::verify_ewf_media(path, algorithm, &mut progress)?
+        super::ewf::verify_ewf_media(path, algorithm, cancel, &mut progress)?
     } else if is_ad1_type(container_type) {
         ffx_ad1::hash_for_verification(path, algorithm, &mut progress).map_err(|e| e.to_string())?
     } else if is_aff4_type(container_type) {
-        aff4_verify_with_progress(path, algorithm, &mut progress)?
+        aff4_verify_with_progress(path, algorithm, cancel, &mut progress)?
     } else {
         info!(
             path,
@@ -721,9 +696,7 @@ fn hash_batch_file(
         result.map_err(|e| e.to_string())?
     };
 
-    if let Some(key) = scope {
-        hash_cache::cache_hash_scoped(path, algorithm, &key, hash.clone());
-    }
+    ensure_batch_open(cancel)?;
     Ok(hash)
 }
 
@@ -1462,6 +1435,7 @@ pub async fn batch_hash(
             let app_for_hash = app_clone.clone();
             let path_for_error = path.clone();
             let algo_for_error = display_algo.clone();
+            let read_queue = queue.clone();
 
             // Run blocking hash in spawn_blocking
             let hash_result = tauri::async_runtime::spawn_blocking(move || {
@@ -1496,6 +1470,7 @@ pub async fn batch_hash(
                         &container_for_hash,
                         &path_for_hash,
                         &algo_for_hash,
+                        &read_queue.closing,
                         |current, total| {
                             progress_total.store(
                                 progress_counter_value(total),
@@ -1558,6 +1533,13 @@ pub async fn batch_hash(
                 }
             };
 
+            // Closing can race with the last buffer or progress reporter join.
+            // Never emit a success for a batch whose case has closed.
+            let result = if queue.closing.load(Ordering::Acquire) {
+                Err(super::ewf::CANCELLED.to_string())
+            } else {
+                result
+            };
             // Build result
             let batch_result = match result {
                 Ok(hash) => {
@@ -1695,7 +1677,7 @@ pub async fn ad1_verify_embedded(path: String) -> Result<ffx_ad1::EmbeddedCheck,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::hash_byte_source;
+    use crate::common::{hash_byte_source, hash_cache};
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
@@ -1762,9 +1744,12 @@ mod tests {
             zip.write_all(text.as_bytes()).unwrap();
         }
         drop(zip.finish().unwrap());
-        let err = aff4_verify_with_progress(path.to_str().unwrap(), "sha256", &mut |_, _| {
-            panic!("unexpected progress")
-        })
+        let err = aff4_verify_with_progress(
+            path.to_str().unwrap(),
+            "sha256",
+            &AtomicBool::new(false),
+            &mut |_, _| panic!("unexpected progress"),
+        )
         .unwrap_err();
         assert!(err.contains("2 streams"), "{err}");
     }
@@ -1779,6 +1764,7 @@ mod tests {
         let err = crate::commands::ewf::verify_ewf_media(
             path.to_str().unwrap(),
             "SHA-256",
+            &AtomicBool::new(false),
             &mut |_, _| {},
         )
         .unwrap_err();
@@ -1855,34 +1841,42 @@ mod tests {
     }
 
     #[test]
-    fn batch_hash_cache_scope_separates_container_semantics() {
-        assert_eq!(batch_hash_cache_scope("E01"), "decoded-ewf-v2");
-        assert_eq!(batch_hash_cache_scope("ewf"), "decoded-ewf-v2");
-        assert_eq!(
-            batch_hash_cache_scope("application/x-ewf"),
-            "decoded-ewf-v2"
-        );
-        assert_eq!(batch_hash_cache_scope("ad1"), "ad1-verification-v2");
-        assert_eq!(batch_hash_cache_scope("AFF4"), "decoded-aff4-v2");
-        assert_eq!(batch_hash_cache_scope("raw"), "raw-file:raw");
-        assert_eq!(batch_hash_cache_scope(" "), "raw-file:disk");
+    fn batch_reverification_reads_changed_raw_bytes_with_original_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("image.dd");
+        std::fs::write(&file, b"abc").unwrap();
+        let path = file.to_str().unwrap();
+        let verify = || hash_batch_file("raw", path, "sha256", &AtomicBool::new(false), |_, _| {});
+        let previous = verify().unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        hash_cache::cache_hash_scoped(path, "sha256", "raw-file:raw", previous.clone());
+        std::fs::write(&file, b"xyz").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+        let fresh = verify().unwrap();
+        assert_ne!(fresh, previous);
+        assert_eq!(fresh, raw::verify(path, "sha256").unwrap());
     }
 
     #[test]
-    fn numbered_batch_paths_bypass_both_cache_lookup_and_storage() {
-        for (kind, path) in [
-            ("raw", "disk.000"),
-            ("RAW", "disk.001"),
-            ("disk", "disk.002"),
-            ("archive", "case.7z.001"),
-            ("raw", "disk.1000"),
-        ] {
-            assert_eq!(batch_hash_cache_scope_for_path(kind, path), None, "{path}");
-        }
-        assert_eq!(
-            batch_hash_cache_scope_for_path("raw", "disk.dd").as_deref(),
-            Some("raw-file:raw")
-        );
+    fn closed_batch_never_starts_or_returns_a_raw_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("image.dd");
+        let path = file.to_str().unwrap();
+        let closed = AtomicBool::new(true);
+        let stopped = hash_batch_file("raw", path, "sha256", &closed, |_, _| panic!());
+        assert_eq!(stopped.unwrap_err(), super::super::ewf::CANCELLED);
+        std::fs::write(&file, b"abc").unwrap();
+        closed.store(false, Ordering::Release);
+        let stopped = hash_batch_file("raw", path, "sha256", &closed, |_, _| {
+            closed.store(true, Ordering::Release);
+        });
+        assert_eq!(stopped.unwrap_err(), super::super::ewf::CANCELLED);
     }
 
     #[test]
@@ -1895,13 +1889,13 @@ mod tests {
         std::fs::write(&middle, b"def").unwrap();
         std::fs::write(dir.path().join("disk.003"), b"ghi").unwrap();
         let path = first.to_str().unwrap();
-        let verify = || hash_batch_file("raw", path, "sha256", |_, _| {});
+        let verify = || hash_batch_file("raw", path, "sha256", &AtomicBool::new(false), |_, _| {});
         let original = verify().unwrap();
-        let scope = batch_hash_cache_scope("raw");
-        assert!(hash_cache::get_cached_hash_scoped(path, "sha256", &scope).is_none());
+        let scope = "raw-file:raw";
+        assert!(hash_cache::get_cached_hash_scoped(path, "sha256", scope).is_none());
 
         // A legacy cache entry still matches the unchanged first segment.
-        hash_cache::cache_hash_scoped(path, "sha256", &scope, original.clone());
+        hash_cache::cache_hash_scoped(path, "sha256", scope, original.clone());
         std::fs::write(&middle, b"xyz").unwrap();
         std::fs::write(&whole, b"abcxyzghi").unwrap();
         let updated = verify().unwrap();
@@ -1916,12 +1910,20 @@ mod tests {
     }
 
     #[test]
-    fn segmented_reverification_bypasses_metadata_cache() {
-        for kind in ["AD1", "ad1", "E01", "Ex01", "EWF", "L01", "Lx01"] {
-            assert_eq!(
-                batch_hash_cache_scope_for_path(kind, &format!("case.{kind}")),
-                None
-            );
+    fn cached_digest_cannot_make_invalid_containers_verify() {
+        let dir = tempfile::tempdir().unwrap();
+        for (kind, scope) in [
+            ("AD1", "ad1-verification-v2"),
+            ("E01", "decoded-ewf-v2"),
+            ("Ex01", "decoded-ewf-v2"),
+            ("AFF4", "decoded-aff4-v2"),
+        ] {
+            let file = dir.path().join(format!("case.{kind}"));
+            std::fs::write(&file, b"Not a valid container").unwrap();
+            let path = file.to_str().unwrap();
+            hash_cache::cache_hash_scoped(path, "sha256", scope, "a".repeat(64));
+            let result = hash_batch_file(kind, path, "sha256", &AtomicBool::new(false), |_, _| {});
+            assert!(result.is_err(), "{kind} accepted invalid evidence");
         }
     }
 
@@ -1951,7 +1953,13 @@ mod tests {
 
         let first = base.with_extension("E01");
         let hash = |cb: &mut dyn FnMut(u64, u64)| {
-            hash_batch_file("E01", first.to_str().unwrap(), "sha256", cb)
+            hash_batch_file(
+                "E01",
+                first.to_str().unwrap(),
+                "sha256",
+                &AtomicBool::new(false),
+                cb,
+            )
         };
         let original = hash(&mut |_, _| {}).unwrap();
         assert_eq!(original.len(), 64);

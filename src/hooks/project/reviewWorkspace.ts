@@ -1,10 +1,11 @@
-import type { SearchFilter } from "../../components/search/types";
+import type { SavedSearch, SearchFilter } from "../../components/search/types";
 import type { EntryViewMode } from "../../components/container-viewer/types";
 
 export type Position = { top: number; left: number; bytes: number };
 export type SearchResume = {
   query: string;
   filters: SearchFilter;
+  saved?: { projectId: string; items: SavedSearch[] };
   resultId?: string;
   pages?: { start: number; cursor?: string }[];
   scroll: number;
@@ -41,6 +42,51 @@ const safeString = (s: unknown) => (typeof s === "string" ? s : "");
 const coordinate = (n: unknown) =>
   typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
 
+const matchModes = ["standard", "wholeWord", "substring", "phrase", "wildcard", "regex"];
+const flags = ["includeDirs", "includeHidden", "searchContent", "caseSensitive", "contentOnly", "useRegex"] as const;
+
+// Reject a damaged saved scope as a whole. Ignoring a malformed filter could
+// silently turn a search of one image into a search of the entire project.
+function readFilters(f: SearchFilter): SearchFilter | undefined {
+  if (!f || typeof f !== "object" || Array.isArray(f) ||
+      (f.source !== undefined && f.source !== "evidence" && f.source !== "records") ||
+      (f.containerPath !== undefined && (typeof f.containerPath !== "string" || !f.containerPath.trim())) ||
+      (f.matchMode !== undefined && !matchModes.includes(f.matchMode)) ||
+      flags.some(k => f[k] !== undefined && typeof f[k] !== "boolean") ||
+      (f.fileTypes !== undefined && (!Array.isArray(f.fileTypes) || f.fileTypes.some(s => typeof s !== "string")))) return;
+  const filters = { ...f };
+  if (f.sizeRange !== undefined) {
+    if (!f.sizeRange || typeof f.sizeRange !== "object" || Array.isArray(f.sizeRange) ||
+        [f.sizeRange.min, f.sizeRange.max].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) return;
+  }
+  if (f.dateRange !== undefined) {
+    if (!f.dateRange || typeof f.dateRange !== "object" || Array.isArray(f.dateRange)) return;
+    const { start, end } = f.dateRange;
+    if ([start, end].some(d => d !== undefined &&
+      ((typeof d !== "string" && !(d instanceof Date)) || !Number.isFinite(new Date(d).getTime())))) return;
+    filters.dateRange = { start: start === undefined ? undefined : new Date(start), end: end === undefined ? undefined : new Date(end) };
+  }
+  return filters;
+}
+
+export function readSavedSearches(value: unknown): SavedSearch[] {
+  if (!Array.isArray(value)) return [];
+  const searches: SavedSearch[] = [];
+  const ids = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item.id !== "string" || !item.id || ids.has(item.id) ||
+        typeof item.name !== "string" || typeof item.query !== "string" || !item.query.trim() ||
+        (typeof item.createdAt !== "string" && !(item.createdAt instanceof Date))) continue;
+    const createdAt = new Date(item.createdAt);
+    if (!Number.isFinite(createdAt.getTime())) continue;
+    const filters = readFilters(item.filters);
+    if (!filters) continue;
+    ids.add(item.id);
+    searches.push({ id: item.id, name: item.name, query: item.query, createdAt, filters });
+  }
+  return searches;
+}
+
 // Project manifests can come from other versions or incomplete saves. Restore
 // only display state. Search results are always recomputed against this case.
 export function readWorkspace(ui: unknown): ReviewWorkspace | undefined {
@@ -75,35 +121,19 @@ export function readWorkspace(ui: unknown): ReviewWorkspace | undefined {
   const s = raw.search;
   let search: SearchResume | undefined;
   if (typeof s?.query === "string") {
-    const f = s.filters ?? {};
-    const filters: SearchFilter = {};
-    if (f.source === "records" || f.source === "evidence")
-      filters.source = f.source;
-    if (typeof f.containerPath === "string" && f.containerPath)
-      filters.containerPath = f.containerPath;
-    for (const key of [
-      "includeDirs",
-      "includeHidden",
-      "searchContent",
-      "caseSensitive",
-      "contentOnly",
-      "useRegex",
-    ] as const)
-      if (typeof f[key] === "boolean") filters[key] = f[key];
-    if (["standard", "wholeWord", "substring", "phrase", "wildcard", "regex"].includes(f.matchMode ?? ""))
-      filters.matchMode = f.matchMode;
-    if (Array.isArray(f.fileTypes) && f.fileTypes.every((value: unknown) => typeof value === "string"))
-      filters.fileTypes = f.fileTypes;
-    if (f.sizeRange && typeof f.sizeRange === "object")
-      filters.sizeRange = { min: Number.isSafeInteger(f.sizeRange.min) ? f.sizeRange.min : undefined,
-        max: Number.isSafeInteger(f.sizeRange.max) ? f.sizeRange.max : undefined };
+    // A corrupt active scope cannot be safely replayed. Keep independently
+    // validated saved searches available without running the damaged query.
+    const filters = readFilters(s.filters === undefined ? {} : s.filters);
     search = {
-      query: s.query,
-      filters,
-      scroll: coordinate(s.scroll),
+      query: filters ? s.query : "",
+      filters: filters ?? {},
+      saved: s.saved === undefined ? undefined : {
+        projectId: safeString(s.saved?.projectId), items: readSavedSearches(s.saved?.items),
+      },
+      scroll: filters ? coordinate(s.scroll) : 0,
       expanded: s.expanded === true,
-      resultId: safeString(s.resultId),
-      pages: Array.isArray(s.pages)
+      resultId: filters ? safeString(s.resultId) : "",
+      pages: filters && Array.isArray(s.pages)
         ? s.pages
             .slice(-50)
             .filter(

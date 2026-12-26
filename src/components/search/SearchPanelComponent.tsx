@@ -9,7 +9,7 @@
  * keyboard navigation, filters, history, and result list.
  */
 
-import { batch, createSignal, createEffect, Show, For, onMount, on, untrack } from "solid-js";
+import { batch, createSignal, createEffect, Show, For, onMount, onCleanup, on, untrack } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import {
@@ -38,7 +38,16 @@ const log = logger.scope("SearchPanel");
 export function SearchPanel(props: SearchPanelProps) {
   let resultsRef: HTMLDivElement | undefined;
   let inputRef: HTMLInputElement | undefined;
-  const search = useSearch({ storageKey: props.projectKey ? "core-search-" + props.projectKey : undefined });
+  const projectId = untrack(() => props.projectKey);
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
+  const currentProject = () => !disposed && props.projectKey === projectId;
+  const saved = untrack(() => props.resumeSearch?.saved);
+  const search = useSearch({
+    storageKey: projectId ? "core-search-" + projectId : undefined,
+    saved: saved ? (projectId && saved.projectId === projectId ? saved.items : []) : undefined,
+    onSavedChange: () => { if (projectId && currentProject()) props.onSearchChange?.("saved"); },
+  });
   const [checked, setChecked] = createSignal(new Set<string>());
   let scroll = 0;
   let cached = "";
@@ -52,7 +61,8 @@ export function SearchPanel(props: SearchPanelProps) {
   const [showHistory, setShowHistory] = createSignal(false);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
 
-  let resume = untrack(() => props.resumeSearch && {...props.resumeSearch});
+  let resume = untrack(() => props.resumeSearch && (!saved || saved.projectId === projectId)
+    ? { ...props.resumeSearch } : undefined);
   if (resume) {
     search.setFilters(resume.filters);
     search.setQuery(resume.query);
@@ -62,6 +72,7 @@ export function SearchPanel(props: SearchPanelProps) {
     !props.sources.includes(search.filters().containerPath!);
   props.registerSearch?.(() => ({
     query: search.query(), filters: search.filters(), expanded: showFilters(),
+    saved: projectId ? { projectId, items: search.savedSearches() } : undefined,
     pages: resume?.pages?.length ? resume.pages : [...previous,position()].filter(p=>p.cursor).slice(-50),
     scroll: resume?.scroll ?? scroll,
     resultId: resume?.resultId ?? search.results()[selectedIndex()]?.id,
@@ -134,18 +145,38 @@ export function SearchPanel(props: SearchPanelProps) {
   });
   async function exportAll() {
     const target = page();
-    if (!target?.snapshot || !target.options || exporting()) return;
+    if (!target?.snapshot || !target.options || exporting() || !currentProject()) return;
+    const session = props.sessionId;
+    const current = () => currentProject() && props.sessionId === session;
+    const { options, snapshot } = target;
+    const containerPath = options.containerPath ?? (props.sources?.length === 1 ? props.sources[0] : undefined);
+    let path: string | null = null;
+    const record = (message: string, outcome: {status: "completed"; sha256: string} | {status: "failed"; error: string}) => {
+      if (!current()) return;
+      setExportMessage(message);
+      if (!projectId) return;
+      try {
+        props.onExportActivity?.("export", "search_export", message, containerPath, {
+          projectId, sessionId: session, containerPath, query: options.query, snapshot, outputPath: path,
+          ...(outcome.status === "completed" ? { totalHits: target.totalHits } : { expectedHits: target.totalHits }),
+          ...outcome,
+        });
+      } catch (err) {
+        setExportMessage(message + " The project activity could not be recorded. " + String(err));
+      }
+    };
     setExporting(true);
     setExportMessage("");
     try {
-      const path = await save({ defaultPath: "evidence-search.jsonl", filters: [{ name: "JSON Lines", extensions: ["jsonl"] }] });
-      if (!path) return;
-      const receipt = await exportSearchResults(target.options, target.snapshot, path);
-      if (receipt.totalHits !== target.totalHits || !/^[a-f0-9]{64}$/.test(receipt.sha256))
+      path = await save({ defaultPath: "evidence-search.jsonl", filters: [{ name: "JSON Lines", extensions: ["jsonl"] }] });
+      if (!path || !current()) return;
+      const receipt = await exportSearchResults(options, snapshot, path);
+      if (receipt.path !== path || receipt.totalHits !== target.totalHits || !/^[a-f0-9]{64}$/.test(receipt.sha256))
         throw new Error("Export receipt does not match the displayed search.");
-      setExportMessage(`Saved ${receipt.totalHits} indexed matches for “${target.options.query}” to ${receipt.path} · SHA-256 ${receipt.sha256}`);
+      record(`Saved ${receipt.totalHits} indexed matches for “${options.query}” to ${receipt.path} · SHA-256 ${receipt.sha256}`,
+        { status: "completed", sha256: receipt.sha256 });
     } catch (err) {
-      setExportMessage(`Search export failed. ${String(err)}`);
+      record(`Search export failed. ${String(err)}`, { status: "failed", error: String(err) });
     } finally {
       setExporting(false);
     }

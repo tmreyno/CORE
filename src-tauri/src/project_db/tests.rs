@@ -677,6 +677,9 @@ fn test_project_migration_persists_cached_documents_and_hashes() {
     project.hash_history.files.insert(
         evidence_path.clone(),
         vec![crate::project::ProjectFileHash {
+            timestamp_recorded: None,
+            source: None,
+            comparison_source: None,
             algorithm: "SHA1".to_string(),
             hash_value: legacy_sha1.clone(),
             computed_at: "2026-02-16T10:01:00Z".to_string(),

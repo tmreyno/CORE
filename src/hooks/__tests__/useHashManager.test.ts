@@ -1,9 +1,11 @@
 import { ask } from "@tauri-apps/plugin-dialog";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { mockInvoke, mockListen } from "../../__tests__/setup";
+import type { ContainerInfo } from "../../types";
 import type { FileManager } from "../useFileManager";
 import { useHashManager } from "../useHashManager";
+import { useHashHistory } from "../useHashHistory";
 
 vi.mock("../../components/preferences", () => ({ getPreference: () => 0 }));
 vi.mock("../../utils/platform", async (original) => ({
@@ -147,4 +149,138 @@ it("ignores delayed verification errors after a case is closed", async () => {
       expect(manager.setOk).not.toHaveBeenCalled();
     } finally {dispose();}
   });
+});
+
+it("restores digest origins and prior comparisons without verifying evidence on load", () => {
+  createRoot(dispose => {
+    const manager = useHashHistory({ fileInfoMap: () => new Map() });
+    const image = "/case/disk.E01";
+    const digest = "d".repeat(64);
+    const base = { algorithm: "SHA-256", hash_value: digest, computed_at: "2026-03-01T00:00:00.9999999Z" };
+    const record = { result: "match" as const, verified_against: digest, verified_at: "2026-03-01T00:01:00.7777777Z" };
+    try {
+      manager.restoreHashHistory({ [image]: [
+        { ...base, source: "stored" },
+        { ...base, source: "verified", comparison_source: "stored", verification: record },
+        { ...base, source: "computed", comparison_source: "history", verification: record },
+        { ...base, source: "verified", verification: { ...record, verified_against: "e".repeat(64) } },
+        { ...base, source: "invalid", verification: record },
+        { ...base, verification: { ...record, result: "pending" } },
+        { ...base, verification: record },
+        { ...base, computed_at: "" },
+      ] });
+      const rows = manager.hashHistory().get(image)!;
+      expect(rows.map(r => r.source)).toEqual(["stored","verified","computed","unknown","unknown","unknown","unknown","unknown"]);
+      expect(rows.every(r => r.verified === undefined)).toBe(true);
+      expect(rows.map(r => r.recorded?.verification)).toEqual([
+        undefined, record, undefined, undefined, undefined, undefined, record, undefined,
+      ]);
+      expect(rows[1].recorded?.computed_at).toBe(base.computed_at);
+      expect(rows[2].comparison_source).toBe("history");
+      expect(rows[6].comparison_source).toBeUndefined();
+      expect(rows[7].timestamp.getTime()).toBe(0);
+      expect(manager.fileHashMap().size).toBe(0);
+    } finally { dispose(); }
+  });
+});
+
+it("imports companion log outcomes only as references and reloads the same path in each case", () => {
+  const [fileInfoMap, setFileInfoMap] = createSignal(new Map<string, ContainerInfo>());
+  const { history, dispose } = createRoot(dispose => ({ history: useHashHistory({ fileInfoMap }), dispose }));
+  const path = "/case/disk.E01";
+  const refs = [
+    { algorithm: "MD5", hash: "a".repeat(32), verified: true },
+    { algorithm: "SHA1", hash: "b".repeat(40), verified: false },
+  ];
+  const checkReferences = () => {
+    const entries = history.hashHistory().get(path);
+    expect(entries?.map(h => h.hash)).toEqual(refs.map(r => r.hash));
+    for (const entry of entries!) {
+      expect(entry.source).toBe("stored");
+      expect(entry.verified).toBeUndefined();
+      expect(entry.verified_against).toBeUndefined();
+    }
+    expect(history.fileHashMap().size).toBe(0);
+  };
+  try {
+    for (let i = 0; i < 2; i++) {
+      history.importPreloadedStoredHashes(new Map([[path, refs]]));
+      checkReferences();
+      history.clearAll();
+      expect(history.hashHistory().size).toBe(0);
+    }
+    setFileInfoMap(new Map([[path, {
+      container: "E01",
+      companion_log: { log_path: path + ".txt", stored_hashes: refs, segment_list: [], segment_hashes: [] },
+    }]]));
+    checkReferences();
+  } finally { dispose(); }
+});
+
+it("preserves raw stored times and distinguishes a genuine epoch from a legacy fallback", () => {
+  createRoot(dispose => {
+    const manager = useHashHistory({ fileInfoMap: () => new Map() });
+    const image = "/case/disk.E01";
+    const epoch = "1970-01-01T00:00:00.000Z";
+    const raw = "2026-12-25 6:8:3";
+    const precise = "2026-12-25T06:08:03.1234567-09:00";
+    const timestamps = [undefined, epoch, raw, precise];
+    const refs = timestamps.map((timestamp,i) => ({ hash: String(i).repeat(32), algorithm: "MD5", timestamp }));
+    try {
+      manager.importPreloadedStoredHashes(new Map([[image, refs]]));
+      const entries = manager.hashHistory().get(image)!;
+      expect(entries.map(h => h.recorded?.computed_at)).toEqual(["",epoch,raw,precise]);
+      expect(entries.map(h => h.recorded?.timestamp_recorded)).toEqual([false,true,true,true]);
+      const base = { source:"stored", algorithm:"MD5", hash_value:refs[0].hash, computed_at:epoch };
+      manager.restoreHashHistory({ [image]: [base, { ...base, timestamp_recorded:true }] });
+      expect(manager.hashHistory().get(image)!.map(h=>h.recorded?.timestamp_recorded)).toEqual([false,true]);
+    } finally { dispose(); }
+  });
+});
+
+it("merges later references without hiding a computation or importing companion status", () => {
+  const [fileInfoMap, setFileInfoMap] = createSignal(new Map<string, ContainerInfo>());
+  const { manager, dispose } = createRoot(dispose => ({ manager: useHashHistory({ fileInfoMap }), dispose }));
+  const path = "/case/new.E01";
+  const md5 = "a".repeat(32);
+  const short = { algorithm: "XXH64", hash: "b".repeat(16) };
+  try {
+    manager.restoreHashHistory({ [path]: [{
+      source: "computed", algorithm: "MD5", hash_value: md5, computed_at: "2026-10-04T12:30:00Z",
+    }] });
+    setFileInfoMap(new Map([[path, { container: "E01" }]]));
+    manager.importPreloadedStoredHashes(new Map([[path, [short]]]));
+    const references = [
+      { algorithm: "MD5", hash: md5, verified: true },
+      { algorithm: "XXHASH64", hash: short.hash.toUpperCase() },
+      { algorithm: "MD5", hash: "z".repeat(32) },
+    ];
+    setFileInfoMap(new Map([[path, {
+      container: "E01",
+      companion_log: { log_path: path + ".txt", stored_hashes: references, segment_list: [], segment_hashes: [] },
+    }]]));
+    const entries = manager.hashHistory().get(path)!;
+    expect(entries.map(row => [row.hash, row.source])).toEqual([
+      [md5, "stored"], [short.hash, "stored"], [md5, "computed"],
+    ]);
+    expect(entries.every(row => row.verified === undefined)).toBe(true);
+  } finally { dispose(); }
+});
+
+it("preserves an impossible source date but rejects it as a verification instant", () => {
+  const { manager, dispose } = createRoot(dispose => ({
+    manager: useHashHistory({ fileInfoMap: () => new Map() }), dispose,
+  }));
+  const badTime = "2026-02-29T04:05:06Z";
+  const hash = "b".repeat(40);
+  try {
+    manager.restoreHashHistory({ image: [{
+      source: "verified", algorithm: "SHA1", hash_value: hash, computed_at: badTime,
+      verification: { result: "match", verified_at: badTime, verified_against: hash },
+    }] });
+    const [row] = manager.hashHistory().get("image")!;
+    expect(row.source).toBe("unknown");
+    expect(row.recorded?.verification).toBeUndefined();
+    expect(row.recorded?.computed_at).toBe(badTime);
+  } finally { dispose(); }
 });

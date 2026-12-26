@@ -7,19 +7,57 @@
 //! Persisted source-analysis operations.
 
 use super::database::ProjectDatabase;
-use super::types::{DbSourceAnalysisCategorySummary, DbSourceAnalysisRecord};
-use rusqlite::{params, Result as SqlResult};
+use super::types::{DbEvidenceFile, DbSourceAnalysisCategorySummary, DbSourceAnalysisRecord};
+use crate::common::EvidenceSourceRef;
+use rusqlite::{params, Connection, Result as SqlResult};
+use std::collections::{BTreeMap, HashSet};
 
 const MAX_SOURCE_ANALYSIS_JSON_BYTES: usize = 1024 * 1024;
 const MAX_SOURCE_ANALYSIS_PREVIEW_BYTES: usize = 1024 * 1024;
 const MAX_SOURCE_ANALYSIS_TEXT_FIELD_BYTES: usize = 16 * 1024;
 
+// Resolve only the structured outer path. Display IDs, basenames and paths
+// inside the image are not evidence-file identifiers.
+fn source_evidence_id(conn: &Connection, source: &EvidenceSourceRef) -> SqlResult<Option<String>> {
+    let path = match source {
+        EvidenceSourceRef::LocalFile { path } => path,
+        EvidenceSourceRef::VfsEntry { container_path, .. }
+        | EvidenceSourceRef::ContainerEntry { container_path, .. }
+        | EvidenceSourceRef::NestedContainerEntry { container_path, .. } => container_path,
+    };
+    if path.trim().is_empty() || path.contains('\0') || path.ends_with("... [truncated]") {
+        return Ok(None);
+    }
+    // Do not choose the first hit if an older database lacks the unique index.
+    conn.prepare_cached(
+        "SELECT CASE WHEN COUNT(*) = 1 THEN MIN(id) END
+         FROM evidence_files WHERE path COLLATE BINARY = ?1",
+    )?
+    .query_row([path], |row| row.get(0))
+}
+
 impl ProjectDatabase {
+    pub(crate) fn save_source_analysis(
+        &self,
+        file: Option<&DbEvidenceFile>,
+        source: &EvidenceSourceRef,
+        record: &mut DbSourceAnalysisRecord,
+    ) -> SqlResult<()> {
+        self.save_evidence_result(file, |conn| {
+            if record.evidence_file_id.is_none() {
+                record.evidence_file_id = source_evidence_id(conn, source)?;
+            }
+            Self::write_source_analysis(conn, record)
+        })
+    }
+
     /// Insert or replace a bounded source-analysis record.
     pub fn upsert_source_analysis(&self, record: &DbSourceAnalysisRecord) -> SqlResult<()> {
-        validate_source_analysis_record(record)?;
+        Self::write_source_analysis(&self.conn.lock(), record)
+    }
 
-        let conn = self.conn.lock();
+    fn write_source_analysis(conn: &Connection, record: &DbSourceAnalysisRecord) -> SqlResult<()> {
+        validate_source_analysis_record(record)?;
         conn.execute(
             "INSERT OR REPLACE INTO source_analyses (
                 id, evidence_file_id, source_id, source_ref_json, total_size, offset,
@@ -102,29 +140,63 @@ impl ProjectDatabase {
         &self,
     ) -> SqlResult<Vec<DbSourceAnalysisCategorySummary>> {
         let conn = self.conn.lock();
+        // Resolve legacy NULL links at read time only. Keep explicit IDs and
+        // inferred IDs in the same set so repeated analyses count once.
         let mut stmt = conn.prepare(
-            "SELECT COALESCE(primary_category, 'unknown') AS category,
-                    COUNT(*) AS count,
-                    COUNT(DISTINCT evidence_file_id) AS evidence_file_count,
-                    COALESCE(AVG(entropy), 0.0) AS avg_entropy,
-                    COALESCE(SUM(CASE WHEN is_likely_text THEN 1 ELSE 0 END), 0) AS text_like_count,
-                    MAX(analyzed_at) AS latest_analyzed_at
-             FROM source_analyses
-             GROUP BY COALESCE(primary_category, 'unknown')
-             ORDER BY category",
+            "SELECT COALESCE(primary_category, 'unknown'), evidence_file_id,
+                    CASE WHEN evidence_file_id IS NULL THEN source_ref_json END,
+                    entropy, is_likely_text, analyzed_at FROM source_analyses",
         )?;
-
-        let rows = stmt.query_map([], |row| {
-            Ok(DbSourceAnalysisCategorySummary {
-                category: row.get(0)?,
-                count: row.get(1)?,
-                evidence_file_count: row.get(2)?,
-                avg_entropy: row.get(3)?,
-                text_like_count: row.get(4)?,
-                latest_analyzed_at: row.get(5)?,
+        let mut groups = BTreeMap::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let category: String = row.get(0)?;
+            let (summary, files, latest) = groups.entry(category.clone()).or_insert_with(|| {
+                (
+                    DbSourceAnalysisCategorySummary {
+                        category,
+                        count: 0,
+                        evidence_file_count: 0,
+                        avg_entropy: 0.0,
+                        text_like_count: 0,
+                        latest_analyzed_at: None,
+                    },
+                    HashSet::new(),
+                    None,
+                )
+            });
+            let mut id = row.get::<_, Option<String>>(1)?;
+            if id.is_none() {
+                let raw: String = row.get(2)?;
+                if let Ok(source) = super::artifacts::parse_reference(&raw) {
+                    id = source_evidence_id(&conn, &source)?;
+                }
+            }
+            if let Some(id) = id {
+                if files.insert(id) {
+                    summary.evidence_file_count += 1;
+                }
+            }
+            summary.count += 1;
+            summary.avg_entropy += row.get::<_, f64>(3)?;
+            summary.text_like_count += i64::from(row.get::<_, bool>(4)?);
+            // Preserve the original offset, but compare absolute instants. A
+            // malformed legacy timestamp still contributes to the row count.
+            let raw: String = row.get(5)?;
+            if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&raw) {
+                if latest.is_none_or(|old| at > old) {
+                    *latest = Some(at);
+                    summary.latest_analyzed_at = Some(raw);
+                }
+            }
+        }
+        Ok(groups
+            .into_values()
+            .map(|(mut summary, _, _)| {
+                summary.avg_entropy /= summary.count as f64;
+                summary
             })
-        })?;
-        rows.collect()
+            .collect())
     }
 }
 

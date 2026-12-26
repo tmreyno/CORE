@@ -1,5 +1,6 @@
-import type { HashAlgorithmType } from "../../types";
+import type { HashAlgorithmType, HashValue } from "../../types";
 import type { FileHashInfo } from "../../../../types/hash";
+import type { StoredHash } from "../../../../types/containerInfo";
 
 const lengths: Record<HashAlgorithmType, number> = {
   MD5: 32, SHA1: 40, SHA256: 64, SHA512: 128,
@@ -16,6 +17,34 @@ export function reportAlgorithm(name: string, value: string): HashAlgorithmType 
     throw new Error(`Invalid or unsupported ${name} digest in report.`);
   }
   return algorithm;
+}
+
+/** A container can have several stored references before any hash run.
+ * Never promote a stored status or timestamp to a current calculation. */
+export function acquisitionReferences(
+  headers: readonly StoredHash[], comparison: readonly HashValue[], id: string, path: string,
+) {
+  const hashes = [...comparison];
+  let invalid = 0;
+  let conflict = false;
+  for (const header of headers) {
+    let algorithm: HashAlgorithmType;
+    try {
+      algorithm = reportAlgorithm(header.algorithm, header.hash);
+    } catch {
+      invalid++;
+      continue;
+    }
+    const same = hashes.filter(h => h.algorithm === algorithm);
+    if (same.some(h => h.value.toLowerCase() === header.hash.toLowerCase())) continue;
+    if (same.length) conflict = true;
+    const reference = {
+      item: path, algorithm, value: header.hash, source_id: id,
+      source_ref: { evidence_id: id, container_path: path, origin: "EWF stored reference" },
+    };
+    hashes.push(reference);
+  }
+  return { hashes, invalid, conflict };
 }
 
 export function reportDigest(hash: FileHashInfo, id: string, path: string, timestamps: boolean) {

@@ -16,6 +16,7 @@ import { type Accessor, Show } from "solid-js";
 export interface WizardFooterProps {
   step: Accessor<number>;
   scanning: Accessor<boolean>;
+  needsEvidenceScan: Accessor<boolean>;
   onClose: () => void;
   onBack: () => void;
   handleSkip: () => void;
@@ -46,7 +47,7 @@ export const WizardFooter = (props: WizardFooterProps) => {
           onClick={props.handleContinue}
           disabled={props.scanning()}
         >
-          {props.scanning() ? "Scanning..." : "Create project with selected evidence"}
+          {props.scanning() ? "Scanning..." : props.needsEvidenceScan() ? "Scan evidence folder" : "Create project with selected evidence"}
         </button>
       </Show>
       <Show when={props.step() === 2}>

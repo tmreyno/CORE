@@ -305,6 +305,12 @@ impl MarkdownGenerator {
                 ));
             }
 
+            if let Some(text) = super::details::case_description(report) {
+                md.push_str(&format!(
+                    "| Case Description | {} |\n",
+                    Self::escape_md_table_cell(text)
+                ));
+            }
             md.push_str(&format!(
                 "| Examiner | {} |\n",
                 Self::escape_md_table_cell(&report.examiner.name)
@@ -329,6 +335,12 @@ impl MarkdownGenerator {
             ));
             if let Some(ref name) = report.case_info.case_name {
                 md.push_str(&format!("- **Case Name:** {}\n", Self::escape_md(name)));
+            }
+            if let Some(text) = super::details::case_description(report) {
+                md.push_str(&format!(
+                    "- **Case Description:** {}\n",
+                    Self::escape_md_table_cell(text)
+                ));
             }
             md.push_str(&format!(
                 "- **Examiner:** {}\n",

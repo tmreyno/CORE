@@ -631,8 +631,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       { id: batchId, algorithm, totalFiles: files.length, completedFiles: 0, percent: 0, paused: false, done: false },
     ]);
 
-    const batchPaths = new Set(files.map((file) => file.path));
-    clearCurrentHashes(batchPaths);
+    const batchFiles = new Map(files.map(file => [file.path, file]));
+    clearCurrentHashes(batchFiles.keys());
     // Set all selected files to hashing status immediately
     files.forEach((f) => updateFileStatus(f.path, "hashing", 0));
     setWorking(`# Hashing 0/${files.length} files...`);
@@ -708,7 +708,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     const computeOverallPercent = () => {
       let activeSum = 0;
       for (const p of activeFilePercents.values()) activeSum += p;
-      return Math.min(100, Math.round(((completedCount * 100 + activeSum) / (files.length * 100)) * 100));
+      // Do not display the next whole percent before it has been reached.
+      return Math.min(100, Math.floor((completedCount * 100 + activeSum) / files.length));
     };
 
     // ── Throttled progress UI updates ──────────────────────────────────
@@ -757,7 +758,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         error,
       } = e.payload;
 
-      if (current !== generation || !batchPaths.has(path) || terminatedFiles.has(path)) return;
+      const file = batchFiles.get(path);
+      if (current !== generation || !file || terminatedFiles.has(path)) return;
       if (status === "completed" || status === "error") pendingProgress.delete(path);
       if (status === "progress" || status === "started") {
         // Buffer progress events for batched UI update
@@ -766,7 +768,6 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         scheduleProgressFlush();
         updateBatch(batchId, { percent: computeOverallPercent() });
       } else if (status === "completed" && hash && algorithm) {
-        const file = files.find((f) => f.path === path);
         console.warn(`[HASH-DIAG] batch completed: path=${path}, hash=${hash.substring(0, 16)}..., algo=${algorithm}, fileFound=${!!file}, container_type=${file?.container_type}`);
 
         // Use shared completion handler (verify + audit)
@@ -808,9 +809,13 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         });
       }
 
-      // Different readers report bytes or chunks. Percent is consistent across both.
+      // An EWF heartbeat can precede the first decoded byte while the reader
+      // checks the container. Never infer media bytes from stored segment sizes.
       if (status === "progress" || status === "started") {
-        throttledSetWorking(`Hashing ${getBasename(path)} · ${Math.floor(percent)}% · ${completedCount}/${files.length} finished`);
+        const checking = percent === 0 && /e01|ex01|ewf|encase|l01|lx01/i.test(file.container_type);
+        const measured = percent > 0 && percent < 1 ? "less than 1%" : `${Math.floor(percent)}%`;
+        const task = checking ? `Checking container ${getBasename(path)}` : `Hashing ${getBasename(path)} · ${measured}`;
+        throttledSetWorking(`${task} · ${completedCount}/${files.length} finished`);
       }
     }).catch(setupFailed);
     if (!unlisten) { unlistenDrive(); return; }
@@ -911,7 +916,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       }
     } catch (err) {
       if (current !== generation) return;
-      clearCurrentHashes(batchPaths);
+      clearCurrentHashes(batchFiles.keys());
       setError(normalizeError(err));
       files.forEach((f) => updateFileStatus(f.path, "error", 0, normalizeError(err)));
     } finally {

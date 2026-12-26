@@ -343,6 +343,22 @@ mod tests {
     use crate::project_db::{DbEvidenceFile, DbProjectHash};
 
     #[test]
+    fn project_close_cancels_only_its_own_active_hash_batch() {
+        use crate::commands::hash_queue;
+        use std::sync::atomic::Ordering;
+        let label = "project-close-active-verify";
+        let active = hash_queue::begin(label).unwrap();
+        let other = hash_queue::begin("project-close-other-verify").unwrap();
+        hash_queue::set_paused(label, true).unwrap();
+        drop(take_window_project(label));
+        assert!(active.stopped() && !active.paused() && active.closing.load(Ordering::Acquire));
+        assert!(!other.stopped() && !other.closing.load(Ordering::Acquire));
+        drop(active);
+        let next = hash_queue::begin(label).unwrap();
+        assert!(!next.stopped() && !next.closing.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn db_migration_project_loader_resolves_relative_evidence_paths() {
         let temp_dir = tempfile::TempDir::new().unwrap();
         let project_path = temp_dir.path().join("case.cffx");
@@ -508,6 +524,7 @@ pub async fn project_db_close(window: tauri::Window) -> Result<(), String> {
 fn take_window_project(label: &str) -> Option<ProjectDatabase> {
     let (db, last_project) = {
         let mut guard = PROJECT_DBS.lock();
+        super::hash_queue::close_project(label);
         let db = guard.remove(label);
         let last = db.is_some() && guard.is_empty();
         (db, last)

@@ -26,7 +26,7 @@ import {
   buildProjectDbEvidenceAppendices,
   type ProjectDbReportEvidence,
 } from "../../../../report/api";
-import { reportDigest } from "./reportHash";
+import { acquisitionReferences, reportDigest } from "./reportHash";
 import { reportGroupStatus, reportSources, currentReportHash, hasFullEvidenceSelection, hasOnlyStoredSize, reportEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
 
 export interface ReportBuilderParams {
@@ -114,6 +114,12 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     if (digest) records.push(digest.record);
     const ewfInfo = info?.e01 || info?.l01;
     const ad1Info = info?.ad1;
+    const references = acquisitionReferences(
+      // A completed mismatch has a current digest. Preserve all references
+      // so the examiner can see conflicts even when the row shows an error.
+      includeHashes && (status?.status !== "error" || digest) ? ewfInfo?.stored_hashes ?? [] : [],
+      digest?.acquisition ?? [], evidenceId, group.primaryFile.path,
+    );
     // AD1 total_size sums only the parts on disk, so a partial sum cannot represent capacity.
     const capacity = info?.ad1?.missing_segments?.length || hasOnlyStoredSize(group, info)
       ? undefined : getDisplaySize(group, info);
@@ -129,6 +135,8 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
           : hashInfo.verified === false ? "Does not match prior computation" : "Historical reference only"
       ),
       getSegmentLabel(group, info),
+      references.invalid > 0 && `Invalid or unsupported EWF hash references omitted: ${references.invalid}`,
+      references.conflict && "Conflicting stored references for the same algorithm. Review the source",
       ...ad1AcquisitionWarnings(info?.ad1).map(warning => warning.replace(/\.$/, "")),
       info?.ad1 && includeHashes && hashInfo
         ? /^(?:md5|sha-?1)$/i.test(hashInfo.algorithm)
@@ -154,7 +162,7 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
       acquisition_date: includeTimestamps
         ? (ewfInfo?.acquiry_date ?? ad1Info?.companion_log?.acquisition_date ?? undefined)
         : undefined,
-      acquisition_hashes: digest?.acquisition ?? [],
+      acquisition_hashes: references.hashes,
       verification_hashes: digest ? [digest.verification] : [],
       notes: notes.join(". ") || undefined,
     });

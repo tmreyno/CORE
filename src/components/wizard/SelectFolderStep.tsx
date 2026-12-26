@@ -12,6 +12,7 @@ interface SelectFolderStepProps {
   error: () => string | null;
   /** Browse for an existing project folder */
   onBrowse: () => void;
+  onUseFolder: (path: string) => void;
   /** Create template folders: called with (projectName, examiner) — handler opens location picker */
   onCreateFromTemplate: (projectName: string, examiner: string) => void;
   /** Browser-preview project creation without desktop filesystem access */
@@ -21,6 +22,7 @@ interface SelectFolderStepProps {
 export const SelectFolderStep: Component<SelectFolderStepProps> = (props) => {
   // Sub-view: 'choose' (initial) or 'template' (enter name then pick location)
   const [mode, setMode] = createSignal<'choose' | 'template'>('choose');
+  const [folder, setFolder] = createSignal('');
   const [templateName, setTemplateName] = createSignal('');
   const [templateExaminer, setTemplateExaminer] = createSignal('');
 
@@ -84,6 +86,21 @@ export const SelectFolderStep: Component<SelectFolderStepProps> = (props) => {
                 <div class="text-xs text-txt-muted">Select a folder that already has case files</div>
               </div>
             </button>
+            <form class="space-y-1" onSubmit={event => {
+              event.preventDefault();
+              if (folder().trim()) props.onUseFolder(folder().trim());
+            }}>
+              <label class="block text-xs text-txt-secondary" for="project-working-folder">
+                Project working folder
+              </label>
+              <div class="flex gap-2">
+                <input id="project-working-folder" class="input-sm min-w-0 flex-1"
+                  placeholder="Full path to an existing folder" spellcheck={false} autocomplete="off"
+                  value={folder()} onInput={event => setFolder(event.currentTarget.value)} />
+                <button class="btn-sm-primary" type="submit" disabled={!folder().trim()}>Use folder</button>
+              </div>
+              <p class="text-xs text-txt-muted">CORE saves project files here. Choose the evidence folder in the next step.</p>
+            </form>
           </Show>
 
           {/* Option 2: Create from template */}
@@ -155,7 +172,7 @@ export const SelectFolderStep: Component<SelectFolderStepProps> = (props) => {
       </Show>
 
       <Show when={props.error()}>
-        <p class="error-text mt-4">{props.error()}</p>
+        <p class="error-text mt-4" role="alert">{props.error()}</p>
       </Show>
     </div>
   );

@@ -7,6 +7,7 @@
 import { Show, For, Component, Accessor } from "solid-js";
 import { HiOutlineDocumentDuplicate } from "../icons";
 import type { HashHistoryEntry } from "../../types";
+import { validHashInstant } from "../../types/hash";
 import { formatHashDate } from "../../utils";
 
 interface HashHistoryProps {
@@ -25,16 +26,21 @@ export const HashHistory: Component<HashHistoryProps> = (props) => {
           <For each={props.reversedHashHistory()}>
             {(entry) => {
               const isStored = entry.source === "stored";
-              const isVerified = entry.source === "verified";
+              const isVerified = entry.source === "verified" && entry.verified === true;
+              const previous = entry.recorded?.verification;
+              const source = isStored ? "stored" : isVerified ? "verified" : previous
+                ? previous.result === "match" ? "prior match" : "prior mismatch"
+                : entry.verified === false ? "mismatch" : entry.comparison_source === "history" ? "repeat"
+                : entry.source === "verified" ? "unknown" : entry.source;
               const entryDate = entry.timestamp instanceof Date ? entry.timestamp : new Date(entry.timestamp);
-              // Check if this is the epoch fallback (no real date available)
-              const hasValidDate = entryDate.getTime() > 0;
+              const raw = entry.recorded?.computed_at;
+              const unconfirmed = entry.recorded?.timestamp_recorded === false ||
+                (isStored && entry.recorded?.timestamp_recorded == null && entryDate.getTime() === 0);
+              const localSource = !unconfirmed && raw && !/(Z|[+-]\d\d:\d\d)$/i.test(raw);
+              const hasValidDate = !unconfirmed && !localSource && (!raw || validHashInstant(raw)) && Number.isFinite(entryDate.getTime());
               const isHistoryMatch = entry.comparison_source === "history";
-              
-              // Format short date (e.g., "Jan 16, 2026")
-              const shortDateStr = hasValidDate 
-                ? formatHashDate(entryDate.toISOString())
-                : "Reference";
+              const shortDateStr = hasValidDate ? formatHashDate(entryDate.toISOString())
+                : localSource ? "Source time" : "Unknown";
 
               const statusLabel =
                 entry.verified === true
@@ -49,10 +55,17 @@ export const HashHistory: Component<HashHistoryProps> = (props) => {
               const tooltipParts = [
                 `Algorithm: ${entry.algorithm}`,
                 `Hash: ${entry.hash}`,
-                `Source: ${isStored ? "Stored reference" : isVerified ? "Verified copy" : isHistoryMatch ? "Computed (repeat match)" : "Computed"}`,
+                `Source: ${isStored ? "Stored reference" : entry.source === "unknown" ? "Unrecorded" : source}`,
               ];
+              if (previous) {
+                tooltipParts.push(`Recorded comparison: ${previous.result} at ${previous.verified_at}`);
+              }
               if (hasValidDate) {
-                tooltipParts.push(`Date: ${entryDate.toLocaleString()}`);
+                tooltipParts.push(`Date: ${raw || entryDate.toISOString()}`);
+              } else if (localSource) {
+                tooltipParts.push(`Source time (zone unrecorded): ${raw}`);
+              } else {
+                tooltipParts.push(raw ? "Date unconfirmed. The saved value may be a placeholder." : "Date unrecorded.");
               }
               if (statusLabel) {
                 tooltipParts.push(`Status: ${statusLabel}`);
@@ -79,7 +92,7 @@ export const HashHistory: Component<HashHistoryProps> = (props) => {
                     {isStored ? '◆ ' : isVerified ? '⟳ ' : ''}{shortDateStr}
                   </span>
                   <span class="text-accent w-12 shrink-0 uppercase">{entry.algorithm}</span>
-                  <span class={`w-16 shrink-0 text-xs ${
+                  <span class={`min-w-16 shrink-0 text-xs ${
                     isStored 
                       ? 'text-amber-400' 
                       : isVerified 
@@ -88,7 +101,7 @@ export const HashHistory: Component<HashHistoryProps> = (props) => {
                           ? 'text-accent'
                         : 'text-txt-muted'
                   }`}>
-                    {isStored ? 'stored' : isVerified ? 'verified' : isHistoryMatch ? 'repeat' : entry.source}
+                    {source}
                   </span>
                   <code class="text-txt-secondary font-mono truncate flex-1">{entry.hash}</code>
                   <Show when={entry.verified === true}>

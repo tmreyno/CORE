@@ -117,6 +117,10 @@ function getContainerIcon(type: string) {
 }
 
 export function ContainerHeader(props: ContainerHeaderProps) {
+  // A shared prefix often hides the only difference between numbered images.
+  // Keep the number and extension together when truncating the label.
+  const suffix = () => props.name.match(/(?:[ ._-]?\d{1,6})?\.[a-z0-9]{1,6}$/i)?.[0] ?? "";
+  const prefix = () => props.name.slice(0, props.name.length - suffix().length);
   const rowClasses = () => {
     const base = [
       'flex items-center gap-0.5',
@@ -209,6 +213,7 @@ export function ContainerHeader(props: ContainerHeaderProps) {
             props.onToggleSelection?.(e);
           }}
           class="w-2.5 h-2.5 accent-accent cursor-pointer shrink-0"
+          aria-label={(props.isChecked ? "Deselect " : "Select ") + props.name}
           title={props.isChecked ? "Deselect container" : "Select container"}
         />
       </Show>
@@ -222,8 +227,9 @@ export function ContainerHeader(props: ContainerHeaderProps) {
       {getContainerIcon(props.containerType)}
       
       {/* File name */}
-      <span class="flex-1 truncate text-xs text-txt font-medium">
-        {props.name}
+      <span class="flex min-w-0 flex-1 text-xs text-txt font-medium" title={props.name}>
+        <span class="truncate">{prefix()}</span>
+        <span class="shrink-0 whitespace-pre max-w-full overflow-hidden">{suffix()}</span>
       </span>
       
       {/* Segment count */}

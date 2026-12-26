@@ -11,7 +11,7 @@
  * and finalization. The main component just composes JSX around this hook.
  */
 
-import { createSignal, createEffect, createMemo, on, type Accessor, type Setter } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, type Accessor, type Setter } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { findCaseDocuments } from "../../discovery";
 import { invoke } from "@tauri-apps/api/core";
@@ -31,6 +31,7 @@ const BROWSER_FOLDER_PICKER_MESSAGE =
   "Folder selection is available in the desktop app. In browser preview, use Open Project to load a .cffx file.";
 const BROWSER_DISCOVERY_MESSAGE =
   "Project folder scanning is available in the desktop app. In browser preview, use Open Project to load a .cffx file.";
+const absoluteFolder = (path: string) => /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path);
 
 export interface HashLoadingProgress {
   current: number;
@@ -58,11 +59,12 @@ export interface WizardState {
   // Paths
   effectiveProjectRoot: Accessor<string>;
   evidencePath: Accessor<string>;
-  setEvidencePath: Setter<string>;
+  setEvidencePath: (path: string) => void;
+  needsEvidenceScan: Accessor<boolean>;
   processedDbPath: Accessor<string>;
-  setProcessedDbPath: Setter<string>;
+  setProcessedDbPath: (path: string) => void;
   caseDocumentsPath: Accessor<string>;
-  setCaseDocumentsPath: Setter<string>;
+  setCaseDocumentsPath: (path: string) => void;
   exportsPath: Accessor<string>;
   setExportsPath: Setter<string>;
 
@@ -74,7 +76,7 @@ export interface WizardState {
   discoveredEvidence: Accessor<string[]>;
   discoveredDatabases: Accessor<ProcessedDatabase[]>;
   discoveredCaseDocCount: Accessor<number>;
-  setDiscoveredCaseDocCount: Setter<number>;
+  discoverCaseDocuments: (path: string) => Promise<void>;
 
   // Scanning
   scanning: Accessor<boolean>;
@@ -102,6 +104,7 @@ export interface WizardState {
 
   // Actions
   browseProjectRoot: () => Promise<void>;
+  useProjectRoot: (path: string) => Promise<void>;
   browseAndCreateTemplate: (name: string, examiner: string) => Promise<void>;
   createBrowserPreviewProject: () => void;
   browseEvidence: () => Promise<void>;
@@ -128,9 +131,9 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   // Step: -1 = select folder, 0 = scanning, 1 = configure, 2 = load hashes
   const [step, setStep] = createSignal(0);
 
-  const [evidencePath, setEvidencePath] = createSignal("");
-  const [processedDbPath, setProcessedDbPath] = createSignal("");
-  const [caseDocumentsPath, setCaseDocumentsPath] = createSignal("");
+  const [evidencePath, setEvidencePathValue] = createSignal("");
+  const [processedDbPath, setProcessedDbPathValue] = createSignal("");
+  const [caseDocumentsPath, setCaseDocumentsPathValue] = createSignal("");
   const [exportsPath, setExportsPath] = createSignal("");
 
   const [loadStoredHashes, setLoadStoredHashes] = createSignal(true);
@@ -138,7 +141,11 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   const [discoveredEvidence, setDiscoveredEvidence] = createSignal<string[]>([]);
   const [discoveredDatabases, setDiscoveredDatabases] = createSignal<ProcessedDatabase[]>([]);
 
-  const [scanning, setScanning] = createSignal(false);
+  const [scanningFolders, setScanning] = createSignal(false);
+  const [scanningEvidence, setScanningEvidence] = createSignal(false);
+  const [scanningDatabases, setScanningDatabases] = createSignal(false);
+  const [scanningDocuments, setScanningDocuments] = createSignal(false);
+  const scanning = () => scanningFolders() || scanningEvidence() || scanningDatabases() || scanningDocuments();
   const [scanMessage, setScanMessage] = createSignal("Scanning project directory...");
   const [error, setError] = createSignal<string | null>(null);
 
@@ -161,6 +168,50 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   // The native read may finish after Skip, closing the wizard, or starting another case.
   let activeHashLoad: Map<string, StoredHash[]> | undefined;
 
+  // A native discovery can finish after the folder changes, even when the user
+  // has since typed the original path again. Bind results to a single request.
+  let setupId = 0;
+  let evidenceId = 0;
+  let databaseId = 0;
+  let documentsId = 0;
+  const [scannedPath, setScannedPath] = createSignal<string>();
+  const needsEvidenceScan = () => isTauri && scannedPath() !== evidencePath();
+  const invalidateEvidence = () => {
+    ++evidenceId;
+    activeHashLoad = undefined;
+    setLoadedStoredHashes(new Map());
+    setScannedPath(undefined);
+    setDiscoveredEvidence([]);
+    setScanningEvidence(false);
+  };
+  const setEvidencePath = (path: string) => {
+    if (path === evidencePath()) return;
+    invalidateEvidence();
+    setEvidencePathValue(path);
+    setError(null);
+  };
+  const setProcessedDbPath = (path: string) => {
+    if (path === processedDbPath()) return;
+    ++databaseId;
+    setProcessedDbPathValue(path);
+    setDiscoveredDatabases([]);
+    setScanningDatabases(false);
+  };
+  const setCaseDocumentsPath = (path: string) => {
+    if (path === caseDocumentsPath()) return;
+    ++documentsId;
+    setCaseDocumentsPathValue(path);
+    setDiscoveredCaseDocCount(0);
+    setScanningDocuments(false);
+  };
+  onCleanup(() => {
+    ++documentsId;
+    ++setupId;
+    ++evidenceId;
+    ++databaseId;
+    activeHashLoad = undefined;
+  });
+
   // ── Derived memos ───────────────────────────────────────────────────────
 
   const showHashLoadingStep = createMemo(
@@ -179,51 +230,93 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   // ── Discovery ───────────────────────────────────────────────────────────
 
   const discoverEvidence = async (path: string): Promise<string[]> => {
+    invalidateEvidence();
+    setEvidencePathValue(path);
     if (!isTauri) {
       setError(BROWSER_DISCOVERY_MESSAGE);
-      setDiscoveredEvidence([]);
+      return [];
+    }
+    if (!absoluteFolder(path)) {
+      setError("Enter the full path to an evidence folder.");
       return [];
     }
 
+    const request = evidenceId;
+    setError(null);
+    setScanningEvidence(true);
     try {
       log.debug(" Discovering evidence files in:", path);
       const files = await invoke<string[]>("discover_evidence_files", {
         dirPath: path,
         recursive: true,
       });
+      if (request !== evidenceId) return [];
       log.debug(" Found evidence files:", files.length);
       setDiscoveredEvidence(files);
+      setScannedPath(path);
       return files;
     } catch (err) {
+      if (request !== evidenceId) return [];
       log.warn("Failed to discover evidence:", err);
-      setDiscoveredEvidence([]);
+      setError("Evidence scan failed. " + String(err));
       return [];
+    } finally {
+      if (request === evidenceId) setScanningEvidence(false);
     }
   };
 
   const discoverDatabases = async (path: string): Promise<ProcessedDatabase[]> => {
+    setProcessedDbPath(path);
+    const request = ++databaseId;
+    setDiscoveredDatabases([]);
     if (!isTauri) {
       setError(BROWSER_DISCOVERY_MESSAGE);
-      setDiscoveredDatabases([]);
+      return [];
+    }
+    if (!path) return [];
+    if (!absoluteFolder(path)) {
+      setError("Enter the full path to a processed database folder.");
       return [];
     }
 
+    setScanningDatabases(true);
     try {
       log.debug(" Discovering processed databases in:", path);
       const dbs = await invoke<ProcessedDatabase[]>("scan_for_processed_databases", {
         dirPath: path,
       });
+      if (request !== databaseId) return [];
       log.debug(" Found processed databases:", dbs.length);
       setDiscoveredDatabases(dbs);
       return dbs;
     } catch (err) {
+      if (request !== databaseId) return [];
       log.warn("Failed to discover processed databases:", err);
-      setDiscoveredDatabases([]);
       return [];
+    } finally {
+      if (request === databaseId) setScanningDatabases(false);
+    }
+  };
+
+  const discoverCaseDocuments = async (path: string) => {
+    setCaseDocumentsPath(path);
+    const request = ++documentsId;
+    setDiscoveredCaseDocCount(0);
+    if (!isTauri || !absoluteFolder(path)) return;
+    setScanningDocuments(true);
+    try {
+      const docs = await findCaseDocuments(path);
+      if (request === documentsId && Array.isArray(docs)) setDiscoveredCaseDocCount(docs.length);
+    } catch (err) {
+      if (request === documentsId) log.warn("Failed to discover case documents:", err);
+    } finally {
+      if (request === documentsId) setScanningDocuments(false);
     }
   };
 
   const startAutoDiscovery = async (projectRoot: string) => {
+    const current = ++setupId;
+    invalidateEvidence();
     log.debug(" Starting auto-discovery for:", projectRoot);
     setStep(0);
     setScanning(true);
@@ -231,8 +324,8 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     setScanMessage("Looking for common directory structures...");
 
     if (!isTauri) {
-      setError(BROWSER_DISCOVERY_MESSAGE);
       setEvidencePath(projectRoot);
+      setError(BROWSER_DISCOVERY_MESSAGE);
       setProcessedDbPath(projectRoot);
       setCaseDocumentsPath(projectRoot);
       setSuggestedEvidence([projectRoot]);
@@ -289,6 +382,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
       setScanMessage("Checking for evidence directories...");
       for (const subdir of commonEvidencePaths) {
+        if (current !== setupId) return;
         const testPath = joinPath(projectRoot, subdir);
         try {
           const exists = await invoke<boolean>("path_exists", { path: testPath });
@@ -306,6 +400,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       if (!isAcquireEdition()) {
         setScanMessage("Checking for processed database directories...");
         for (const subdir of commonProcessedPaths) {
+          if (current !== setupId) return;
           const testPath = joinPath(projectRoot, subdir);
           try {
             const exists = await invoke<boolean>("path_exists", { path: testPath });
@@ -321,6 +416,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
         setScanMessage("Checking for case document directories...");
         for (const subdir of commonCaseDocPaths) {
+          if (current !== setupId) return;
           const testPath = joinPath(projectRoot, subdir);
           try {
             const exists = await invoke<boolean>("path_exists", { path: testPath });
@@ -338,6 +434,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         caseDocMatches.push(projectRoot);
       }
 
+      if (current !== setupId) return;
       setSuggestedEvidence(evidenceMatches);
       setSuggestedProcessed(processedMatches);
       setSuggestedCaseDocs(caseDocMatches);
@@ -352,32 +449,31 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
       setScanMessage("Discovering evidence files...");
       await discoverEvidence(defaultEvidence);
+      if (current !== setupId) return;
 
       // Skip processed DB and case documents discovery in Acquire edition
       if (!isAcquireEdition()) {
         setScanMessage("Discovering processed databases...");
         await discoverDatabases(defaultProcessed);
+        if (current !== setupId) return;
 
         setScanMessage("Looking for case documents...");
-        try {
-          const docs = await findCaseDocuments(defaultCaseDocs);
-          setDiscoveredCaseDocCount(Array.isArray(docs) ? docs.length : 0);
-        } catch {
-          setDiscoveredCaseDocCount(0);
-        }
+        await discoverCaseDocuments(defaultCaseDocs);
+        if (current !== setupId) return;
       }
 
       log.debug(" Auto-discovery complete, moving to step 1");
       setStep(1);
     } catch (err) {
+      if (current !== setupId) return;
       log.error("Auto-discovery error:", err);
-      setError(String(err));
       setEvidencePath(projectRoot);
+      setError(String(err));
       setProcessedDbPath(projectRoot);
       setCaseDocumentsPath(projectRoot);
       setStep(1);
     } finally {
-      setScanning(false);
+      if (current === setupId) setScanning(false);
     }
   };
 
@@ -426,46 +522,68 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     return false;
   };
 
+  const useProjectRoot = async (selected: string) => {
+    if (!isTauri) return;
+    const current = ++setupId;
+    setError(null);
+    if (!absoluteFolder(selected)) {
+      setError("Enter the full path to an existing working folder.");
+      return;
+    }
+    try {
+      const directory = await invoke<boolean>("path_is_directory", { path: selected });
+      if (current !== setupId) return;
+      if (!directory) {
+        setError("The working folder is unavailable. Choose an existing directory.");
+        return;
+      }
+      const previousRoot = effectiveProjectRoot();
+      const folderName = (path: string) => getBasename(path.replace(/[\\/]+$/, ""));
+      if (!projectName() || projectName() === folderName(previousRoot)) setProjectName(folderName(selected));
+      if (previousRoot !== selected) setExportsPath("");
+      setLocalProjectRoot(selected);
+      setDiscoveryStarted(true);
+      await startAutoDiscovery(selected);
+    } catch (err) {
+      if (current === setupId) setError(String(err));
+    }
+  };
+
   const browseProjectRoot = async () => {
     if (!canUseNativeFolderPicker()) return;
+    const current = ++setupId;
     try {
       const selected = await open({
         title: "Select Project Folder",
         directory: true,
         multiple: false,
       });
-      if (selected) {
-        setLocalProjectRoot(selected);
-        if (!projectName()) {
-          const folderName = getBasename(selected);
-          setProjectName(folderName);
-        }
-        setStep(0);
-        setDiscoveryStarted(true);
-        startAutoDiscovery(selected);
-      }
+      if (selected && current === setupId) await useProjectRoot(selected);
     } catch (err) {
-      setError(String(err));
+      if (current === setupId) setError(String(err));
     }
   };
 
   const browseAndCreateTemplate = async (name: string, examiner: string) => {
     if (!canUseNativeFolderPicker()) return;
+    const current = ++setupId;
     try {
       const selected = await open({
         title: "Select Location for Case Folders",
         directory: true,
         multiple: false,
       });
-      if (!selected) return;
+      if (!selected || current !== setupId) return;
 
       try {
         const check = await checkPathWritable(selected);
+        if (current !== setupId) return;
         if (!check.writable) {
           setError(check.reason);
           return;
         }
       } catch (err) {
+        if (current !== setupId) return;
         log.warn("Writability check failed, attempting anyway:", err);
       }
 
@@ -480,6 +598,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       setStep(0);
       setScanning(true);
       const rolePaths = await applyFolderTemplate(projectRoot);
+      if (current !== setupId) return;
       if (!rolePaths) {
         log.warn("Template folder creation failed, aborting wizard flow");
         setScanning(false);
@@ -495,6 +614,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       setDiscoveryStarted(true);
       startAutoDiscovery(projectRoot);
     } catch (err) {
+      if (current !== setupId) return;
       log.error("browseAndCreateTemplate error:", err);
       setError(String(err));
       setScanning(false);
@@ -536,6 +656,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
   const browseEvidence = async () => {
     if (!canUseNativeFolderPicker()) return;
+    const request = evidenceId;
     try {
       const selected = await open({
         title: "Select Evidence Directory",
@@ -543,20 +664,15 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         multiple: false,
         defaultPath: effectiveProjectRoot(),
       });
-      if (selected) {
-        setEvidencePath(selected);
-        setScanning(true);
-        setScanMessage("Scanning for evidence files...");
-        await discoverEvidence(selected);
-        setScanning(false);
-      }
+      if (selected && request === evidenceId) await discoverEvidence(selected);
     } catch (err) {
-      setError(String(err));
+      if (request === evidenceId) setError(String(err));
     }
   };
 
   const browseProcessed = async () => {
     if (!canUseNativeFolderPicker()) return;
+    const request = databaseId;
     try {
       const selected = await open({
         title: "Select Processed Database Directory",
@@ -564,20 +680,15 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         multiple: false,
         defaultPath: effectiveProjectRoot(),
       });
-      if (selected) {
-        setProcessedDbPath(selected);
-        setScanning(true);
-        setScanMessage("Scanning for processed databases...");
-        await discoverDatabases(selected);
-        setScanning(false);
-      }
+      if (selected && request === databaseId) await discoverDatabases(selected);
     } catch (err) {
-      setError(String(err));
+      if (request === databaseId) setError(String(err));
     }
   };
 
   const browseCaseDocs = async () => {
     if (!canUseNativeFolderPicker()) return;
+    const request = documentsId;
     try {
       const selected = await open({
         title: "Select Case Documents Directory",
@@ -585,20 +696,9 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         multiple: false,
         defaultPath: effectiveProjectRoot(),
       });
-      if (selected) {
-        setCaseDocumentsPath(selected);
-        setScanning(true);
-        setScanMessage("Looking for case documents...");
-        try {
-          const docs = await findCaseDocuments(selected);
-          setDiscoveredCaseDocCount(Array.isArray(docs) ? docs.length : 0);
-        } catch {
-          setDiscoveredCaseDocCount(0);
-        }
-        setScanning(false);
-      }
+      if (selected && request === documentsId) await discoverCaseDocuments(selected);
     } catch (err) {
-      setError(String(err));
+      if (request === documentsId) setError(String(err));
     }
   };
 
@@ -679,6 +779,16 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   };
 
   const handleContinue = () => {
+    if (scanning() || activeHashLoad) return;
+    // Review the new count before approving the paths for project creation.
+    if (needsEvidenceScan()) {
+      void discoverEvidence(evidencePath());
+      return;
+    }
+    if (isTauri && !evidenceCount() && !props.pendingPaths?.length) {
+      setError("No evidence found. Select a different folder or choose Create without evidence.");
+      return;
+    }
     if (showHashLoadingStep()) {
       setStep(2);
       loadHashesForEvidence();
@@ -715,8 +825,11 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
           log.debug(" Effect triggered - no project root, showing folder selection");
           setStep(-1);
         } else if (!isOpen) {
-          activeHashLoad = undefined;
-          setLoadedStoredHashes(new Map());
+          ++setupId;
+          ++databaseId;
+          ++documentsId;
+          invalidateEvidence();
+          setScanning(false);
           setDiscoveryStarted(false);
           setLocalProjectRoot("");
           setExportsPath("");
@@ -728,7 +841,6 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
           setCaseNumber("");
           setCaseName("");
           setStep(0);
-          setDiscoveredEvidence([]);
           setDiscoveredDatabases([]);
           setSuggestedEvidence([]);
           setSuggestedProcessed([]);
@@ -756,6 +868,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     effectiveProjectRoot,
     evidencePath,
     setEvidencePath,
+    needsEvidenceScan,
     processedDbPath,
     setProcessedDbPath,
     caseDocumentsPath,
@@ -767,7 +880,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     discoveredEvidence,
     discoveredDatabases,
     discoveredCaseDocCount,
-    setDiscoveredCaseDocCount,
+    discoverCaseDocuments,
     scanning,
     scanMessage,
     error,
@@ -785,6 +898,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     hashLoadingProgress,
     loadedStoredHashes,
     browseProjectRoot,
+    useProjectRoot,
     browseAndCreateTemplate,
     createBrowserPreviewProject,
     browseEvidence,

@@ -441,7 +441,8 @@ export function determineVerification(
 
   // History matches are useful context, but they are not stored-hash verification.
   const matchingHistory = history.find(
-    (h) => algorithmsMatch(h.algorithm, algorithm) && h.hash.toLowerCase() === computedHash.toLowerCase(),
+    (h) => (h.source === "computed" || h.source === "verified") &&
+      algorithmsMatch(h.algorithm, algorithm) && h.hash.toLowerCase() === computedHash.toLowerCase(),
   );
 
   if (matchingHistory) {

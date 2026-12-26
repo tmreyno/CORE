@@ -16,8 +16,9 @@ import { logger as appLogger } from "../../utils/logger";
 import { addRecentProject } from "../../components/preferences";
 import { getBasename } from "../../utils/pathUtils";
 import { isTauri } from "../../utils/platform";
+import { recordedComparison } from "../../types/hash";
 import { dbSync } from "./useProjectDbSync";
-import { seedDatabaseFromProject } from "./useProjectDbRead";
+import { restoreSessionClosures, seedDatabaseFromProject } from "./useProjectDbRead";
 
 const log = appLogger.scope("ProjectIO");
 import type {
@@ -382,28 +383,32 @@ export function createProjectIO(
       if (validEntries.length === 0) return; // Skip files with no valid hashes
       
       hashHistoryObj.files[filePath] = validEntries.map(entry => {
-        // Safely convert timestamp to ISO string, handling invalid dates
-        let timestampStr: string;
-        if (entry.timestamp instanceof Date && !isNaN(entry.timestamp.getTime())) {
-          timestampStr = entry.timestamp.toISOString();
-        } else if (typeof entry.timestamp === 'string' && entry.timestamp && entry.timestamp !== 'Invalid Date') {
-          timestampStr = entry.timestamp;
-        } else {
-          timestampStr = now; // Fallback to current time
-        }
-        
+        const missingReferenceTime = entry.source === "stored" && entry.timestamp?.getTime() === 0;
+        const at = entry.recorded?.computed_at ??
+          (!missingReferenceTime && entry.timestamp instanceof Date && Number.isFinite(entry.timestamp.getTime())
+            ? entry.timestamp.toISOString() : "");
+        // Highlighting the stored reference does not mean a comparison took
+        // place at the time the evidence was originally acquired.
+        const comparison = entry.source !== "stored" && entry.comparison_source !== "history" &&
+          typeof entry.verified === "boolean" && entry.verified_against
+          ? recordedComparison(entry.algorithm, entry.hash, {
+              result: entry.verified ? "match" : "mismatch",
+              verified_against: entry.verified_against,
+              verified_at: at,
+            })
+          : undefined;
+        const verification = entry.recorded?.verification ?? comparison;
+        const source = entry.source === "verified" && verification?.result !== "match"
+          ? verification ? "computed" : "unknown"
+          : entry.source;
         return {
-          algorithm: entry.algorithm || 'UNKNOWN',
-          hash_value: entry.hash, // Already validated above
-          computed_at: timestampStr,
-          verification:
-            entry.verified !== undefined && entry.verified_against
-              ? {
-                  result: entry.verified ? ("match" as const) : ("mismatch" as const),
-                  verified_against: entry.verified_against,
-                  verified_at: timestampStr,
-                }
-              : undefined,
+          algorithm: entry.algorithm || "UNKNOWN",
+          hash_value: entry.hash,
+          computed_at: at,
+          timestamp_recorded: entry.recorded?.timestamp_recorded ?? (source === "stored" ? !!at : undefined),
+          source: source === "unknown" ? undefined : source,
+          comparison_source: source === "stored" ? undefined : entry.comparison_source,
+          verification,
         };
       });
     });
@@ -485,13 +490,20 @@ export function createProjectIO(
       // Convert file hash map to cacheable format
       const cachedHashes: Record<string, CachedFileHash> = {};
       fileHashMap.forEach((hashInfo, path) => {
+        const repeat = hashInfo.comparisonSource === "history";
+        const comparison = !repeat && typeof hashInfo.verified === "boolean" && hashInfo.verifiedAgainst &&
+          recordedComparison(hashInfo.algorithm, hashInfo.hash, {
+            result: hashInfo.verified ? "match" : "mismatch",
+            verified_against: hashInfo.verifiedAgainst,
+            verified_at: hashInfo.computedAt ?? "",
+          });
         cachedHashes[path] = {
           algorithm: hashInfo.algorithm,
           hash: hashInfo.hash,
-          verified: hashInfo.verified,
-          computed_at: hashInfo.computedAt || now,
-          verified_against: hashInfo.verifiedAgainst,
-          comparison_source: hashInfo.comparisonSource,
+          verified: comparison ? hashInfo.verified : undefined,
+          computed_at: hashInfo.computedAt ?? "",
+          verified_against: comparison || repeat ? hashInfo.verifiedAgainst : undefined,
+          comparison_source: comparison || repeat ? hashInfo.comparisonSource : undefined,
         };
       });
 
@@ -831,6 +843,18 @@ export function createProjectIO(
       log.debug(`saveProject: Result success=${result.success}, path=${result.path}`);
       if (result.success) {
         const savedPath = result.path || savePath;
+        if (!sourcePath) {
+          // The first save creates the JSON snapshot. Open its sibling DB
+          // before publishing the save event so this window can persist it.
+          // Save As already switches the database in the native command.
+          try {
+            await invoke("project_db_open", { cffxPath: savedPath });
+          } catch (err) {
+            const error = `Project file written, but the project database could not be opened: ${String(err)}`;
+            setters.setError(error);
+            return { success: false, path: savedPath, error };
+          }
+        }
         batch(() => {
           setters.setProject(proj);
           setters.setProjectPath(savedPath);
@@ -843,7 +867,7 @@ export function createProjectIO(
         log.debug("saveProject: State updated, modified=false");
 
         // Log the save
-        logger.logActivity('project', 'save', `Project saved to ${savePath}`, savePath);
+        logger.logActivity('project', 'save', `Project saved to ${savedPath}`, savedPath);
         
         // Audit log project saved
         logAuditAction("project_saved", {
@@ -994,10 +1018,10 @@ export function createProjectIO(
           });
           log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
 
-          // Seed the .ffxdb from .cffx data if tables are empty (non-blocking)
-          seedDatabaseFromProject(result.project).catch((err) => {
-            log.warn("DB seeding failed (non-fatal):", err);
-          });
+          await restoreSessionClosures(result.project);
+          // Finish seeding before new session writes or a second project load
+          // can change which database receives the remaining rows.
+          await seedDatabaseFromProject(result.project);
         } catch (dbErr) {
           log.warn("Could not open project database:", dbErr);
           // Non-fatal: project still loads without the DB

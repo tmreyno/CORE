@@ -358,6 +358,20 @@ function makeEvidence(): ProjectDbReportEvidence {
 }
 
 describe("buildProjectDbEvidenceAppendices", () => {
+  it("qualifies embedded signature hits without altering the original annotation", () => {
+    const evidence = makeEvidence();
+    const appendix = () => buildProjectDbEvidenceAppendices(evidence)[3].content;
+    expect(appendix()).not.toContain("embedded signature marks a byte pattern");
+    const annotation = evidence.annotations[0];
+    annotation.annotationType = "hex-embedded-signature";
+    annotation.label = "Embedded Signature: DOS/Windows Executable";
+    annotation.content = "Confidence: high\nMagic: 4D 5A";
+    const before = { ...annotation };
+    expect(appendix()).toContain("Confirm the file structure separately");
+    expect(appendix()).toContain("Confidence: high&#10;Magic: 4D 5A");
+    expect(annotation).toEqual(before);
+  });
+
   it("distinguishes verified comparisons from undated imported hashes", () => {
     const evidence = makeEvidence();
     const epoch = "1970-01-01T00:00:00.000Z";

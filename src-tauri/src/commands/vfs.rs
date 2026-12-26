@@ -13,6 +13,8 @@
 //! segment headers of) the container on every call. Handles are inserted
 //! on first use and can be explicitly evicted with `vfs_close_container`.
 
+pub mod export_audit;
+
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
@@ -652,39 +654,58 @@ pub async fn vfs_export_ntfs_tree(
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the existing flat IPC arguments when adding the optional project scope"
+)]
 pub async fn vfs_export_verified(
+    window: tauri::Window,
     container_path: String,
     root: String,
     destination: std::path::PathBuf,
     operation_id: String,
     stream: Option<String>,
     progress: tauri::ipc::Channel<crate::common::vfs::export::ExportStatus>,
-) -> Result<crate::common::vfs::export::ExportStatus, String> {
-    if !destination.is_absolute() {
-        return Err("Expected absolute export parent".into());
-    }
-    let flag = super::export::register_vfs_export(&operation_id)?;
+    project: Option<export_audit::Scope>,
+) -> Result<export_audit::Confirmed, export_audit::Failure> {
+    let flag =
+        super::export::register_vfs_export(&operation_id).map_err(export_audit::Failure::Plain)?;
+    let label = window.label().to_owned();
+    let attempt = export_audit::Attempt {
+        id: operation_id.clone(),
+        container: container_path,
+        root,
+        parent: destination,
+        stream,
+        started: chrono::Utc::now().to_rfc3339(),
+    };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let handle = get_or_open_vfs(&container_path)?;
-        let image: &dyn VirtualFileSystem = match &handle.inner {
-            PooledVfsKind::Ewf(v) => v,
-            PooledVfsKind::Raw(v) => v,
-        };
-        crate::common::vfs::export::export_ntfs_selection(
-            image,
-            &root,
-            &destination,
-            Some(&container_path),
-            stream.as_deref(),
-            || flag.load(std::sync::atomic::Ordering::Relaxed),
-            |status| {
-                let _ = progress.send(status.clone());
-            },
-        )
+        attempt.run(&label, project, |job, staged| {
+            if !job.parent.is_absolute() {
+                return Err("Expected absolute export parent".into());
+            }
+            let handle = get_or_open_vfs(&job.container)?;
+            let image: &dyn VirtualFileSystem = match &handle.inner {
+                PooledVfsKind::Ewf(v) => v,
+                PooledVfsKind::Raw(v) => v,
+            };
+            crate::common::vfs::export::export_ntfs_selection(
+                image,
+                &job.root,
+                &job.parent,
+                Some(&job.container),
+                job.stream.as_deref(),
+                || flag.load(std::sync::atomic::Ordering::Relaxed),
+                |status| {
+                    staged.get_or_insert_with(|| status.directory.clone());
+                    let _ = progress.send(status.clone());
+                },
+            )
+        })
     })
     .await;
     super::export::finish_vfs_export(&operation_id);
-    result.map_err(|e| format!("Export task failed: {e}"))?
+    result.map_err(|e| export_audit::Failure::Plain(format!("Export task failed: {e}")))?
 }
 
 #[tauri::command]

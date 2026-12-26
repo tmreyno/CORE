@@ -766,11 +766,20 @@ fn evidence_item_from_project_db(
     let capacity = format_signed_byte_count(file.total_size, "evidence total size");
     let mut acquisition_hashes = Vec::new();
     let mut verification_hashes = Vec::new();
+    let mut undated_cached_hashes = 0;
+    let mut conflicting_hashes = 0;
     for hash in hashes {
         let mut record = hash_record_from_project_db(&file.filename, hash)?;
+        if record.computed_at.is_none() {
+            undated_cached_hashes += 1;
+        }
         record.verified = match results.get(&hash.id).map(String::as_str) {
             Some("match") => Some(true),
             Some("mismatch") => Some(false),
+            Some("conflict") => {
+                conflicting_hashes += 1;
+                None
+            }
             _ => None,
         };
         if matches!(
@@ -783,11 +792,21 @@ fn evidence_item_from_project_db(
         }
     }
 
-    let notes = if artifact_count > 0 {
-        Some(format!("{artifact_count} normalized artifact(s) extracted"))
-    } else {
-        None
-    };
+    let mut notes = Vec::new();
+    if artifact_count > 0 {
+        notes.push(format!("{artifact_count} normalized artifact(s) extracted"));
+    }
+    if conflicting_hashes > 0 {
+        notes.push(format!(
+            "Conflicting comparison results at the latest verification time for {conflicting_hashes} hash(es)"
+        ));
+    }
+    if undated_cached_hashes > 0 {
+        notes.push(format!(
+            "{undated_cached_hashes} legacy cached hash(es) have no confirmed computation time"
+        ));
+    }
+    let notes = (!notes.is_empty()).then(|| notes.join(". "));
 
     Ok(EvidenceItem {
         evidence_id: file.id.clone(),
@@ -827,11 +846,10 @@ fn hash_record_from_project_db(item: &str, hash: &DbProjectHash) -> rusqlite::Re
         .map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
         })?;
-    let computed_at = parse_project_datetime(Some(&hash.computed_at)).ok_or_else(|| {
-        rusqlite::Error::InvalidParameterName(
-            "Hash timestamp requires an explicit UTC offset".into(),
-        )
-    })?;
+    // Legacy cache imports used the epoch for undated references. Preserve the
+    // digest and its attribution without asserting a computation at that time.
+    let computed_at = DbProjectHash::report_time(&hash.computed_at, hash.source == "cached")?
+        .map(|at| at.to_utc());
     Ok(HashRecord {
         item: hash
             .segment_name
@@ -839,7 +857,7 @@ fn hash_record_from_project_db(item: &str, hash: &DbProjectHash) -> rusqlite::Re
             .unwrap_or_else(|| item.to_string()),
         algorithm: parse_hash_algorithm(&hash.algorithm)?,
         value: hash.hash_value.clone(),
-        computed_at: Some(computed_at),
+        computed_at,
         verified: None,
         source_id: Some(
             hash.source_id
@@ -1127,14 +1145,6 @@ fn evidence_type_from_container(container_type: &str) -> EvidenceType {
         "ufed" | "ufdx" | "ufd" | "ufdr" => EvidenceType::MobilePhone,
         _ => EvidenceType::Other,
     }
-}
-
-fn parse_project_datetime(value: Option<&str>) -> Option<chrono::DateTime<chrono::Utc>> {
-    value.and_then(|value| {
-        chrono::DateTime::parse_from_rfc3339(value)
-            .ok()
-            .map(|dt| dt.with_timezone(&chrono::Utc))
-    })
 }
 
 /// Parse hash algorithm string to enum
@@ -1863,6 +1873,28 @@ mod tests {
             Some("3 normalized artifact(s) extracted")
         );
         assert_eq!(item.image_info.as_ref().unwrap().segments, Some(2));
+
+        let conflicts = [(hashes[0].id.clone(), "conflict".to_owned())]
+            .into_iter()
+            .collect();
+        let item = evidence_item_from_project_db(&file, &hashes, 0, &conflicts).unwrap();
+        assert!(item
+            .notes
+            .unwrap()
+            .contains("Conflicting comparison results"));
+        assert!(item.verification_hashes[0].verified.is_none());
+
+        let mut legacy = hashes;
+        legacy[0].source = "cached".into();
+        legacy[0].computed_at = "1970-01-01T00:00:00.000Z".into();
+        let item = evidence_item_from_project_db(&file, &legacy, 3, &Default::default()).unwrap();
+        assert!(item
+            .notes
+            .unwrap()
+            .contains("no confirmed computation time"));
+        assert_eq!(item.verification_hashes[0].value, "abcdef123456");
+        assert_eq!(item.verification_hashes[0].computed_at, None);
+        assert_eq!(item.verification_hashes[0].verified, None);
     }
 
     #[test]
@@ -1917,6 +1949,22 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some("/docs/a.txt")
         );
+        let mut epoch = hash;
+        epoch.computed_at = "1970-01-01T00:00:00.000Z".into();
+        let original = hash_record_from_project_db("disk.E01", &epoch).unwrap();
+        assert_eq!(original.computed_at.unwrap().timestamp(), 0);
+        epoch.source = "cached".into();
+        let legacy = hash_record_from_project_db("disk.E01", &epoch).unwrap();
+        assert_eq!(legacy.computed_at, None);
+        assert_eq!(legacy.source_id, original.source_id);
+        assert_eq!(legacy.source_ref, original.source_ref);
+        epoch.computed_at = "2026-02-16 10:01:00".into();
+        assert!(hash_record_from_project_db("disk.E01", &epoch)
+            .unwrap()
+            .computed_at
+            .is_none());
+        epoch.source = "computed".into();
+        assert!(hash_record_from_project_db("disk.E01", &epoch).is_err());
     }
 
     #[test]

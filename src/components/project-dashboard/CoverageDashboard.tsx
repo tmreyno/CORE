@@ -6,6 +6,7 @@ import type { SearchIndexTask } from "../search/IndexControls";
 import { IndexControls, indexingLabel } from "../search/IndexControls";
 import { coverageLabel } from "../search/EvidenceCoverage";
 import { formatBytes } from "../../utils";
+import "./CoverageDashboard.css";
 
 export interface CoverageProps {
   files: DiscoveredFile[];
@@ -85,8 +86,8 @@ export function CoverageDashboard(props: CoverageProps) {
   const count = (n: number) => (hasIndex() ? n.toLocaleString() : "—");
   const [limit, setLimit] = createSignal(10);
   return (
-    <section class="space-y-3 text-sm" aria-label="Evidence coverage">
-      <div class="grid gap-2 grid-cols-2 lg:grid-cols-4">
+    <section class="coverage-dashboard space-y-3 text-sm" aria-label="Evidence coverage">
+      <div class="coverage-totals grid gap-2">
         <For
           each={
             [
@@ -121,15 +122,14 @@ export function CoverageDashboard(props: CoverageProps) {
         >
           <span class="break-words">
             {index.indexing()
-              ? indexingLabel(index.indexProgress())
+              ? (index.paused() ? "Paused · " : "") + indexingLabel(index.indexProgress())
               : index.opening()
                 ? "Opening index…"
                 : index.indexError()}
           </span>
-          <Show when={index.stats()?.checkpointFiles && !index.indexing()}>
+          <Show when={index.stats()?.checkpointFiles && (!index.indexing() || !index.indexProgress()?.resumed)}>
             <span>
-              {index.stats()?.checkpointFiles?.toLocaleString()} saved
-              extractions pending validation
+              {index.stats()?.checkpointFiles?.toLocaleString()} saved extractions pending validation
             </span>
           </Show>
           <IndexControls index={index} />

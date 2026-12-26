@@ -266,7 +266,18 @@ export type HashHistoryEntry = {
   algorithm: string;
   hash: string;
   timestamp: Date;
-  source: "computed" | "stored" | "verified";
+  source: "computed" | "stored" | "verified" | "unknown";
+  /** A project record is historical, even if the stored result was a match. */
+  recorded?: {
+    computed_at: string;
+    /** False when a legacy value is a possible placeholder or no time was recorded. */
+    timestamp_recorded?: boolean;
+    verification?: {
+      result: "match" | "mismatch";
+      verified_against: string;
+      verified_at: string;
+    };
+  };
   verified?: boolean;
   verified_against?: string;
   comparison_source?: "stored" | "history";

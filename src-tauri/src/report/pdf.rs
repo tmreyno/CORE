@@ -318,6 +318,17 @@ impl PdfGenerator {
 
         doc.push(layout);
 
+        if let Some(text) = super::details::case_description(report) {
+            doc.push(FindingStart(12));
+            doc.push(
+                Paragraph::new("Case Description")
+                    .styled(style::Style::new().bold().with_font_size(10)),
+            );
+            for line in text.lines() {
+                doc.push(wrappable(line, 46).styled(style::Style::new().with_font_size(10)));
+            }
+        }
+
         // Examiner info
         doc.push(Break::new(0.5));
         doc.push(Paragraph::new("Examiner").styled(style::Style::new().bold().with_font_size(12)));
@@ -383,16 +394,10 @@ impl PdfGenerator {
 
     pub(super) fn push_fact(doc: &mut Document, fact: super::details::Fact) {
         doc.push(FindingStart(14));
-        doc.push(
-            Paragraph::new(wrap_long_tokens(&fact.title, 56))
-                .styled(style::Style::new().bold().with_font_size(9)),
-        );
+        doc.push(wrappable(&fact.title, 52).styled(style::Style::new().bold().with_font_size(9)));
         for line in fact.lines {
             for part in line.lines() {
-                doc.push(
-                    Paragraph::new(wrap_long_tokens(part, 68))
-                        .styled(style::Style::new().with_font_size(9)),
-                );
+                doc.push(wrappable(part, 52).styled(style::Style::new().with_font_size(9)));
             }
         }
         doc.push(Break::new(0.4));
@@ -458,7 +463,7 @@ impl PdfGenerator {
                 table
                     .row()
                     .element(Paragraph::new(&item.item_number))
-                    .element(Paragraph::new(wrap_long_tokens(&item.description, 27)))
+                    .element(wrappable(&item.description, 12))
                     .element(Paragraph::new(device_type))
                     .element(Paragraph::new(item.serial_number.as_deref().unwrap_or("-")))
                     .element(Paragraph::new(&item.condition))
@@ -502,17 +507,30 @@ impl PdfGenerator {
         doc: &mut Document,
         report: &ForensicReport,
     ) -> ReportResult<()> {
-        doc.push(FindingStart(38));
+        // A short record with one path and a source ID needs more than
+        // the title and description. Keep that provenance with the finding
+        // when possible, while allowing a long narrative to flow normally.
+        let reserve = |finding: &Finding| {
+            24 + if finding.related_files.is_empty() {
+                0
+            } else {
+                14
+            } + if finding.supporting_evidence.is_empty() {
+                0
+            } else {
+                10
+            }
+        };
+        doc.push(FindingStart(
+            14 + report.findings.first().map_or(24, reserve),
+        ));
         self.add_section_header(doc, "Findings");
 
         for finding in &report.findings {
-            doc.push(FindingStart(24));
+            doc.push(FindingStart(reserve(finding)));
             // Finding header
             let header = format!("{}: {}", finding.finding_id, finding.title);
-            doc.push(
-                Paragraph::new(wrap_long_tokens(&header, 46))
-                    .styled(style::Style::new().bold().with_font_size(11)),
-            );
+            doc.push(wrappable(&header, 44).styled(style::Style::new().bold().with_font_size(11)));
 
             // Severity and category
             let meta = format!(
@@ -535,6 +553,7 @@ impl PdfGenerator {
                 );
             }
             if !finding.related_files.is_empty() {
+                doc.push(FindingStart(11));
                 doc.push(Break::new(0.25));
                 doc.push(
                     Paragraph::new("Related Files:")
@@ -552,6 +571,7 @@ impl PdfGenerator {
             }
 
             if !finding.supporting_evidence.is_empty() {
+                doc.push(FindingStart(11));
                 doc.push(Break::new(0.25));
                 doc.push(
                     Paragraph::new("Supporting Evidence:")
@@ -559,7 +579,7 @@ impl PdfGenerator {
                 );
                 for evidence in &finding.supporting_evidence {
                     doc.push(
-                        Paragraph::new(format!("  • {}", wrap_long_tokens(evidence, 54)))
+                        wrappable(&format!("  • {evidence}"), 52)
                             .styled(style::Style::new().with_font_size(9)),
                     );
                 }
@@ -735,7 +755,7 @@ impl PdfGenerator {
     }
 
     fn info_row(&self, label: &str, value: &str) -> Paragraph {
-        Paragraph::new(format!("{} {}", label, value))
+        wrappable(&format!("{label} {value}"), 40)
     }
 
     fn push_rich_text(&self, doc: &mut Document, text: &str, font_size: u8) {
@@ -743,14 +763,14 @@ impl PdfGenerator {
             match block {
                 TextBlock::Paragraph(paragraph) => {
                     doc.push(
-                        Paragraph::new(wrap_long_tokens(&paragraph, 68))
+                        wrappable(&paragraph, 46)
                             .styled(style::Style::new().with_font_size(font_size)),
                     );
                 }
                 TextBlock::BulletList(items) => {
                     for item in items {
                         doc.push(
-                            Paragraph::new(format!("  • {}", wrap_long_tokens(&item, 46)))
+                            wrappable(&format!("  • {item}"), 46)
                                 .styled(style::Style::new().with_font_size(font_size)),
                         );
                     }
@@ -779,24 +799,29 @@ fn evidence_path_lines(mut path: &str) -> Vec<&str> {
     lines
 }
 
-// genpdf wraps at spaces. Give uninterrupted identifiers and paths in
-// narrow columns a break point, without modifying the underlying report.
-pub(super) fn wrap_long_tokens(text: &str, limit: usize) -> String {
-    let mut out = String::with_capacity(text.len());
+// genpdf treats consecutive styled strings as separate wrapping opportunities.
+// Push contiguous fragments, never literal separators. An identifier that fits
+// on the current line must be printed byte-for-byte, even in a narrow column.
+pub(super) fn wrappable(text: &str, limit: usize) -> Paragraph {
+    let mut paragraph = Paragraph::default();
+    let mut start = 0;
     let mut run = 0;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
+    for (index, ch) in text.char_indices() {
+        if ch == ' ' {
             run = 0;
         } else {
             if run == limit {
-                out.push(' ');
+                paragraph.push(&text[start..index]);
+                start = index;
                 run = 0;
             }
             run += 1;
         }
-        out.push(ch);
     }
-    out
+    if start < text.len() {
+        paragraph.push(&text[start..]);
+    }
+    paragraph
 }
 
 impl Default for PdfGenerator {
@@ -885,6 +910,22 @@ mod tests {
                 .unwrap();
             assert!(page.contains(&format!("Lead{n:03}")));
         }
+    }
+
+    #[test]
+    fn bookmark_ids_and_long_tokens_do_not_gain_spaces() {
+        let mut report = sample_report();
+        let id = "finding-bm-12345678-9012-4321-8456-123456789abc";
+        let digest = "ab".repeat(32);
+        report
+            .findings
+            .push(Finding::new(id, "Sample.jpg", &digest));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identifiers.pdf");
+        PdfGenerator::new().generate(&report, &path).unwrap();
+        let text = pdf_extract::extract_text(&path).unwrap();
+        assert!(text.contains(id), "{text}");
+        assert!(text.contains(&digest), "{text}");
     }
 
     #[test]

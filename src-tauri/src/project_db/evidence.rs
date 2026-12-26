@@ -161,11 +161,47 @@ impl ProjectDatabase {
     // Hash Operations
     // ========================================================================
 
+    /// A failed background result must never create or alter its evidence row.
+    pub(super) fn save_evidence_result(
+        &self,
+        file: Option<&DbEvidenceFile>,
+        save: impl FnOnce(&Connection) -> SqlResult<()>,
+    ) -> SqlResult<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        if let Some(file) = file {
+            Self::write_evidence_file(&tx, file)?;
+            // An upsert by path preserves the original ID on conflict.
+            let id: String = tx.query_row(
+                "SELECT id FROM evidence_files WHERE path=?1",
+                [&file.path],
+                |r| r.get(0),
+            )?;
+            if id != file.id {
+                return Err(evidence_validation_error(
+                    "Conflicting ID for existing evidence path".into(),
+                ));
+            }
+        }
+        save(&tx)?;
+        tx.commit()
+    }
+
+    pub(crate) fn save_source_hash(
+        &self,
+        file: Option<&DbEvidenceFile>,
+        hash: &DbProjectHash,
+    ) -> SqlResult<()> {
+        self.save_evidence_result(file, |conn| Self::write_hash(conn, hash))
+    }
+
     /// Insert a hash record (immutable — no updates)
     pub fn insert_hash(&self, hash: &DbProjectHash) -> SqlResult<()> {
-        validate_hash_record(hash)?;
+        Self::write_hash(&self.conn.lock(), hash)
+    }
 
-        let conn = self.conn.lock();
+    fn write_hash(conn: &Connection, hash: &DbProjectHash) -> SqlResult<()> {
+        validate_hash_record(hash)?;
         conn.execute(
             "INSERT INTO hashes (id, file_id, source_id, source_ref_json, algorithm, hash_value, computed_at, segment_index, segment_name, source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -214,7 +250,13 @@ impl ProjectDatabase {
     /// Summarize hashes by algorithm.
     pub fn summarize_hashes_by_algorithm(&self) -> SqlResult<Vec<DbHashAlgorithmSummary>> {
         let conn = self.conn.lock();
-        let latest = latest_by_instant(&conn, "SELECT algorithm, computed_at FROM hashes")?;
+        // Older project migrations wrote missing reference dates as the JS
+        // epoch. Keep those rows intact and counted, without promoting that
+        // ambiguous cached value to a calculation date in the report.
+        let latest = latest_by_instant(
+            &conn,
+            "SELECT algorithm, computed_at, source='cached' FROM hashes",
+        )?;
         let mut stmt = conn.prepare(
             "SELECT algorithm,
                     COUNT(*) AS count,
@@ -425,7 +467,7 @@ impl ProjectDatabase {
     /// Summarize hash verification results by status.
     pub fn summarize_verifications_by_result(&self) -> SqlResult<Vec<DbVerificationResultSummary>> {
         let conn = self.conn.lock();
-        let latest = latest_by_instant(&conn, "SELECT result, verified_at FROM verifications")?;
+        let latest = latest_by_instant(&conn, "SELECT result, verified_at, 0 FROM verifications")?;
         let mut stmt = conn.prepare(
             "SELECT result,
                     COUNT(*) AS count,
@@ -447,6 +489,22 @@ impl ProjectDatabase {
     }
 }
 
+impl DbProjectHash {
+    /// Old caches may lack an explicit offset or contain the JavaScript
+    /// epoch placeholder. Neither establishes when a digest was computed.
+    pub(crate) fn report_time(
+        raw: &str,
+        cached: bool,
+    ) -> SqlResult<Option<chrono::DateTime<chrono::FixedOffset>>> {
+        let at = chrono::DateTime::parse_from_rfc3339(raw);
+        if cached && (raw == "1970-01-01T00:00:00.000Z" || at.is_err()) {
+            return Ok(None);
+        }
+        at.map(Some)
+            .map_err(|_| hash_validation_error("Ambiguous report timestamp".into()))
+    }
+}
+
 /// Preserve the original timestamp spelling in the appendix. SQLite text
 /// ordering misorders offsets, and Julian days lose submillisecond precision.
 fn latest_by_instant(conn: &Connection, sql: &str) -> SqlResult<HashMap<String, String>> {
@@ -456,8 +514,9 @@ fn latest_by_instant(conn: &Connection, sql: &str) -> SqlResult<HashMap<String, 
     while let Some(row) = rows.next()? {
         let group: String = row.get(0)?;
         let raw: String = row.get(1)?;
-        let time = chrono::DateTime::parse_from_rfc3339(&raw)
-            .map_err(|_| hash_validation_error("Ambiguous report timestamp".into()))?;
+        let Some(time) = DbProjectHash::report_time(&raw, row.get(2)?)? else {
+            continue;
+        };
         let current = latest.entry(group).or_insert_with(|| (time, raw.clone()));
         if time > current.0 {
             *current = (time, raw);

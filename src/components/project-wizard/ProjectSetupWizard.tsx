@@ -85,6 +85,7 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
               <SelectFolderStep
                 error={state.error}
                 onBrowse={state.browseProjectRoot}
+                onUseFolder={state.useProjectRoot}
                 onCreateFromTemplate={(name, examiner) =>
                   state.browseAndCreateTemplate(name, examiner)
                 }
@@ -126,7 +127,7 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
                 caseDocsChips={state.caseDocsChips}
                 suggestedCaseDocs={state.suggestedCaseDocs}
                 browseCaseDocs={state.browseCaseDocs}
-                setDiscoveredCaseDocCount={state.setDiscoveredCaseDocCount}
+                discoverCaseDocuments={state.discoverCaseDocuments}
                 loadStoredHashes={state.loadStoredHashes}
                 setLoadStoredHashes={state.setLoadStoredHashes}
                 onProfileChange={(profileId) => {
@@ -148,9 +149,12 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
           {/* Footer */}
           <Show when={state.step() === 1}>
             <div class="px-4 py-2 text-xs break-all border-t border-border max-h-36 overflow-auto" aria-live="polite">
+              <Show when={state.error()}><p class="error-text" role="alert">{state.error()}</p></Show>
               <button class="text-accent mr-3" disabled={state.scanning()} onClick={state.useRecommendedFolders}>Use recommended folders</button>
               <strong>
-                {state.evidenceCount()} evidence source{state.evidenceCount() === 1 ? "" : "s"}
+                <Show when={state.needsEvidenceScan()} fallback={<>{state.evidenceCount()} evidence source{state.evidenceCount() === 1 ? "" : "s"}</>}>
+                  {state.scanning() ? "Checking evidence…" : "Evidence folder awaiting scan"}
+                </Show>
                 <Show when={!isAcquireEdition()}>
                   {" · "}{state.databaseCount()} database{state.databaseCount() === 1 ? "" : "s"}
                 </Show>
@@ -173,6 +177,7 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
             onBack={() => state.setStep(-1)}
             step={state.step}
             scanning={state.scanning}
+            needsEvidenceScan={state.needsEvidenceScan}
             onClose={props.onClose}
             handleSkip={state.handleSkip}
             handleContinue={state.handleContinue}

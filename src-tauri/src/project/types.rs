@@ -297,6 +297,14 @@ pub struct ProjectHashHistory {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectFileHash {
+    /// Distinguishes real source times from legacy epoch placeholders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_recorded: Option<bool>,
+    /// Legacy records did not distinguish embedded references from calculations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_source: Option<String>,
     pub algorithm: String,
     pub hash_value: String,
     pub computed_at: String,

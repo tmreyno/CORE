@@ -989,6 +989,10 @@ function buildAnnotationAppendix(evidence: ProjectDbReportEvidence): string {
 
   lines.push("### Offset and Review Annotations");
   lines.push("");
+  if (annotations.slice(0, 250).some(row => row.annotationType === "hex-embedded-signature")) {
+    lines.push("An embedded signature marks a byte pattern. Its confidence describes the pattern match. Confirm the file structure separately before identifying an embedded file.");
+    lines.push("");
+  }
   lines.push(
     "| Source | Type | Range | Label | Finding | Created By | Created At |",
   );

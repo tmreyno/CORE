@@ -1,10 +1,131 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
+import { save } from "@tauri-apps/plugin-dialog";
+import { mockInvoke } from "../../__tests__/setup";
+import { readWorkspace, type SearchResume } from "../../hooks/project/reviewWorkspace";
 import { pageTerm } from "./RecognizedPages";
 import { SearchPanel } from "./SearchPanelComponent";
 import { SearchResultItem } from "./SearchResultItem";
 import type { SearchPanelProps } from "./types";
+
+it("persists an explicit save with its exact scope after a profile change and isolates other cases", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const changed = vi.fn();
+  const query = '  "Pattern" AND sensitive  ';
+  const filters = {
+    containerPath: "/case/A.E01", source: "evidence" as const, fileTypes: ["txt", "csv"],
+    matchMode: "wholeWord" as const, caseSensitive: true, contentOnly: true, includeDirs: false,
+    sizeRange: { min: 10, max: 16384 }, searchContent: true, includeHidden: true, useRegex: false,
+  };
+  let capture!: () => SearchResume;
+  const mount = (key: string, resume: SearchResume) => render(() =>
+    <SearchPanel isOpen projectKey={key} resumeSearch={resume} sources={[filters.containerPath]}
+      registerSearch={get => { capture = get; }} onSearchChange={changed}
+      onClose={vi.fn()} onSearch={vi.fn().mockResolvedValue([])} onSelectResult={vi.fn()} />, host);
+  const menu = () => host.querySelector<HTMLSelectElement>("select[aria-label='Saved searches']");
+  let dispose = mount("project-one", { query, filters, expanded: false, scroll: 0 });
+  try {
+    expect(capture().saved?.items).toHaveLength(0);
+    Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Save search")!.click();
+    expect(changed).toHaveBeenCalledWith("saved");
+    expect(menu()?.options).toHaveLength(2);
+    const snapshot = { ...capture(), query: "later", filters: {} };
+    const ui = JSON.parse(JSON.stringify({ review_workspace: { version: 1, search: snapshot } }));
+    const resume = readWorkspace(ui)!.search!;
+    expect(resume.saved?.items).toEqual([expect.objectContaining({ query, filters })]);
+    dispose();
+    localStorage.removeItem("core-search-project-one");
+    dispose = mount("project-one", resume);
+    const select = menu()!;
+    select.selectedIndex = 1;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(capture()).toMatchObject({ query, filters });
+    dispose();
+    dispose = mount("project-two", resume);
+    expect(menu()).toBeNull();
+    expect(capture().query).toBe("");
+    expect(capture().saved).toEqual({ projectId: "project-two", items: [] });
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("core-search-project-one");
+    localStorage.removeItem("core-search-project-two");
+  }
+});
+
+it("uses only case-scoped legacy searches when the portable list is absent", () => {
+  const host = document.createElement("div");
+  const item = { id: "legacy", name: "Subject", query: "subject", filters: { source: "records" }, createdAt: new Date() };
+  const key = "core-search-legacy";
+  localStorage.setItem(key, JSON.stringify({ saved: [item] }));
+  let capture!: () => SearchResume;
+  const mount = (saved?: SearchResume["saved"]) => render(() =>
+    <SearchPanel isOpen projectKey="legacy" resumeSearch={{query:"",filters:{},expanded:false,scroll:0,saved}}
+      registerSearch={get => { capture = get; }} onClose={vi.fn()} onSearch={vi.fn()} onSelectResult={vi.fn()} />, host);
+  let dispose = mount();
+  try {
+    expect(capture().saved).toEqual({ projectId: "legacy", items: [item] });
+    dispose();
+    dispose = mount({ projectId: "legacy", items: [] });
+    expect(capture().saved?.items).toHaveLength(0);
+  } finally { dispose(); localStorage.removeItem(key); }
+});
+
+it("logs only confirmed search exports and distinct failures in the owning session", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const record = vi.fn();
+  const [session, changeSession] = createSignal("session-A");
+  const path = "/exports/test.jsonl";
+  const sha256 = "3".repeat(64);
+  const containerPath = "/image.E01";
+  const run: SearchPanelProps["onSearch"] = async (query, _filters, _warn, page) => {
+    page?.report({ totalHits: 3, count: 1, options: { query, containerPath }, snapshot: "snapshot-1" });
+    return [{ id: "one", name: "one", path: "/one", size: 1, isDir: false, score: 1 }];
+  };
+  const dispose = render(() => <SearchPanel isOpen initialQuery="term" projectKey="export-owner"
+    sessionId={session()} onExportActivity={record} onClose={vi.fn()} onSelectResult={vi.fn()} onSearch={run}/>, host);
+  const button = () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Export all evidence hits")!;
+  try {
+    await vi.waitFor(() => expect(button()).toBeDefined());
+    vi.mocked(save).mockResolvedValueOnce(null);
+    button().click();
+    await vi.waitFor(() => expect(button()?.disabled).toBe(false));
+    expect(record).not.toHaveBeenCalled();
+    vi.mocked(save).mockResolvedValue(path);
+    mockInvoke.mockResolvedValueOnce({ path, sha256, totalHits: 3 });
+    button().click();
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1));
+    expect(record).toHaveBeenLastCalledWith("export", "search_export", expect.any(String), containerPath, {
+      status: "completed", totalHits: 3, sha256, outputPath: path, containerPath, query: "term",
+      snapshot: "snapshot-1", projectId: "export-owner", sessionId: "session-A",
+    });
+    mockInvoke.mockResolvedValueOnce({ path, sha256, totalHits: 2 });
+    button().click();
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(2));
+    expect(record.mock.calls[1][4]).toMatchObject({ status: "failed", expectedHits: 3 });
+    expect(record.mock.calls[1][4]).not.toHaveProperty("sha256");
+    mockInvoke.mockRejectedValueOnce(new Error("write failed"));
+    button().click();
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(3));
+    expect(record.mock.calls[2][4]).toMatchObject({ status: "failed", error: "Error: write failed" });
+    mockInvoke.mockImplementationOnce(async () => {
+      changeSession("session-B");
+      return { path, sha256, totalHits: 3 };
+    });
+    button().click();
+    await vi.waitFor(() => expect(button()?.disabled).toBe(false));
+    expect(mockInvoke).toHaveBeenCalledTimes(4);
+    expect(record).toHaveBeenCalledTimes(3);
+  } finally {
+    dispose();
+    host.remove();
+    vi.mocked(save).mockReset();
+    localStorage.removeItem("core-search-export-owner");
+  }
+});
 
 it("keeps bookmark text literal while displaying full-text search highlights", () => {
   const host = document.createElement("div");

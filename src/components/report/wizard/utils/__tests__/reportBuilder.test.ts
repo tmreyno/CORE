@@ -5,6 +5,7 @@
 // =============================================================================
 
 import { describe, it, expect, vi } from "vitest";
+import { getPreference } from "../../../../preferences";
 import { nativeReport } from "../nativeReport";
 import { reportAlgorithm } from "../reportHash";
 import { reportTimeline } from "../reportTimeline";
@@ -490,6 +491,60 @@ describe("evidence, comparison and custody attribution", () => {
   const params = () => makeMinimalParams({
     groupedEvidence: () => groups, selectedEvidence: () => selected,
     fileHashMap: new Map([[path, digest]]), fileInfoMap: new Map([[path, info]]),
+  });
+
+  it("keeps the case qualification and both EWF references while verification is pending", () => {
+    const input = params();
+    input.caseInfo = () => ({ case_number: "CASE-001", description: "Pending review.\nNo handoff asserted." });
+    input.fileHashMap.clear();
+    input.fileStatusMap = new Map([[path, { status: "hashing" }]]);
+    input.fileInfoMap.set(path, { e01: { ...info.e01, stored_hashes: [
+      { algorithm: "MD5", hash: "e".repeat(32), verified: true, timestamp: computedAt },
+      { algorithm: "SHA-1", hash: "f".repeat(40), verified: false },
+    ] } } as ContainerInfo);
+    const report = buildForensicReport(input);
+    validateReport(report, selected);
+    const wire = JSON.parse(JSON.stringify(nativeReport(report)));
+    expect(wire.case_info.description).toBe(input.caseInfo().description);
+    expect(wire.executive_summary).toBeUndefined();
+    expect(wire.hash_records).toEqual([]);
+    expect(wire.chain_of_custody).toEqual([]);
+    expect(wire.evidence_items[0].verification_hashes).toEqual([]);
+    expect(wire.evidence_items[0].notes).toContain("No computed hash available");
+    const refs = wire.evidence_items[0].acquisition_hashes;
+    expect(refs).toMatchObject([
+      { algorithm: "MD5", value: "e".repeat(32) },
+      { algorithm: "SHA1", value: "f".repeat(40) },
+    ]);
+    for (const ref of refs) {
+      expect(ref).toMatchObject({ item: path, source_id: "EV002", source_ref: { evidence_id: "EV002" } });
+      expect(ref).not.toHaveProperty("verified");
+      expect(ref).not.toHaveProperty("computed_at");
+    }
+    vi.mocked(getPreference).mockReturnValueOnce(false);
+    expect(buildForensicReport(input).evidence_items[0].acquisition_hashes).toEqual([]);
+    input.unavailable = [files[3].path];
+    expect(buildForensicReport(input).evidence_items[0].acquisition_hashes).toEqual([]);
+  });
+
+  it("deduplicates identical stored comparisons and flags conflicting or malformed headers", () => {
+    const input = params();
+    input.fileInfoMap.set(path, { e01: { ...info.e01, stored_hashes: [
+      { algorithm: "SHA256", hash: digest.verifiedAgainst.toUpperCase() },
+      { algorithm: "SHA256", hash: "c".repeat(64) },
+      { algorithm: "MD5", hash: "truncated" },
+    ] } } as ContainerInfo);
+    const item = buildForensicReport(input).evidence_items[0];
+    expect(item.acquisition_hashes.map(h => h.value)).toEqual([digest.verifiedAgainst, "c".repeat(64)]);
+    expect(item.verification_hashes).toMatchObject([{ value: digest.hash, verified: false }]);
+    expect(item.notes).toContain("Conflicting stored references");
+    expect(item.notes).toContain("Invalid or unsupported EWF hash references omitted: 1");
+    input.fileStatusMap = new Map([[path, { status: "error", error: "Hash mismatch" }]]);
+    const mismatch = buildForensicReport(input).evidence_items[0];
+    expect(mismatch.acquisition_hashes).toEqual(item.acquisition_hashes);
+    expect(mismatch.notes).toContain("Conflicting stored references");
+    input.fileStatusMap = new Map([[path, { status: "error", error: "Read failed" }]]);
+    expect(buildForensicReport(input).evidence_items[0].acquisition_hashes).toEqual([]);
   });
 
   it("binds a second-segment finding and event to the selected source, preserving IDs and instants", () => {

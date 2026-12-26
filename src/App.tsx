@@ -37,7 +37,7 @@ import { useWorkspaceProfiles } from "./hooks/useWorkspaceProfiles";
 import type { DiscoveredFile } from "./types";
 import type { ViewerMetadata } from "./types/viewerMetadata";
 import { ViewerContext,ViewerMemory } from "./components/investigation/viewerMemory";
-import { FileReview,Resume,Timeline,timelineEntry,restoreFiles,fileKey,layouts,layoutDefaults,verdicts,eventGroup,type ReviewFile,type Layout,type SavedLayout,type Verdict } from "./components/investigation/Workspace";
+import { FileReview,Resume,Timeline,timelineEntry,restoreFiles,fileKey,layouts,layoutDefaults,ReviewDecision,eventGroup,type ReviewFile,type Layout,type SavedLayout,type Verdict } from "./components/investigation/Workspace";
 import { entryTarget,resolveEntry } from "./components/bookmarks/entryTarget";
 import { BookmarkEditDialog } from "./components/bookmarks/BookmarkEditDialog";
 import type { SelectedEntry } from "./components/EvidenceTree";
@@ -212,6 +212,7 @@ function App() {
   const [layout,setLayout]=createSignal<Layout>();
   const [presets,setPresets]=createSignal<Partial<Record<Layout,SavedLayout>>>({});
   let captureSearch: (()=>SearchResume) | undefined;
+  let searchOwner: string | undefined;
   const availability = useEvidenceAvailability(caseIdentity, fileManager.discoveredFiles, fileManager.scanningEvidence);
   createEffect(on(caseIdentity, () => {
     setReportsVisible(false);
@@ -889,7 +890,7 @@ function App() {
       version:1, center:reportsVisible() ? "reports" : overview() ? "dashboard" : "viewer", panelMode:leftPanelMode(),findingsTab:bookmarkNotesTab(),
       findingsFilter:findingsFilter(), pendingOnly:pendingOnly(),
       modes:[...modes],positions:[...textPositions].slice(-100),
-      search:captureSearch?.() ?? restoredWorkspace()?.search, lastResult:lastResult(),
+      search:(searchOwner === caseIdentity() ? captureSearch?.() : undefined) ?? restoredWorkspace()?.search, lastResult:lastResult(),
       reviewedSources:[...reviewedSources()],
       viewerPositions:viewerMemory.snapshot(),fileReviews:[...records().values()],
       layout:layout(),presets:presets(),timeline:activityView()!=="History",
@@ -1039,7 +1040,14 @@ function App() {
 
       finishProjectCloseModal();
       if (reason === "close-project" && isFullEdition()) {
-        setShowWelcomeModal(true);
+        // Home already lists recent projects and supports opening by path.
+        // A second, delayed welcome overlay can swallow the first selection.
+        batch(() => {
+          setShowWelcomeModal(false);
+          setLeftPanelTab("dashboard");
+          setOverview(false);
+          setReportsVisible(false);
+        });
       }
       return true;
     } catch (err) {
@@ -1848,8 +1856,10 @@ function App() {
         onResetToDefaults={preferences.resetToDefaults}
         searchIndex={searchIndex}
         resumeSearch={restoredWorkspace()?.search}
-        registerSearch={getter => { captureSearch = getter; }}
-        onSearchChange={() => {setLastResult(""); reviewChanged();}}
+        registerSearch={getter => { searchOwner = caseIdentity(); captureSearch = getter; }}
+        onSearchChange={reason => { if (reason !== "saved") setLastResult(""); reviewChanged(); }}
+        searchSessionId={projectManager.currentSessionId()}
+        onSearchExport={(...args) => { projectManager.logActivity(...args); reviewChanged(); }}
         showSearchPanel={showSearchPanel}
         setShowSearchPanel={setShowSearchPanel}
         onSearch={handleSearch}
@@ -2509,7 +2519,8 @@ function App() {
             />
           </Show>
           <Show when={centerPaneTabs.activeTab() && !reportsVisible() && !overview()}>
-            <nav class="flex shrink-0 items-center px-3 py-1 gap-3 text-xs border-b border-border" aria-label="Review navigation">
+            <nav class="flex flex-wrap shrink-0 items-center px-3 py-1 gap-x-3 gap-y-1 text-xs border-b border-border" aria-label="Review navigation">
+              <div class="flex items-center gap-3 min-w-0 flex-1 basis-72">
               <button disabled={adjacent(-1) < 0} class="disabled:opacity-40" onClick={() => travel(-1)}>← Back</button>
               <button disabled={adjacent(1) < 0} class="disabled:opacity-40" onClick={() => travel(1)}>Forward →</button>
               <button class="text-accent truncate" onClick={() => showPanel("dashboard")}>{projectManager.projectName()}</button>
@@ -2520,13 +2531,10 @@ function App() {
                 }}>↑ {getBasename(entry().containerPath)}</button>
               }</Show>
               <span class="truncate">{centerPaneTabs.activeTab()?.title}</span>
+              </div>
               <Show when={reviewEntry()}>{entry=>
-                <label class="ml-auto inline-flex items-center gap-1 shrink-0">File review
-                  <select aria-label="File review status" class="bg-bg-secondary rounded px-1 py-1"
-                    value={records().get(fileKey(entry()))?.status??"Pending"} onChange={e=>assess(entry(),e.currentTarget.value as Verdict)}>
-                    <For each={verdicts}>{s=><option value={s}>{s}</option>}</For>
-                  </select>
-                </label>
+                <ReviewDecision value={records().get(fileKey(entry()))?.status ?? "Pending"}
+                  change={decision => assess(entry(), decision)} />
               }</Show>
             </nav>
           </Show>

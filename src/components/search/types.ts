@@ -74,6 +74,9 @@ export interface UseSearchOptions {
   maxHistory?: number;
   /** Storage key for history */
   storageKey?: string;
+  /** Project data wins over profile-local saves, including an explicit empty list. */
+  saved?: SavedSearch[];
+  onSavedChange?: () => void;
 }
 
 export interface EvidencePage {
@@ -91,9 +94,11 @@ export interface EvidencePageRequest {
 
 export interface SearchPanelProps {
   projectKey?: string;
+  sessionId?: string | null;
+  onExportActivity?: import("../../hooks/project/types").ActivityLogger["logActivity"];
   resumeSearch?: import("../../hooks/project/reviewWorkspace").SearchResume;
   registerSearch?: (get: () => import("../../hooks/project/reviewWorkspace").SearchResume) => void;
-  onSearchChange?: () => void;
+  onSearchChange?: (reason?: "saved") => void;
   sources?: string[];
   onBookmarkResults?: (results: SearchResult[], query: string) => void;
   searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;

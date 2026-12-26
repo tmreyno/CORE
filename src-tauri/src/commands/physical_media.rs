@@ -101,6 +101,10 @@ fn media_error(e: &io::Error) -> bool {
 }
 
 pub(super) fn check_evidence(path: &str) -> Result<(), String> {
+    check_evidence_with_cancel(path, &AtomicBool::new(false))
+}
+
+pub(super) fn check_evidence_with_cancel(path: &str, cancel: &AtomicBool) -> Result<(), String> {
     let p = Path::new(path);
     let base = p.with_extension("");
     for name in [p, base.as_path()] {
@@ -139,7 +143,7 @@ pub(super) fn check_evidence(path: &str) -> Result<(), String> {
             }
         }
     }
-    super::acquisition_manifest::check_attached(path)
+    super::acquisition_manifest::check_attached(path, cancel)
 }
 
 impl Media {
