@@ -6,6 +6,10 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EWF_DIR = os.path.join(BASE, "src-tauri", "src", "ewf")
 PARSER_DIR = os.path.join(EWF_DIR, "parser")
 
+# This one-time migration rewrites and removes files in a pre-extraction tree.
+if os.path.isdir(os.path.join(BASE, "src-tauri", "src", "adapters", "ewf")):
+    raise SystemExit("EWF is already extracted. Edit crates/ffx-ewf or src-tauri/src/adapters/ewf.")
+
 # 1. Read the original metadata.rs to extract the viewer function (lines 249+)
 orig_metadata = os.path.join(PARSER_DIR, "metadata.rs")
 with open(orig_metadata, "r") as f:

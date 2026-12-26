@@ -35,7 +35,7 @@ pub async fn project_merge_execute(
     owner_assignments: Option<Vec<merge::MergeSourceAssignment>>,
     exclusions: Option<merge::MergeExclusions>,
 ) -> merge::MergeResult {
-    let owner = super::project_db::WindowSave::capture(window.label());
+    let owner = crate::storage::sessions::WindowSave::capture(window.label());
     tauri::async_runtime::spawn_blocking(move || {
         owner
             .with_merge_destination(&cffx_paths, &output_path, || {

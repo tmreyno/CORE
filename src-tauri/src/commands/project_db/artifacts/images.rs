@@ -8,11 +8,11 @@ use super::{
     artifact_extension_matches, insert_joined_metadata, insert_optional_metadata,
     truncate_metadata_value, MAX_SYSTEM_IDENTITY_LIST_ITEMS,
 };
-use crate::commands::hash::{open_hash_source, HashSourceInput};
-use crate::common::{read_range_fully, NormalizedArtifact};
-use crate::viewer::document::exif::{
+use crate::artifact_readers::exif::{
     ensure_exif_size_allowed, extract_exif_from_reader, ExifMetadata,
 };
+use crate::commands::hash::{open_hash_source, HashSourceInput};
+use crate::common::{read_range_fully, NormalizedArtifact};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 

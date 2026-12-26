@@ -343,7 +343,7 @@ fn bind(r: &ForensicReport, sources: &[Source]) -> ReportResult<Vec<Binding>> {
             .to_str()
             .and_then(|v| v.strip_suffix(".core-manifest.json"))
             .ok_or_else(|| invalid("Expected a CORE acquisition manifest"))?;
-        crate::commands::acquisition_manifest::check(base, Some(&source.sha256))
+        crate::services::acquisition::manifest::check(base, Some(&source.sha256))
             .map_err(ReportError::Validation)?;
         let bytes = fs::read(path)?;
         check(

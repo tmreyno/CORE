@@ -10,6 +10,8 @@
     "serve": "vite preview",
     "tauri": "tauri",
     "test": "vitest",
+    "check:contracts": "node --test tests/contracts/*.test.mjs && node scripts/validation/check-commands.mjs && node scripts/validation/check-boundaries.mjs && node scripts/validation/check-imports.mjs",
+    "check:frontend": "tsc --noEmit && npm run check:contracts && npm run test:run && npm run build",
     "test:run": "vitest run",
     "test:coverage": "vitest run --coverage",
     "clean": "rm -rf dist node_modules/.vite src-tauri/target",

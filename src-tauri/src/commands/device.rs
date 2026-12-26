@@ -19,7 +19,7 @@
 //! | Device size         | `ioctl(DKIOCGETBLOCKCOUNT × DKIOCGETBLOCKSIZE)` | `ioctl(BLKGETSIZE64)` | `DeviceIoControl(IOCTL_DISK_GET_LENGTH_INFO)` |
 //! | Raw device path     | `/dev/rdiskN`       | `/dev/sdX`          | `\\.\PhysicalDriveN`        |
 
-use super::ewf_helpers::validate_snapshot_byte_count;
+use crate::services::acquisition::image::validate_snapshot_byte_count;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Mutex as StdMutex;
@@ -1014,7 +1014,7 @@ pub async fn read_raw_device(
             super::physical_media::Media::probe(std::slice::from_ref(&device), &output, false)?
                 .ok_or("Expected a physical device")?;
         let total_bytes = source.size;
-        let pending = super::post_acquisition::PendingImage::begin(
+        let pending = crate::services::acquisition::verify::PendingImage::begin(
             &output,
             output.clone().into(),
             total_bytes,

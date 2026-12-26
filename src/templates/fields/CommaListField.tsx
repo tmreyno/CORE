@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { createSignal, For, Show, type Component } from "solid-js";
-import { HiOutlineXMark } from "../../components/icons";
+import { HiOutlineXMark } from "@/shared/components/icons";
 import type { FieldSchema } from "../types";
 
 /** Comma-separated list rendered as tags with an input */

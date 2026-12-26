@@ -28,8 +28,8 @@
  * Hook for managing evidence files, scanning directories, and system stats.
  * @see {@link useFileManager}
  */
-export { useFileManager } from "./useFileManager";
-export type { FileManager, SystemStats, FileStatus } from "./useFileManager";
+export { useFileManager } from "../features/evidence/hooks/useFileManager";
+export type { FileManager, SystemStats, FileStatus } from "../features/evidence/hooks/useFileManager";
 
 /**
  * Utilities for reading data from various evidence sources.
@@ -42,23 +42,23 @@ export {
   readTextFromSource, 
   getSourceKey, 
   getSourceFilename 
-} from "./useEntrySource";
-export type { ByteReadResult, TextReadResult } from "./useEntrySource";
+} from "../features/evidence/hooks/useEntrySource";
+export type { ByteReadResult, TextReadResult } from "../features/evidence/hooks/useEntrySource";
 
 /**
  * Hook for computing and managing file hashes (MD5, SHA1, SHA256).
  * @see {@link useHashManager}
  */
-export { useHashManager } from "./useHashManager";
-export type { HashManager, FileHashInfo } from "./useHashManager";
+export { useHashManager } from "../features/hashing/hooks/useHashManager";
+export type { HashManager, FileHashInfo } from "../features/hashing/hooks/useHashManager";
 
 /**
  * Hook for managing activity lifecycle (cancel, pause, resume, clear).
  * Tracks running backend operations and their cleanup functions.
  * @see {@link useActivityManager}
  */
-export { useActivityManager } from "./useActivityManager";
-export type { ActivityManager } from "./useActivityManager";
+export { useActivityManager } from "../features/activity/hooks/useActivityManager";
+export type { ActivityManager } from "../features/activity/hooks/useActivityManager";
 
 /**
  * Hook for entry selection and navigation handlers.
@@ -66,31 +66,31 @@ export type { ActivityManager } from "./useActivityManager";
  * processed databases, and nested containers in center pane tabs.
  * @see {@link useEntryNavigation}
  */
-export { useEntryNavigation } from "./useEntryNavigation";
-export type { EntryNavigation, UseEntryNavigationDeps } from "./useEntryNavigation";
+export { useEntryNavigation } from "../features/workspace/hooks/useEntryNavigation";
+export type { EntryNavigation, UseEntryNavigationDeps } from "../features/workspace/hooks/useEntryNavigation";
 
 /**
  * Hook for automatic activity logging effects.
  * Tracks file selection, hash computation, and directory scan events.
  * @see {@link useActivityLogging}
  */
-export { useActivityLogging } from "./useActivityLogging";
-export type { UseActivityLoggingDeps } from "./useActivityLogging";
+export { useActivityLogging } from "../features/activity/hooks/useActivityLogging";
+export type { UseActivityLoggingDeps } from "../features/activity/hooks/useActivityLogging";
 
 /**
  * Hook for project save / load / directory actions.
  * Bundles getSaveOptions, save, saveAs, load, openDirectory, and projectSetupComplete.
  * @see {@link useProjectActions}
  */
-export { useProjectActions } from "./useProjectActions";
-export type { ProjectActions, UseProjectActionsDeps } from "./useProjectActions";
+export { useProjectActions } from "../features/projects/hooks/useProjectActions";
+export type { ProjectActions, UseProjectActionsDeps } from "../features/projects/hooks/useProjectActions";
 
 /**
  * Reactive loading state for wrapping async operations with progress indicators.
  * @see {@link useLoadingState}
  */
-export { useLoadingState } from "./useLoadingState";
-export type { LoadingStateReturn } from "./useLoadingState";
+export { useLoadingState } from "../shared/hooks/useLoadingState";
+export type { LoadingStateReturn } from "../shared/hooks/useLoadingState";
 
 /**
  * Hook for unified lazy loading across all container types.
@@ -112,11 +112,11 @@ export {
   getChildren,
   getLazyLoadSettings,
   updateLazyLoadSettings,
-} from "./useLazyLoading";
+} from "../features/evidence/hooks/useLazyLoading";
 export type { 
   UseLazyLoadingOptions, 
   UseLazyLoadingReturn 
-} from "./useLazyLoading";
+} from "../features/evidence/hooks/useLazyLoading";
 
 // ============================================================================
 // Data Management
@@ -126,13 +126,13 @@ export type {
  * Hook for SQLite database operations on processed evidence.
  * @see {@link useDatabase}
  */
-export * from "./useDatabase";
+export * from "../features/projects/hooks/useDatabase";
 
 /**
  * Hook for managing forensic project lifecycle (create, open, save, close).
  * @see {@link useProject}
  */
-export { useProject } from "./useProject";
+export { useProject } from "../features/projects/hooks/useProject";
 export { 
   buildSaveOptions, 
   handleLoadProject, 
@@ -145,14 +145,14 @@ export {
   type HandleProjectSetupCompleteParams,
   type BuildProjectOptions,
   type CenterTabForSave,
-} from "./project";
+} from "../features/projects/state";
 
 /**
  * Hook for managing processed databases from forensic tools.
  * @see {@link useProcessedDatabases}
  */
-export { useProcessedDatabases } from "./useProcessedDatabases";
-export type { ProcessedDatabasesManager, DetailViewType } from "./useProcessedDatabases";
+export { useProcessedDatabases } from "../features/processed/hooks/useProcessedDatabases";
+export type { ProcessedDatabasesManager, DetailViewType } from "../features/processed/hooks/useProcessedDatabases";
 
 // ============================================================================
 // UI Hooks
@@ -179,8 +179,8 @@ export {
   applyTheme, 
   getNextTheme,
   createThemeActions 
-} from "./useTheme";
-export type { Theme, ResolvedTheme, ThemeActions } from "./useTheme";
+} from "../features/settings/hooks/useTheme";
+export type { Theme, ResolvedTheme, ThemeActions } from "../features/settings/hooks/useTheme";
 
 /**
  * Hook for trapping focus within a container (modals, dialogs).
@@ -192,7 +192,7 @@ export type { Theme, ResolvedTheme, ThemeActions } from "./useTheme";
  * const trapRef = useFocusTrap(() => containerRef(), () => isOpen());
  * ```
  */
-export { useFocusTrap, createFocusTrap } from "./useFocusTrap";
+export { useFocusTrap, createFocusTrap } from "../shared/hooks/useFocusTrap";
 
 // ============================================================================
 // Undo/Redo History
@@ -228,8 +228,8 @@ export {
   HistoryProvider,
   createStateCommand,
   createBatchCommand
-} from "./useHistory";
-export type { Command, HistoryState, HistoryActions, UseHistoryOptions } from "./useHistory";
+} from "../shared/hooks/useHistory";
+export type { Command, HistoryState, HistoryActions, UseHistoryOptions } from "../shared/hooks/useHistory";
 
 /**
  * Hook for managing resizable panels.
@@ -252,8 +252,8 @@ export type { Command, HistoryState, HistoryActions, UseHistoryOptions } from ".
  * <div onMouseDown={panel.startDrag}>Resize</div>
  * ```
  */
-export { usePanelResize, useDualPanelResize } from "./usePanelResize";
-export type { PanelResizeOptions, UsePanelResizeReturn, DualPanelResizeOptions, UseDualPanelResizeReturn } from "./usePanelResize";
+export { usePanelResize, useDualPanelResize } from "../shared/hooks/usePanelResize";
+export type { PanelResizeOptions, UsePanelResizeReturn, DualPanelResizeOptions, UseDualPanelResizeReturn } from "../shared/hooks/usePanelResize";
 
 // ============================================================================
 // Application-Level Hooks
@@ -264,13 +264,13 @@ export type { PanelResizeOptions, UsePanelResizeReturn, DualPanelResizeOptions, 
  * Handles theme, accent color, font size, animations, density, and sidebar position.
  * @see {@link usePreferenceEffects}
  */
-export { usePreferenceEffects } from "./usePreferenceEffects";
+export { usePreferenceEffects } from "../features/settings/hooks/usePreferenceEffects";
 
 /**
  * Hook to manage application UI state (modals, views, panels, etc.).
  * @see {@link useAppState}
  */
-export { useAppState } from "./useAppState";
+export { useAppState } from "../app/hooks/useAppState";
 export type { 
   ModalState, 
   ViewState, 
@@ -278,69 +278,69 @@ export type {
   LeftPanelState, 
   LeftPanelMode,
   AppState 
-} from "./useAppState";
+} from "../app/hooks/useAppState";
 
 /**
  * Hook to manage unified center pane tabs.
  * @see {@link useCenterPaneTabs}
  */
-export { useCenterPaneTabs } from "./useCenterPaneTabs";
+export { useCenterPaneTabs } from "../features/workspace/hooks/useCenterPaneTabs";
 export type { 
   CenterPaneTabsState,
   CenterTab,
   CenterTabType,
   CenterPaneViewMode 
-} from "./useCenterPaneTabs";
+} from "../features/workspace/hooks/useCenterPaneTabs";
 
 /**
  * Hook to manage global keyboard shortcuts.
  * @see {@link useKeyboardHandler}
  */
-export { useKeyboardHandler } from "./useKeyboardHandler";
-export type { KeyboardHandlerDeps } from "./useKeyboardHandler";
+export { useKeyboardHandler } from "../app/hooks/useKeyboardHandler";
+export type { KeyboardHandlerDeps } from "../app/hooks/useKeyboardHandler";
 
 /**
  * Hook to manage window title with project name and unsaved indicator.
  * @see {@link useWindowTitle}
  */
-export { useWindowTitle, setWindowTitle } from "./useWindowTitle";
-export type { UseWindowTitleOptions } from "./useWindowTitle";
+export { useWindowTitle, setWindowTitle } from "../app/hooks/useWindowTitle";
+export type { UseWindowTitleOptions } from "../app/hooks/useWindowTitle";
 
 /**
  * Hook to confirm before closing window with unsaved changes.
  * @see {@link useCloseConfirmation}
  */
-export { useCloseConfirmation, confirmUnsavedChanges } from "./useCloseConfirmation";
-export type { UseCloseConfirmationOptions } from "./useCloseConfirmation";
+export { useCloseConfirmation, confirmUnsavedChanges } from "../app/hooks/useCloseConfirmation";
+export type { UseCloseConfirmationOptions } from "../app/hooks/useCloseConfirmation";
 
 /**
  * Helper functions for search and context menus.
  * @see {@link createSearchHandlers}
  * @see {@link createContextMenuBuilders}
  */
-export { createSearchHandlers, createContextMenuBuilders } from "./useAppActions";
-export type { AppActionsDeps } from "./useAppActions";
+export { createSearchHandlers, createContextMenuBuilders } from "../app/hooks/useAppActions";
+export type { AppActionsDeps } from "../app/hooks/useAppActions";
 
 /**
  * Search index lifecycle (Tantivy full-text search).
  * @see {@link useSearchIndex}
  */
-export { useSearchIndex } from "./useSearchIndex";
-export type { UseSearchIndexDeps } from "./useSearchIndex";
+export { useSearchIndex } from "../features/search/hooks/useSearchIndex";
+export type { UseSearchIndexDeps } from "../features/search/hooks/useSearchIndex";
 
 /**
  * Factory for command palette actions.
  * @see {@link createCommandPaletteActions}
  */
-export { createCommandPaletteActions } from "./useCommandPalette";
-export type { CommandPaletteConfig, CommandPaletteViewMode } from "./useCommandPalette";
+export { createCommandPaletteActions } from "../features/workspace/hooks/useCommandPalette";
+export type { CommandPaletteConfig, CommandPaletteViewMode } from "../features/workspace/hooks/useCommandPalette";
 
 /**
  * Hook for database synchronization effects.
  * @see {@link useDatabaseEffects}
  */
-export { useDatabaseEffects } from "./useDatabaseEffects";
-export type { UseDatabaseEffectsOptions } from "./useDatabaseEffects";
+export { useDatabaseEffects } from "../features/projects/hooks/useDatabaseEffects";
+export type { UseDatabaseEffectsOptions } from "../features/projects/hooks/useDatabaseEffects";
 
 // ============================================================================
 // Store-based State Management
@@ -374,7 +374,7 @@ export type { UseDatabaseEffectsOptions } from "./useDatabaseEffects";
  * Hook for project recovery, backups, and health monitoring
  * @see {@link useProjectRecovery}
  */
-export { useProjectRecovery } from "./useProjectRecovery";
+export { useProjectRecovery } from "../features/projects/hooks/useProjectRecovery";
 export type {
   BackupFile,
   BackupMetadata,
@@ -385,13 +385,13 @@ export type {
   IssueSeverity,
   IssueCategory,
   RecoveryInfo
-} from "./useProjectRecovery";
+} from "../features/projects/hooks/useProjectRecovery";
 
 /**
  * Hook for workspace profiles management
  * @see {@link useWorkspaceProfiles}
  */
-export { useWorkspaceProfiles } from "./useWorkspaceProfiles";
+export { useWorkspaceProfiles } from "../features/workspace/hooks/useWorkspaceProfiles";
 export type {
   WorkspaceProfile,
   ProfileSummary as WorkspaceProfileSummary,
@@ -402,13 +402,13 @@ export type {
   ViewSettings,
   QuickAction,
   CenterLayout
-} from "./useWorkspaceProfiles";
+} from "../features/workspace/hooks/useWorkspaceProfiles";
 
 /**
  * Hook for project templates
  * @see {@link useProjectTemplates}
  */
-export { useProjectTemplates } from "./useProjectTemplates";
+export { useProjectTemplates } from "../features/projects/hooks/useProjectTemplates";
 export type {
   ProjectTemplate,
   TemplateSummary,
@@ -418,13 +418,13 @@ export type {
   TabTemplate,
   ChecklistItem,
   MetadataField
-} from "./useProjectTemplates";
+} from "../features/projects/hooks/useProjectTemplates";
 
 /**
  * Hook for activity timeline visualization
  * @see {@link useActivityTimeline}
  */
-export { useActivityTimeline } from "./useActivityTimeline";
+export { useActivityTimeline } from "../features/timeline/hooks/useActivityTimeline";
 export type {
   TimelineVisualization,
   TimelineSummary,
@@ -437,13 +437,13 @@ export type {
   ExportMetadata,
   ActivityExportEntry,
   FFXProject
-} from "./useActivityTimeline";
+} from "../features/timeline/hooks/useActivityTimeline";
 
 /**
  * Hook for project comparison and merging
  * @see {@link useProjectComparison}
  */
-export { useProjectComparison } from "./useProjectComparison";
+export { useProjectComparison } from "../features/projects/hooks/useProjectComparison";
 export type {
   ProjectComparison,
   ComparisonSummary,
@@ -455,13 +455,13 @@ export type {
   ConflictType,
   MergeResult,
   MergeStrategy
-} from "./useProjectComparison";
+} from "../features/projects/hooks/useProjectComparison";
 
-export { useMenuActions } from "./useMenuActions";
-export type { UseMenuActionsDeps } from "./useMenuActions";
+export { useMenuActions } from "../app/hooks/useMenuActions";
+export type { UseMenuActionsDeps } from "../app/hooks/useMenuActions";
 
 /**
  * Hook for workspace mode management (feature module show/hide)
  * @see {@link useWorkspaceMode}
  */
-export { useWorkspaceMode, TAB_MODULE_MAP, ACTION_MODULE_MAP } from "./useWorkspaceMode";
+export { useWorkspaceMode, TAB_MODULE_MAP, ACTION_MODULE_MAP } from "../features/workspace/hooks/useWorkspaceMode";

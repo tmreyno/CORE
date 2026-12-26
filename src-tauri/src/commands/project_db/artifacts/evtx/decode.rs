@@ -332,7 +332,7 @@ pub fn scan(
     Ok(s.metadata)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "mod-viewers"))]
 pub(crate) use tests::fixture;
 
 #[cfg(test)]

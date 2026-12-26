@@ -1357,15 +1357,15 @@ These TypeScript files must stay aligned with their Rust counterparts:
 
 | TypeScript File | Rust Source |
 |-----------------|------------|
-| `src/types/container.ts` | `src-tauri/src/containers/types.rs`, `src-tauri/src/formats.rs` |
-| `src/types/containerInfo.ts` | `src-tauri/src/containers/types.rs` |
+| `src/types/container.ts` | `src-tauri/src/adapters/containers/types.rs`, `src-tauri/src/formats.rs` |
+| `src/types/containerInfo.ts` | `src-tauri/src/adapters/containers/types.rs` |
 | `src/types/lazy-loading.ts` | `src-tauri/src/commands/lazy_loading.rs`, `crates/ffx-common/src/lazy_loading.rs` |
 | `src/types/viewer.ts` | `src-tauri/src/viewer/document/types.rs` |
 | `src/types/project.ts` | `src-tauri/src/project.rs` |
-| `src/types/database.ts` | `src-tauri/src/database.rs` |
+| `src/types/database.ts` | `src-tauri/src/storage/database.rs` |
 | `src/types/projectDb.ts` | `src-tauri/src/project_db.rs`, `src-tauri/src/commands/project_db.rs` |
 | `src/types/processed.ts` | `src-tauri/src/processed/types.rs` |
-| `src/report/types.ts` | `src-tauri/src/report/types.rs` |
+| `src/features/reporting/api/types.ts` | `src-tauri/src/report/types.rs` |
 
 ---
 

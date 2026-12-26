@@ -15,7 +15,7 @@
  *   await runPerformanceTests();
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 
 interface TimingResult {
   operation: string;
@@ -102,7 +102,7 @@ export async function runPerformanceTests(
     for (let i = 0; i < 5; i++) {
       const { timing } = await measureOp('ipc-ping', async () => {
         // This tests raw IPC overhead without any real work
-        return await invoke<boolean>('plugin:dialog|exists', { path: '/' });
+        return await native.pluginDialogExists({ path: '/' });
       });
       results.push(timing);
       console.log(`  IPC Ping ${i + 1}: ${timing.durationMs.toFixed(2)}ms`);
@@ -117,7 +117,7 @@ export async function runPerformanceTests(
     
     for (let i = 0; i < 3; i++) {
       const { timing } = await measureOp('container-info', async () => {
-        return await invoke('logical_info', {
+        return await native.logicalInfo({
           inputPath: containerPath,
           includeTree: false,
         });
@@ -133,7 +133,7 @@ export async function runPerformanceTests(
     
     for (let i = 0; i < 5; i++) {
       const { timing } = await measureOp('tree-root-v2', async () => {
-        return await invoke('container_get_root_children_v2', { 
+        return await native.containerGetRootChildrenV2({
           containerPath 
         });
       });
@@ -148,7 +148,7 @@ export async function runPerformanceTests(
     
     // First get root to find a directory to expand
     const { result: rootChildren } = await measureOp('get-root-v2', async () => {
-      return await invoke<Array<{ path: string; is_dir: boolean; first_child_addr?: number }>>('container_get_root_children_v2', { 
+      return await native.containerGetRootChildrenV2<Array<{ path: string; is_dir: boolean; first_child_addr?: number }>>({
         containerPath 
       });
     });
@@ -156,11 +156,12 @@ export async function runPerformanceTests(
     if (rootChildren && rootChildren.length > 0) {
       const firstDir = rootChildren.find(c => c.is_dir && c.first_child_addr);
       if (firstDir && firstDir.first_child_addr) {
+        const addr = firstDir.first_child_addr;
         for (let i = 0; i < 5; i++) {
           const { timing } = await measureOp('tree-expand-addr', async () => {
-            return await invoke('container_get_children_at_addr_v2', { 
+            return await native.containerGetChildrenAtAddrV2({
               containerPath, 
-              addr: firstDir.first_child_addr,
+              addr,
               parentPath: firstDir.path
             });
           });
@@ -178,7 +179,7 @@ export async function runPerformanceTests(
     for (let i = 0; i < 10; i++) {
       const offset = i * 256;
       const { timing } = await measureOp('hex-chunk', async () => {
-        return await invoke('read_file_chunk', { 
+        return await native.readFileChunk({
           path: containerPath, 
           offset,
           size: 256
@@ -198,7 +199,7 @@ export async function runPerformanceTests(
     const { timing: hashCheckTiming } = await measureOp('hash-check', async () => {
       // Test by checking if the hash command exists (will error but fast)
       try {
-        await invoke('batch_hash', { 
+        await native.batchHashPaths({
           paths: [], 
           algorithm: 'SHA-256' 
         });
@@ -338,7 +339,7 @@ export async function runHashPerformanceTests(
     for (const algo of algorithms) {
       const { timing } = await measureOp(`hash-init-${algo}`, async () => {
         try {
-          await invoke('batch_hash', { 
+          await native.batchHash({
             files: [], 
             algorithm: algo 
           });
@@ -364,7 +365,7 @@ export async function runHashPerformanceTests(
   let fileSize = 0;
   try {
     // Try mmap viewer file size API
-    fileSize = await invoke<number>('mmap_hex_get_file_size', { path: testFilePath });
+    fileSize = await native.mmapHexGetFileSize({ path: testFilePath });
     console.log(`File size: ${formatBytes(fileSize)} (${fileSize} bytes)\n`);
   } catch {
     // Try to get size from hash result later
@@ -377,7 +378,7 @@ export async function runHashPerformanceTests(
     
     // Warm-up run (not counted)
     try {
-      await invoke('batch_hash', {
+      await native.batchHash({
         files: [{ path: testFilePath, containerType: 'file' }],
         algorithm: algo,
       });
@@ -394,14 +395,14 @@ export async function runHashPerformanceTests(
       let backendThroughput: number | undefined;
       
       try {
-        const hashResults = await invoke<Array<{
+        const hashResults = await native.batchHash<Array<{
           path: string;
           algorithm: string;
           hash: string | null;
           error: string | null;
           durationMs: number | null;
           throughputMbs: number | null;
-        }>>('batch_hash', {
+        }>>({
           files: [{ path: testFilePath, containerType: 'file' }],
           algorithm: algo,
         });
@@ -529,7 +530,7 @@ function formatBytes(bytes: number): string {
 
 // Expose to window for dev tools usage
 if (typeof window !== 'undefined') {
-  (window as unknown as { 
+  (window as unknown as {
     __runPerfTests: typeof runPerformanceTests;
     __runHashTests: typeof runHashPerformanceTests;
   }).__runPerfTests = runPerformanceTests;

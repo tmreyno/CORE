@@ -166,7 +166,7 @@ pub(super) fn walk(image: &str, root: &str, dir: &Path) -> Result<Receipt> {
             line.push(b'\n');
             digest.update(&line);
             out.write_all(&line)?;
-            if count % 50000 == 0 {
+            if count.is_multiple_of(50_000) {
                 eprintln!("Scanned {count} NTFS entries");
             }
         }

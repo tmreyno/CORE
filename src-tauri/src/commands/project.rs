@@ -33,7 +33,7 @@ pub async fn project_save(
     path: Option<String>,
     source_path: Option<String>,
 ) -> project::ProjectSaveResult {
-    let owner = super::project_db::WindowSave::capture(window.label());
+    let owner = crate::storage::sessions::WindowSave::capture(window.label());
     tauri::async_runtime::spawn_blocking(move || {
         let mut proj = project;
         proj.touch(); // Update saved_at timestamp

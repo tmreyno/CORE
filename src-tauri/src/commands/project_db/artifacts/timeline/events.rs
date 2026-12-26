@@ -15,7 +15,7 @@ fn created_ticks(event: &Event) -> Option<i64> {
     let nanos = event.created.timestamp_subsec_nanos();
     // Refuse leap seconds and fractional precision that cannot be represented
     // by FILETIME. Rounding would create a spurious coincidence.
-    if nanos >= 1_000_000_000 || nanos % 100 != 0 {
+    if nanos >= 1_000_000_000 || !nanos.is_multiple_of(100) {
         return None;
     }
     (event.created.timestamp() + 11_644_473_600)

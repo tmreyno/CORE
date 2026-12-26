@@ -367,8 +367,8 @@ handleHashCompleted(file, algorithm, computedHash)
 
 | Hook | File | Purpose |
 |------|------|---------|
-| `useHashManager` | `src/hooks/useHashManager.ts` | Algorithm selection, single/batch/all-file hashing |
-| `useHashComputation` | `src/hooks/useHashComputation.ts` | Core computation logic, progress tracking, completion handling |
+| `useHashManager` | `src/features/hashing/hooks/useHashManager.ts` | Algorithm selection, single/batch/all-file hashing |
+| `useHashComputation` | `src/features/hashing/hooks/useHashComputation.ts` | Core computation logic, progress tracking, completion handling |
 
 ### Key Functions
 
@@ -399,17 +399,18 @@ handleHashCompleted(file, algorithm, computedHash)
 |------|---------|
 | `src-tauri/src/commands/hash.rs` | `batch_hash`, `StorageClass`, per-drive semaphores, 3-arm routing, queue management |
 | `crates/ffx-common/src/hash_cache.rs` | `HashCache`, LRU eviction, `GLOBAL_HASH_CACHE`, scoped cache convenience functions |
-| `src-tauri/src/ewf/operations.rs` | `verify_with_progress` for E01/L01 |
-| `src-tauri/src/ad1/mod.rs` | `hash_segments_with_progress` for AD1 |
+| `src-tauri/src/adapters/ewf/operations.rs` | `verify_with_progress` for E01/L01 |
+| `src-tauri/src/adapters/ad1/mod.rs` | `hash_segments_with_progress` for AD1 |
 | `src-tauri/src/commands/raw.rs` | `verify_with_progress` for raw images |
 
 ### Frontend (TypeScript)
 
 | File | Purpose |
 |------|---------|
-| `src/hooks/useHashManager.ts` | Public API: algorithm, hash operations |
-| `src/hooks/useHashComputation.ts` | Core logic: progress buffering, completion handling, DB persistence |
-| `src/hooks/useHashUtils.ts` | `collectStoredHashes()`, `determineVerification()` |
+| `src/features/hashing/hooks/useHashManager.ts` | Public API: algorithm, hash operations |
+| `src/features/hashing/hooks/useHashComputation.ts` | Core logic: progress buffering, completion handling, DB persistence |
+| `src/features/hashing/hooks/hashUtils.ts` | `collectStoredHashes()` |
+| `src/features/verification/index.ts` | `determineVerification()` |
 | `src/types/hash.ts` | `StoredHash`, hash-related types |
 
 ---

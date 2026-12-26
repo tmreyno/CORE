@@ -238,7 +238,7 @@ fn registry_identity_suffix(source_id: &str) -> &'static str {
 // before its contents can support automatic attribution.
 fn identity_parser(path: &Path) -> Result<notatin::parser::Parser, String> {
     let (parser, recovery_required) =
-        crate::viewer::document::registry_viewer::open_registry_hive(path)
+        crate::artifact_readers::registry_viewer::open_registry_hive(path)
             .map_err(|err| err.to_string())?;
     if recovery_required {
         return Err(

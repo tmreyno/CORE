@@ -12,13 +12,13 @@
 //! - UI state preferences
 //! - Project metadata
 
-mod io;
+use crate::storage::project_file as io;
+pub(crate) mod activity_time;
 pub mod merge;
 mod merge_db;
 mod merge_query;
 mod merge_rebase;
 pub mod merge_types;
-pub(crate) mod migration;
 #[cfg(test)]
 mod tests;
 pub mod types;

@@ -100,16 +100,9 @@ jobs:
 
       - name: Checkout core-shared (local dependency)
         if: steps.check.outputs.skipped != 'true' && github.event.inputs.dry_run != 'true'
-        uses: actions/checkout@v6
+        uses: ./.github/actions/checkout-core-shared
         with:
-          repository: tmreyno/core-shared
-          ref: main
-          path: core-shared
           token: ${{ secrets.CORE_SHARED_TOKEN }}
-
-      - name: Symlink core-shared for file deps
-        if: steps.check.outputs.skipped != 'true' && github.event.inputs.dry_run != 'true'
-        run: ln -s $GITHUB_WORKSPACE/core-shared ../core-shared
 
       - name: Setup Rust (for Cargo.lock refresh)
         if: steps.check.outputs.skipped != 'true' && github.event.inputs.dry_run != 'true'

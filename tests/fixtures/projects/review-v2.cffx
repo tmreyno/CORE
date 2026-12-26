@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "project_id": "fixture-review-02",
+  "name": "Synthetic review",
+  "case_number": "TEST-002",
+  "root_path": ".",
+  "db_path": "review.ffxdb",
+  "created_at": "2025-01-02T03:04:05Z",
+  "saved_at": "2025-02-03T04:05:06Z",
+  "tabs": [
+    {
+      "id": "tab-image",
+      "type": "evidence",
+      "file_path": "evidence/disk.001",
+      "name": "disk.001",
+      "order": 0,
+      "container_type": "raw",
+      "viewerOffset": 512,
+      "viewerSelection": [512, 574]
+    }
+  ],
+  "saved_searches": [
+    {
+      "id": "search-1",
+      "name": "Quoted phrase",
+      "query": "\"sample text\"",
+      "search_type": "content",
+      "scope": "all",
+      "created_at": "2025-01-02T03:04:05Z",
+      "use_count": 2,
+      "case_sensitive": true,
+      "is_regex": false
+    }
+  ]
+}

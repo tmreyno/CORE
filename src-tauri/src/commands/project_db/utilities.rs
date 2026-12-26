@@ -112,7 +112,7 @@ pub(super) fn backup_case(label: &str, destination: &str) -> Result<(), String> 
     }
     let _lease = if filename.ends_with(".ffxdb") {
         let manifest = path.with_extension("cffx");
-        Some(super::claim_new_destination(&manifest)?)
+        Some(crate::storage::sessions::claim_new_destination(&manifest)?)
     } else {
         None
     };

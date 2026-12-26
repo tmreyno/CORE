@@ -26,10 +26,10 @@ pub async fn raw_verify(
     let start = Instant::now();
     let path_for_closure = inputPath.clone();
     let path_for_log = inputPath.clone();
-    let pins = super::acquisition_manifest::project_pins(window.label())?;
+    let pins = crate::storage::sessions::manifest_pins(window.label())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        super::acquisition_manifest::check_pin(&inputPath, &pins)?;
-        super::physical_media::check_evidence(&inputPath)?;
+        crate::services::acquisition::manifest::check_pin(&inputPath, &pins)?;
+        crate::services::acquisition::manifest::check_evidence(&inputPath)?;
         raw::verify_with_progress(&inputPath, &algorithm, |current, total| {
             let percent = (current as f64 / total as f64) * 100.0;
             let _ = app.emit(

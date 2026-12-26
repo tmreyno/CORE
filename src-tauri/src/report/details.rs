@@ -217,7 +217,7 @@ pub(super) fn transfer(item: &CocItem, t: &CocTransfer) -> Fact {
 }
 
 pub(super) fn signature_status(s: &SignatureRecord) -> &'static str {
-    if !s.signature.as_deref().is_some_and(|v| !v.trim().is_empty()) {
+    if s.signature.as_deref().is_none_or(|v| v.trim().is_empty()) {
         "Pending signature"
     } else if s.certified == Some(true) {
         "Certification recorded, unverified"

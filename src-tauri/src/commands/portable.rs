@@ -40,7 +40,7 @@ const PORTABLE_DATA_DIR: &str = "CoreAcquireData";
 /// Marker file name — if present next to the exe, forces portable mode.
 const PORTABLE_MARKER: &str = "portable.marker";
 
-/// Cached portable mode configuration (computed once at startup).
+/// One shared decision for startup logging, early IPC calls and deferred setup.
 static PORTABLE_CONFIG: OnceLock<Option<PortableConfig>> = OnceLock::new();
 
 /// Configuration for portable mode path redirection.
@@ -251,9 +251,7 @@ fn detect_portable_mode() -> Option<PortableConfig> {
 ///
 /// Creates the data directory structure if portable mode is detected.
 pub fn init_portable_mode() {
-    let config = PORTABLE_CONFIG.get_or_init(detect_portable_mode);
-
-    if let Some(cfg) = config {
+    if let Some(cfg) = get_config() {
         info!(
             reason = %cfg.detection_reason,
             data_dir = %cfg.data_dir,
@@ -281,12 +279,15 @@ pub fn init_portable_mode() {
 
 /// Returns `true` if the app is running in portable mode.
 pub fn is_portable() -> bool {
-    PORTABLE_CONFIG.get().map(|c| c.is_some()).unwrap_or(false)
+    get_config().is_some()
 }
 
 /// Get the portable configuration, if active.
 pub fn get_config() -> Option<&'static PortableConfig> {
-    PORTABLE_CONFIG.get().and_then(|c| c.as_ref())
+    // Logging and database requests can arrive before deferred setup, or
+    // while it is detecting removable media. Wait for that same result so
+    // the process-wide database cannot permanently bind to a fallback path.
+    PORTABLE_CONFIG.get_or_init(detect_portable_mode).as_ref()
 }
 
 /// Get the portable temp directory, or fall back to system temp.

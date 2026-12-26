@@ -3,7 +3,7 @@
 //! Only mapped timestamp fields are interpreted. Expirations are schedules,
 //! and aggregate "last visit" fields would double-count actual visits.
 use super::Emit;
-use crate::viewer::document::database_viewer::{database_info, DatabaseSnapshot};
+use crate::artifact_readers::database_viewer::{database_info, DatabaseSnapshot};
 use rusqlite::types::ValueRef;
 use sha2::{Digest, Sha256};
 use std::path::Path;

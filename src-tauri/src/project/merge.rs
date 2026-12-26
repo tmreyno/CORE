@@ -383,7 +383,7 @@ pub fn merge_projects(projects: &[FFXProject], merged_name: &str, merged_root: &
     let mut merged_activity: Vec<ActivityLogEntry> = activity_map.into_values().collect();
     merged_activity.sort_by_cached_key(|a| {
         (
-            crate::activity_timeline::activity_key(&a.timestamp),
+            super::activity_time::activity_key(&a.timestamp),
             a.id.clone(),
         )
     });

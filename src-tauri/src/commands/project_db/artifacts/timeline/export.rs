@@ -127,7 +127,7 @@ struct Observation<'a> {
 pub(super) fn write(path: &Path, digest: &str, dest: &Path, options: &[String]) -> Result<()> {
     let csv = dest.extension().is_some_and(|s| s == "csv");
     let report = dest.to_string_lossy().ends_with(".report.json");
-    if !csv && !dest.extension().is_some_and(|s| s == "json") {
+    if !csv && dest.extension().is_none_or(|s| s != "json") {
         return Err("Choose .csv, .json or .report.json".into());
     }
     if hash(path)? != digest {

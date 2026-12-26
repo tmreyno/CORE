@@ -68,7 +68,7 @@ Each item receives a separate sheet. Transfer continuations include both custody
 
 ```sh
 cargo test --locked -p core-ffx --lib -- report:: project_db:: commands::acquisition_manifest::
-node_modules/.bin/vitest run src/components/report src/components/bookmarks/Findings.test.tsx
+node_modules/.bin/vitest run src/features/reporting src/features/chain-of-custody src/features/bookmarks/components/bookmarks/Findings.test.tsx
 node_modules/.bin/tsc --noEmit --pretty false
 python3 scripts/check_evidence_reports.py target/debug/core-ffx
 ```

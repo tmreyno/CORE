@@ -204,7 +204,7 @@ Then reference it in the field: `"options_ref": "my_options"`.
 
 ### Step 3: Create the wrapper component
 
-Create `src/components/report/wizard/steps/reportdata/MyFormSchemaSection.tsx`:
+Create `src/features/reporting/components/report/wizard/steps/reportdata/MyFormSchemaSection.tsx`:
 
 ```tsx
 import { createEffect, on } from "solid-js";

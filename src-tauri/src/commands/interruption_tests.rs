@@ -70,7 +70,10 @@ fn acquire(root: &Path, base: &Path, kind: &str, mode: &str) -> Result<Option<St
                 // Hard cap, even if the operator supplied the wrong scratch volume.
                 let dir = base.parent().unwrap();
                 assert!(
-                    super::ewf_helpers::nix_stat(dir).unwrap().available_space < 36 * MIB as u64
+                    crate::services::acquisition::image::nix_stat(dir)
+                        .unwrap()
+                        .available_space
+                        < 36 * MIB as u64
                 );
                 let mut filler = fs::File::create_new(dir.join("filler")).unwrap();
                 use std::io::Write;
@@ -81,7 +84,9 @@ fn acquire(root: &Path, base: &Path, kind: &str, mode: &str) -> Result<Option<St
                         .kind(),
                     std::io::ErrorKind::StorageFull
                 );
-                let remaining = super::ewf_helpers::nix_stat(dir).unwrap().available_space;
+                let remaining = crate::services::acquisition::image::nix_stat(dir)
+                    .unwrap()
+                    .available_space;
                 eprintln!("scratch free bytes after fill: {remaining}");
                 assert!(remaining < MIB as u64);
             }

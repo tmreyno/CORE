@@ -17,18 +17,7 @@ use chrono::{Datelike, Timelike};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-// Compare absolute instants across offsets. Preserve the source strings in
-// exported records. Summaries use UTC so equal instants share a bin.
-fn utc(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|dt| dt.to_utc())
-}
-
-pub(crate) fn activity_key(s: &str) -> (bool, Option<chrono::DateTime<chrono::Utc>>) {
-    let time = utc(s);
-    (time.is_none(), time)
-}
+use crate::project::activity_time::{activity_key, utc};
 
 /// Timeline visualization data
 #[derive(Debug, Clone, Serialize, Deserialize)]

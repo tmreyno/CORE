@@ -15,15 +15,10 @@
 #[cfg(feature = "flavor-review")]
 pub mod document; // Document/content viewers (PDF, DOCX, email, plist, binaries, etc.)
 
-// The acquisition edition registers artifact collectors but no viewer IPC.
+// Acquire exposes the shared artifact readers at the existing document path.
 #[cfg(all(feature = "flavor-acquire", not(feature = "flavor-review")))]
-pub mod document {
-    pub mod binary;
-    pub mod database_viewer;
-    pub mod error;
-    pub mod exif;
-    pub mod registry_viewer;
-}
+pub use crate::artifact_readers as document;
+
 pub mod parsers;
 pub mod types;
 

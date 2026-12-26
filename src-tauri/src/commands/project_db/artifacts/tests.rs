@@ -41,11 +41,11 @@ use super::{
     extract_project_db_artifact_record, persistence, push_unique_limited,
     MAX_ARTIFACT_METADATA_VALUE_CHARS,
 };
+use crate::artifact_readers::binary::{BinaryFormat, BinaryInfo};
+use crate::artifact_readers::exif::ExifMetadata;
 use crate::commands::hash::HashSourceInput;
 use crate::common::{EvidenceByteSource, NormalizedArtifact};
 use crate::project_db::DbNormalizedArtifact;
-use crate::viewer::document::binary::{BinaryFormat, BinaryInfo};
-use crate::viewer::document::exif::ExifMetadata;
 use notatin::cell_value::CellValue;
 use std::collections::BTreeMap;
 use std::fs;
@@ -127,17 +127,17 @@ fn binary_artifact_metadata_from_info_flattens_driver_analysis() {
         architecture: "x86_64".to_string(),
         is_64bit: true,
         entry_point: Some(0x140001000),
-        imports: vec![crate::viewer::document::binary::ImportInfo {
+        imports: vec![crate::artifact_readers::binary::ImportInfo {
             library: "fltmgr.sys".to_string(),
             functions: vec!["FltRegisterFilter".to_string()],
             function_count: 1,
         }],
-        exports: vec![crate::viewer::document::binary::ExportInfo {
+        exports: vec![crate::artifact_readers::binary::ExportInfo {
             name: "DriverEntry".to_string(),
             ordinal: None,
             address: 0x1000,
         }],
-        sections: vec![crate::viewer::document::binary::SectionInfo {
+        sections: vec![crate::artifact_readers::binary::SectionInfo {
             name: ".text".to_string(),
             virtual_address: 0x1000,
             virtual_size: 0x2000,
@@ -338,7 +338,7 @@ fn image_artifact_metadata_from_exif_flattens_forensic_fields() {
         date_time: Some("2026:07:04 12:35:00".to_string()),
         gps_timestamp: Some("20:34:56".to_string()),
         gps: Some(
-            crate::viewer::document::exif::GpsCoordinates::new(61.2176, -149.8997)
+            crate::artifact_readers::exif::GpsCoordinates::new(61.2176, -149.8997)
                 .with_altitude(31.5),
         ),
         width: Some(8192),
@@ -3730,19 +3730,19 @@ fn sqlite_artifact_metadata_from_source_extracts_schema_summary() {
 #[test]
 fn sqlite_total_rows_clamps_negative_counts_and_saturates() {
     let tables = vec![
-        crate::viewer::document::database_viewer::TableSummary {
+        crate::artifact_readers::database_viewer::TableSummary {
             name: "negative".to_string(),
             row_count: -25,
             column_count: 1,
             is_system: false,
         },
-        crate::viewer::document::database_viewer::TableSummary {
+        crate::artifact_readers::database_viewer::TableSummary {
             name: "huge".to_string(),
             row_count: i64::MAX,
             column_count: 1,
             is_system: false,
         },
-        crate::viewer::document::database_viewer::TableSummary {
+        crate::artifact_readers::database_viewer::TableSummary {
             name: "extra".to_string(),
             row_count: 42,
             column_count: 1,

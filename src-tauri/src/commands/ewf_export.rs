@@ -10,7 +10,7 @@
 //! Uses the libewf-ffi crate for native EWF format writing with full metadata
 //! support (case info, examiner, hashes, compression).
 //!
-//! Types are in [`super::ewf_export_types`], helpers in [`super::ewf_helpers`],
+//! Types are in [`super::ewf_export_types`], helpers in [`crate::services::acquisition::image`],
 //! and the EWF reader command in [`super::ewf_read`].
 
 use libewf_ffi::{
@@ -28,7 +28,7 @@ pub use super::ewf_export_types::{EwfExportOptions, EwfExportProgress, EwfExport
 pub use super::ewf_read::{ewf_read_image_info, EwfImageInfoResponse, EwfReadCaseInfoResponse};
 
 use super::ewf_export_types::EWF_CANCEL_FLAGS;
-use super::ewf_helpers::{
+use crate::services::acquisition::image::{
     checked_stream_read_size, format_byte_size, is_system_boot_volume, nix_stat, parse_compression,
     parse_compression_method, parse_format, validate_snapshot_byte_count, walk_dir_files,
 };
@@ -277,7 +277,7 @@ pub async fn ewf_create_image(
     .map_err(|e| format!("Ewf image task failed: {e}"))?
 }
 
-pub(super) fn create_image(
+pub(crate) fn create_image(
     options: EwfExportOptions,
     mut emit: impl FnMut(EwfExportProgress),
 ) -> Result<EwfExportResult, String> {
@@ -457,7 +457,7 @@ pub(super) fn create_image(
     };
 
     // Create the writer
-    let pending = super::post_acquisition::PendingImage::begin(
+    let pending = crate::services::acquisition::verify::PendingImage::begin(
         &options.output_path,
         ewf_primary_output_path(&options.output_path, format),
         total_bytes,
@@ -522,7 +522,7 @@ pub(super) fn create_image(
 
         // Read and write file in chunks
         let mut ordinary = if media.is_none() {
-            super::physical_media::check_evidence(path_str)?;
+            crate::services::acquisition::manifest::check_evidence(path_str)?;
             Some(
                 std::fs::File::open(path_str)
                     .map_err(|e| format!("Failed to open {path_str}: {e}"))?,
@@ -680,7 +680,7 @@ pub(super) fn create_image(
         .map_err(|e| format!("Cannot inventory closed image: {e}"))?
         .segment_paths()
         .to_vec();
-    let prepared = super::acquisition_manifest::Capture {
+    let prepared = crate::services::acquisition::manifest::Capture {
         base: options.output_path.clone(),
         format: format.extension().trim_start_matches('.').into(),
         started,
@@ -700,7 +700,7 @@ pub(super) fn create_image(
 
     // Keep the finalized output for diagnosis if readback fails. Never emit Complete on failure.
     let verified_sha256 = if let Some(expected) = verify.then_some(stream_sha256) {
-        super::post_acquisition::verify_ewf(
+        crate::services::acquisition::verify::verify_ewf(
             &ewf_primary_output_path(&options.output_path, format),
             total_bytes,
             &expected,
@@ -1021,7 +1021,7 @@ mod readback_tests {
             assert!(progress.iter().any(|p| p.phase == "Verifying SHA-256"));
             assert_eq!(progress.last().unwrap().phase, "Complete");
             assert!(progress.windows(2).all(|p| p[0].percent <= p[1].percent));
-            let err = super::super::post_acquisition::verify_ewf(
+            let err = crate::services::acquisition::verify::verify_ewf(
                 Path::new(&result.output_path),
                 data.len() as u64,
                 &"0".repeat(64),

@@ -102,6 +102,12 @@ jobs:
         working-directory: src-tauri
         run: cargo fmt -- --check
 
+      - name: Check acquisition and review configurations without default features
+        if: runner.os == 'macOS'
+        run: |
+          cargo check --locked -p core-ffx --no-default-features --features acquire --tests
+          cargo check --locked -p core-ffx --no-default-features --features review --tests
+
       - name: Run clippy
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -151,6 +157,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify desktop command contracts and feature boundaries
+        run: npm run check:contracts
 
       - name: Run TypeScript type check
         run: npx tsc --noEmit
@@ -335,6 +344,14 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Exercise the production UI in an ephemeral WebKit profile
+        if: runner.os == 'macOS'
+        run: bash scripts/validation/webkit-smoke.sh
+
+      - name: Check native startup with and without a portable marker on macOS
+        if: runner.os == 'macOS'
+        run: python3 tests/end-to-end/native-macos.py "${CARGO_TARGET_DIR:-target}/release/bundle/macos/CORE-FFX.app"
 
       - name: Verify AppImage startup on Ubuntu 24.04
         if: runner.os == 'Linux'

@@ -1,7 +1,7 @@
 //! Live Registry keys have a last-write time. Values have no separate timestamp.
 
 use super::Emit;
-use crate::viewer::document::registry_viewer::open_registry_hive;
+use crate::artifact_readers::registry_viewer::open_registry_hive;
 use notatin::parser::ParserIterator;
 use std::{fs::File, io::Read, path::Path};
 

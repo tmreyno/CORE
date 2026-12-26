@@ -17,7 +17,7 @@ import {
   HiOutlineChevronUp,
   HiOutlinePlus,
   HiOutlineTrash,
-} from "../../components/icons";
+} from "@/shared/components/icons";
 import type { FieldSchema, SectionSchema, FormData, FormValue } from "../types";
 import type { UseFormTemplateReturn } from "../useFormTemplate";
 import { SelectField, MultiSelectField, RadioField, CommaListField } from "../fields";

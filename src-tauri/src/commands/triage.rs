@@ -20,8 +20,8 @@
 
 #![allow(unused_imports)]
 
-use super::ewf_helpers::validate_snapshot_byte_count;
 use crate::common::csv_row;
+use crate::services::acquisition::image::validate_snapshot_byte_count;
 use rayon::prelude::*;
 use regex::Regex;
 use serde::{Deserialize, Serialize};

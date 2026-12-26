@@ -260,7 +260,7 @@ Facets are computed from the result set (not the full index), so they reflect th
 
 ### Auto-Index Hook (`useSearchIndex`)
 
-Located in `src/hooks/useSearchIndex.ts`, this hook:
+Located in `src/features/search/hooks/useSearchIndex.ts`, this hook:
 
 1. **Opens** the search index when a project loads (`search_open_index`)
 2. **Indexes all containers** when discovered files change (`search_index_all`)
@@ -274,29 +274,39 @@ The search handler in `useAppActions.ts` implements a 2-tier strategy:
 1. **Tantivy query first** — calls `search_query` with the user's search options
 2. **Fallback to in-memory filter** — if Tantivy returns no results or the index isn't ready, falls back to filename filtering against the discovered files list
 
-### Frontend API (`src/api/search.ts`)
+### Frontend API (`src/features/search/api/search.ts`)
 
-8 typed `invoke()` wrappers:
+The search API provides typed command wrappers and a progress listener.
 
 | Function | Tauri Command | Purpose |
 |----------|--------------|---------|
 | `openSearchIndex(dbPath)` | `search_open_index` | Open/create index |
 | `closeSearchIndex()` | `search_close_index` | Close and remove from registry |
-| `deleteSearchIndex()` | `search_delete_index` | Destroy index directory |
-| `getSearchStats()` | `search_get_stats` | Document count + disk size |
+| `deleteSearchIndex(dbPath)` | `search_delete_index` | Destroy index directory |
+| `getSearchIndexStats()` | `search_get_stats` | Document count + disk size |
 | `indexContainer(path, content)` | `search_index_container` | Index one container |
 | `indexAllContainers(paths, content)` | `search_index_all` | Index all containers |
 | `rebuildSearchIndex(paths, content)` | `search_rebuild_index` | Clear + re-index everything |
 | `searchQuery(options)` | `search_query` | Execute a search |
-| `listenIndexProgress(cb)` | — (event listener) | Listen for `"search-index-progress"` events |
+| `controlSearchIndex(action)` | `search_control_index` | Pause, resume or cancel indexing |
+| `exportSearchResults(options, snapshot, destination)` | `search_export_results` | Write the selected search snapshot |
+| `onIndexProgress(cb)` | — (event listener) | Listen for `"search-index-progress"` events |
+
+The desktop panel on macOS can also query previously recognized PDF pages.
+[RecognizedPages](../src/features/search/components/RecognizedPages.tsx) checks
+the query and filters, then [the page API](../src/features/search/api/recognizedPages.ts)
+passes the term, source paths and offset to
+[`search_recognized_pages`](../src-tauri/src/search/page_search.rs).
+[Examination navigation](../src/features/examination/components/navigation.ts)
+connects a page hit to its source.
 
 ### Search UI Components
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| `SearchPanelComponent` | `src/components/search/SearchPanelComponent.tsx` | Main search panel (query input + results list) |
-| `SearchFilters` | `src/components/search/SearchFilters.tsx` | Filter toggles (content search, container types) |
-| `SearchResultItem` | `src/components/search/SearchResultItem.tsx` | Result row with snippet, content match badge |
+| `SearchPanelComponent` | `src/features/search/components/SearchPanelComponent.tsx` | Main search panel (query input + results list) |
+| `SearchFilters` | `src/features/search/components/SearchFilters.tsx` | Filter toggles (content search, container types) |
+| `SearchResultItem` | `src/features/search/components/SearchResultItem.tsx` | Result row with snippet, content match badge |
 
 ---
 
@@ -323,18 +333,18 @@ FTS5 search is invoked via `project_db_search_fts` and is separate from the Tant
 | `src-tauri/src/search/mod.rs` | Schema definition (12 fields), `SearchIndex` struct, global registry, `classify_extension()`, `is_text_eligible()` |
 | `src-tauri/src/search/indexer.rs` | 6 container crawlers, content extraction (PDF/DOCX/EML/plist/RTF), `index_container()`, `rebuild_index()` |
 | `src-tauri/src/search/query.rs` | `search()`, `SearchOptions`, `SearchResults`, `SearchHit`, BM25 + filters, snippet generation |
-| `src-tauri/src/commands/search.rs` | 8 Tauri commands: open/close/delete/stats/index/query |
+| `src-tauri/src/commands/search.rs` | Index lifecycle, indexing control, queries and result exports |
 
 ### Frontend (TypeScript)
 
 | File | Purpose |
 |------|---------|
-| `src/api/search.ts` | Typed invoke wrappers + event listener |
-| `src/hooks/useSearchIndex.ts` | Auto-index lifecycle hook |
-| `src/hooks/useAppActions.ts` | 2-tier search handler (Tantivy → fallback) |
-| `src/components/search/SearchPanelComponent.tsx` | Search panel UI |
-| `src/components/search/SearchFilters.tsx` | Filter toggles |
-| `src/components/search/SearchResultItem.tsx` | Result row rendering |
+| `src/features/search/api/search.ts` | Typed invoke wrappers + event listener |
+| `src/features/search/hooks/useSearchIndex.ts` | Auto-index lifecycle hook |
+| `src/app/hooks/useAppActions.ts` | 2-tier search handler (Tantivy → fallback) |
+| `src/features/search/components/SearchPanelComponent.tsx` | Search panel UI |
+| `src/features/search/components/SearchFilters.tsx` | Filter toggles |
+| `src/features/search/components/SearchResultItem.tsx` | Result row rendering |
 
 ---
 

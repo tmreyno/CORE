@@ -7,9 +7,9 @@
 mod browser;
 
 use super::{artifact_extension_matches, truncate_metadata_value};
+use crate::artifact_readers::database_viewer::{database_info, DatabaseSnapshot};
 use crate::commands::hash::HashSourceInput;
 use crate::common::NormalizedArtifact;
-use crate::viewer::document::database_viewer::{database_info, DatabaseSnapshot};
 use std::collections::BTreeMap;
 
 const SQLITE_METADATA_NAME_LIMIT: usize = 12;
@@ -145,7 +145,7 @@ fn sqlite_artifact_metadata(
     Ok(metadata)
 }
 
-fn table_summaries(tables: &[crate::viewer::document::database_viewer::TableSummary]) -> String {
+fn table_summaries(tables: &[crate::artifact_readers::database_viewer::TableSummary]) -> String {
     let mut values: Vec<String> = tables
         .iter()
         .take(SQLITE_METADATA_NAME_LIMIT)
@@ -166,7 +166,7 @@ fn table_summaries(tables: &[crate::viewer::document::database_viewer::TableSumm
 }
 
 pub(super) fn sqlite_total_rows(
-    tables: &[crate::viewer::document::database_viewer::TableSummary],
+    tables: &[crate::artifact_readers::database_viewer::TableSummary],
 ) -> i64 {
     tables.iter().fold(0i64, |total, table| {
         total.saturating_add(table.row_count.max(0))
@@ -181,7 +181,7 @@ fn limited_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::viewer::document::database_viewer::{get_database_info, query_table_rows};
+    use crate::artifact_readers::database_viewer::{get_database_info, query_table_rows};
     use rusqlite::Connection;
     use std::{fs, path::Path};
 

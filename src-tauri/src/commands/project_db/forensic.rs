@@ -139,6 +139,10 @@ pub fn project_db_lock_coc_item(
 }
 
 /// Amend a field on a COC item (requires initials + date). Creates amendment record.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tauri binds the existing custody amendment keys separately"
+)]
 #[tauri::command]
 pub fn project_db_amend_coc_item(
     window: tauri::Window,

@@ -43,15 +43,12 @@ pub mod ewf_export; // EWF/E01 export (write) commands using libewf-ffi
 #[cfg(test)]
 mod interruption_tests;
 mod physical_media;
-mod post_acquisition;
 
 pub mod aff4_export; // AFF4 forensic container export (pure-Rust writer)
 mod ewf_export_types;
-mod ewf_helpers;
 pub mod ewf_read; // EWF image info reader (libewf-ffi)
 pub mod export;
 pub mod hash;
-pub(crate) mod hash_queue;
 pub mod l01_export; // L01 logical evidence export (pure-Rust writer)
 pub mod lazy_loading;
 pub mod memory_capture; // Live RAM capture (Linux /proc/kcore, Windows WinPmem)

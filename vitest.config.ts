@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -10,6 +11,7 @@ import solidPlugin from "vite-plugin-solid";
 export default defineConfig({
   plugins: [solidPlugin() as any],
   resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
     conditions: ["development", "browser"],
   },
   test: {

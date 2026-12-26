@@ -144,23 +144,26 @@ Download the latest release for your platform from the [Releases page](https://g
 
 ### Build from Source
 
-Requires Node.js 18+, Rust stable toolchain, and [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
+Use Node.js 22 (as in CI), the stable Rust toolchain and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
 git clone https://github.com/tmreyno/CORE.git
+git clone https://github.com/tmreyno/core-shared.git
 cd CORE
-npm install
+# For a fresh checkout, use the same revision as CI.
+(cd ../core-shared && git checkout "$(awk '/^        ref:/ {print $2}' ../CORE/.github/actions/checkout-core-shared/action.yml)" && npm ci)
+npm ci
 npm run tauri build
 ```
 
 ### Development
 
 ```bash
-npm install
+npm ci
 npm run tauri dev          # Hot-reload development mode
 
-cd src-tauri && cargo test # Rust backend tests
-npx vitest                 # Frontend tests
+cargo test --locked --workspace -- --test-threads=1
+npm run check:frontend     # Types, contracts, tests and production bundle
 ```
 
 ---
@@ -196,28 +199,31 @@ CORE-FFX uses a two-process architecture: a Rust backend handles all file I/O, p
 
 ### Project Structure
 
+Start with the [architecture map](ARCHITECTURE.md) for file ownership, request
+flow and compatibility checks. For local builds, see the
+[shared dependency setup](docs/architecture/DEPENDENCIES.md).
+
 ```text
-CORE-FFX/
-├── src/                        # Frontend (SolidJS + TypeScript)
-│   ├── components/             # UI components (Evidence tree, viewers, panels)
-│   ├── hooks/                  # State management + Tauri IPC bridge
-│   ├── styles/                 # CSS design system (tokens, Tailwind config)
-│   ├── types/                  # TypeScript type definitions
-│   ├── api/                    # Backend API wrappers
-│   └── report/                 # Report generation UI
-├── src-tauri/                  # Backend (Rust + Tauri v2)
-│   └── src/
-│       ├── commands/           # Tauri IPC command handlers
-│       ├── containers/         # Container abstraction layer
-│       ├── viewer/             # File viewers and content parsers
-│       ├── ad1/, ewf/, ufed/   # Format-specific parsers
-│       ├── l01_writer/         # Pure-Rust L01 logical evidence writer
-│       ├── common/             # Shared utilities + filesystem drivers
-│       ├── processed/          # Third-party forensic DB parsers
-│       └── project/            # Project management and merge
-├── libewf-ffi/                 # Rust FFI bindings for libewf (EWF read/write)
-├── sevenzip-ffi/               # C library + Rust FFI for 7z creation (LZMA SDK 24.09)
-└── docs/                       # Technical documentation
+CORE/
+├── src/
+│   ├── app/                 Window layout, lifecycle, menus and navigation
+│   ├── features/            Feature UI, hooks, APIs and tests
+│   ├── shared/              Reusable controls and hooks
+│   ├── infrastructure/      Tauri transport, platform APIs and events
+│   ├── api/                 Common typed command groups
+│   └── types/               Shared application models
+├── src-tauri/src/
+│   ├── app/                 Startup and edition registration
+│   ├── commands/            Tauri command handlers
+│   ├── services/            Native operations
+│   ├── storage/             Project files, databases and recovery
+│   ├── adapters/            Format integration
+│   └── infrastructure/      Paths, logging and runtime helpers
+├── crates/                  Reusable forensic libraries
+├── libewf-ffi/              Native EWF bindings
+├── sevenzip-ffi/            Native 7-Zip bindings
+├── tests/                   Command contracts, fixtures and WebKit tests
+└── docs/                    Architecture, validation and reference material
 ```
 
 ---

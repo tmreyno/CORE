@@ -463,7 +463,7 @@ mod tests {
     #[cfg(feature = "flavor-review")]
     #[test]
     fn legacy_report_rechecks_project_instance_after_rendering() {
-        use super::super::PROJECT_DBS;
+        use crate::storage::sessions::replace_test_database;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.cffx");
         let mut project = serde_json::to_value(crate::project::FFXProject::new(".")).unwrap();
@@ -486,18 +486,18 @@ mod tests {
              INSERT INTO sessions(session_id,user,started_at,app_version) VALUES('a1','examiner','now','1');"
         ).unwrap();
         let label = "report-render-reopen";
-        PROJECT_DBS.lock().insert(label.into(), db);
+        replace_test_database(label, Some(db));
         scope.with_output(label, || Ok(()), |_, _| Ok(())).unwrap();
         let result = scope.with_output(
             label,
             || {
                 let replacement = open();
-                PROJECT_DBS.lock().insert(label.into(), replacement);
+                replace_test_database(label, Some(replacement));
                 Ok(())
             },
             |_, _| panic!("must not publish against a reopened instance"),
         );
-        PROJECT_DBS.lock().remove(label);
+        replace_test_database(label, None);
         assert!(result.unwrap_err().contains("project changed"));
     }
 

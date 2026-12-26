@@ -2,7 +2,9 @@
 use super::*;
 use crate::project::FFXProject;
 use crate::project_db::{DbActivityEntry, DbProjectSession};
+use crate::storage::sessions::{lock_case, WindowSave};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 fn fixture(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name).with_extension("cffx");
@@ -52,6 +54,64 @@ fn audit(path: &Path) -> Vec<String> {
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap()
+}
+
+#[test]
+fn review_fixture_save_as_keeps_case_history_independent() {
+    let fixture = include_bytes!("../../../../tests/fixtures/projects/review-v2.cffx");
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("review.cffx");
+    let destination = temp.path().join("handoff").join("copy.cffx");
+    fs::create_dir(destination.parent().unwrap()).unwrap();
+    fs::write(&source, fixture).unwrap();
+    let label = "isolation-review-copy";
+    open(label, &source).unwrap();
+    let original = ProjectOwner::capture(label).unwrap();
+    original
+        .with(|db| db.insert_activity(&activity("alice")))
+        .unwrap();
+
+    let mut review = crate::project::load_project(source.to_str().unwrap())
+        .project
+        .unwrap();
+    review.name = "Handoff review".into();
+    review.touch();
+    let result = WindowSave::capture(label)
+        .save(&mut review, destination.to_str(), source.to_str())
+        .unwrap();
+    assert!(result.success, "{:?}", result.error);
+
+    // A queued write from before Save As cannot follow the window to its copy.
+    let copy_only = DbActivityEntry {
+        id: "second-entry".into(),
+        ..activity("bob")
+    };
+    assert!(original.with(|db| db.insert_activity(&copy_only)).is_err());
+    let owner = ProjectOwner::capture(label).unwrap();
+    owner.with(|db| db.insert_activity(&copy_only)).unwrap();
+    cleanup_window_project_db(label);
+
+    open(label, &destination).unwrap();
+    let restored = crate::project::load_project(destination.to_str().unwrap())
+        .project
+        .unwrap();
+    assert_eq!(restored.project_id, "fixture-review-02");
+    assert_eq!(restored.name, "Handoff review");
+    assert_eq!(restored.db_path.as_deref(), Some("copy.ffxdb"));
+    assert_eq!(
+        restored.tabs[0].viewer_state["viewerSelection"],
+        serde_json::json!([512, 574])
+    );
+    let searches = with_project_db(label, |db| db.get_saved_searches()).unwrap();
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].query, r#""sample text""#);
+    assert_eq!(searches[0].query, restored.saved_searches[0].query);
+    assert!(searches[0].case_sensitive);
+    cleanup_window_project_db(label);
+
+    assert_eq!(fs::read(&source).unwrap(), fixture);
+    assert_eq!(audit(&source), ["alice"]);
+    assert_eq!(audit(&destination), ["alice", "bob"]);
 }
 
 #[test]
@@ -304,7 +364,7 @@ fn merge_can_target_new_output_or_its_own_pinned_open_case_only() {
         .is_err());
     own.with_merge_destination(&inputs, first, || ()).unwrap();
     own.with_merge_destination(&inputs, dest.to_str().unwrap(), || {
-        assert!(ownership::lock_case(&dest).is_err());
+        assert!(lock_case(&dest).is_err());
     })
     .unwrap();
     open(window, &a).unwrap();
@@ -332,7 +392,7 @@ fn mismatched_database_and_orphan_wal_never_install() {
     let bytes = fs::read(&db).unwrap();
     assert!(open(label, &b).unwrap_err().contains("different project"));
     assert_eq!(fs::read(&db).unwrap(), bytes);
-    assert!(!PROJECT_DBS.lock().contains_key(label));
+    assert!(!sessions::is_open(label));
     fs::remove_file(&db).unwrap();
     let wal = db.with_extension("ffxdb-wal");
     fs::write(&wal, b"preserve").unwrap();
@@ -380,7 +440,7 @@ fn failed_legacy_import_rolls_back_and_retries_as_one_unit() {
     assert!(open(label, &path)
         .unwrap_err()
         .contains("injected import error"));
-    assert!(!PROJECT_DBS.lock().contains_key(label));
+    assert!(!sessions::is_open(label));
     let c = rusqlite::Connection::open(&target).unwrap();
     for table in ["users", "sessions"] {
         assert_eq!(

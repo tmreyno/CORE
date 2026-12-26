@@ -1,5 +1,7 @@
 # CORE-FFX Hooks
 
+See the [current source map](../../docs/architecture/FRONTEND.md) for feature locations and ownership.
+
 Custom SolidJS hooks that manage state and bridge to Tauri commands.
 
 ## Hooks
@@ -15,7 +17,7 @@ Evidence file management and discovery.
 - System stats listener (`system-stats`)
 
 ```tsx
-import { useFileManager } from "./hooks";
+import { useFileManager } from "@/hooks";
 
 const fileManager = useFileManager();
 
@@ -42,7 +44,7 @@ Utilities for reading data from various evidence sources (disk files, AD1 entrie
 - `getSourceFilename(source)` — extract the display filename from a source
 
 ```tsx
-import { readBytesFromSource, readTextFromSource, getSourceKey } from "./hooks";
+import { readBytesFromSource, readTextFromSource, getSourceKey } from "@/hooks";
 
 // Read bytes from an evidence entry
 const result = await readBytesFromSource(entrySource, 0, 512);
@@ -64,7 +66,7 @@ Hash computation and verification.
 - Hash history tracking
 
 ```tsx
-import { useHashManager } from "./hooks";
+import { useHashManager } from "@/hooks";
 
 const hashManager = useHashManager();
 
@@ -87,7 +89,7 @@ SQLite-backed settings and session data persistence.
 - Session state management
 
 ```tsx
-import { useDatabase, getLatestHash } from "./hooks";
+import { useDatabase, getLatestHash } from "@/hooks";
 
 // Get stored hash
 const hash = await getLatestHash(filePath, "SHA-256", "full");
@@ -103,7 +105,7 @@ Project file (.cffx) management.
 - Recent projects tracking
 
 ```tsx
-import { useProject } from "./hooks";
+import { useProject } from "@/hooks";
 
 const project = useProject();
 
@@ -131,7 +133,7 @@ Write-through sync layer for the per-project `.ffxdb` SQLite database.
 - Covers bookmarks, notes, activity, tags, sessions, evidence files, hashes, verifications, reports, saved searches, UI state
 
 ```tsx
-import { dbSync } from "./hooks/project/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 
 dbSync.upsertBookmark(bookmark);
 dbSync.insertActivity(entry);
@@ -152,7 +154,7 @@ Seeds the `.ffxdb` from the loaded `.cffx` project on first open.
 - Seeds bookmarks, notes, activity log, tags, sessions, saved searches, reports, evidence files, cached hashes
 
 ```tsx
-import { seedDatabaseFromProject } from "./hooks/project/useProjectDbRead";
+import { seedDatabaseFromProject } from "@/features/projects/api/useProjectDbRead";
 
 await seedDatabaseFromProject(project);
 ```
@@ -174,7 +176,7 @@ Bridges native menu bar events to frontend handlers. Called once in `App.tsx`.
 - Auto-cleans up listener via `onCleanup()`
 
 ```tsx
-import { useMenuActions } from "./hooks";
+import { useMenuActions } from "@/hooks";
 
 useMenuActions({
   onOpenProject: () => handleLoadProject(),
@@ -189,7 +191,7 @@ useMenuActions({
 **Event flow:** `menu.rs` → `handle_menu_event()` → `emit("menu-action", id)` → `useMenuActions` switch → callback.
 
 ```tsx
-import { useProcessedDatabases } from "./hooks";
+import { useProcessedDatabases } from "@/hooks";
 
 const processedDb = useProcessedDatabases();
 
@@ -210,7 +212,7 @@ Smoothed progress statistics (speed, ETA, elapsed) for long-running acquisition 
 - Auto-ticking elapsed timer (1 s interval, auto-cleaned up)
 
 ```tsx
-import { createProgressTracker } from "./hooks/useProgressTracker";
+import { createProgressTracker } from "@/shared/hooks/useProgressTracker";
 
 const tracker = createProgressTracker();
 
@@ -244,7 +246,7 @@ Manages the App component's mount/cleanup lifecycle. Extracted from App.tsx to k
 - Preview-cache cleanup is backend-owned during deferred startup so frontend reload/unmount does not invoke `cleanup_preview_cache`
 
 ```tsx
-import { useAppLifecycle } from "./hooks/useAppLifecycle";
+import { useAppLifecycle } from "@/app/hooks/useAppLifecycle";
 
 const { windowWidth, isCompact } = useAppLifecycle({
   fileManager,
@@ -270,7 +272,7 @@ Detects and exposes portable mode status (zero-footprint operation from USB/remo
 - Signals: `isPortable()`, `config()`, `status()`, `ready()`
 
 ```tsx
-import { usePortableMode } from "./hooks/usePortableMode";
+import { usePortableMode } from "@/app/hooks/usePortableMode";
 
 const portable = usePortableMode();
 portable.check();  // Query backend (safe to call multiple times)
@@ -288,7 +290,7 @@ Applies `AppPreferences` to the DOM via reactive `createEffect` hooks. Called on
 - System theme change listener (re-resolves when `prefers-color-scheme` changes)
 
 ```tsx
-import { usePreferenceEffects } from "./hooks/usePreferenceEffects";
+import { usePreferenceEffects } from "@/features/settings/hooks/usePreferenceEffects";
 
 usePreferenceEffects(() => preferences());
 // No return value — all effects are side-effect only
@@ -306,7 +308,7 @@ Manages the Tantivy full-text search index lifecycle, tied to project open/close
 - Provides indexing state and stats
 
 ```tsx
-import { useSearchIndex } from "./hooks/useSearchIndex";
+import { useSearchIndex } from "@/features/search/hooks/useSearchIndex";
 
 const searchIndex = useSearchIndex({
   hasProject: () => !!project(),
@@ -335,7 +337,7 @@ Reactive hook for workspace mode management (feature module system).
 - Exports `TAB_MODULE_MAP` (sidebar tab → module) and `ACTION_MODULE_MAP` (quick action → module)
 
 ```tsx
-import { useWorkspaceMode, TAB_MODULE_MAP, ACTION_MODULE_MAP } from "./hooks/useWorkspaceMode";
+import { useWorkspaceMode, TAB_MODULE_MAP, ACTION_MODULE_MAP } from "@/features/workspace/hooks/useWorkspaceMode";
 
 const workspaceMode = useWorkspaceMode();
 
@@ -359,7 +361,7 @@ Context menu for text selected inside document viewers.
 - Four actions: Bookmark Selection, Note from Selection, Search for Selection, Copy
 
 ```tsx
-import { useTextSelectionMenu } from "./hooks/useTextSelectionMenu";
+import { useTextSelectionMenu } from "@/shared/hooks/useTextSelectionMenu";
 
 const selectionMenu = useTextSelectionMenu({
   onBookmarkSelection: (text) => addBookmark(text),
@@ -381,7 +383,7 @@ Theme management (light/dark/system).
 - CSS class application
 
 ```tsx
-import { useTheme } from "./hooks";
+import { useTheme } from "@/hooks";
 
 const { theme, setTheme, toggleTheme, isDark } = useTheme();
 
@@ -409,7 +411,7 @@ Focus trapping for modals and dialogs.
 - Keyboard navigation (Tab, Shift+Tab)
 
 ```tsx
-import { useFocusTrap } from "./hooks";
+import { useFocusTrap } from "@/hooks";
 
 function Modal(props) {
   const modalRef = useFocusTrap(props.isOpen);
@@ -432,7 +434,7 @@ Undo/redo state management.
 - Undo/redo operations
 
 ```tsx
-import { useHistory, createStateCommand } from "./hooks";
+import { useHistory, createStateCommand } from "@/hooks";
 
 const history = useHistory({ maxHistory: 50 });
 
@@ -458,9 +460,9 @@ const canRedo = history.canRedo();
 
 ---
 
-## Acquire Hooks (`acquire/`)
+## Acquire Hooks ([source](../features/acquisition/hooks))
 
-### acquire/types.ts
+### types.ts
 
 Type definitions for the acquisition runner system.
 
@@ -470,7 +472,7 @@ Type definitions for the acquisition runner system.
 - `defaultConfig()`: Returns sensible defaults for each `AcquisitionTaskType`
 - `AcquisitionTask`: Full task record with id, config, status, progress, timing, results, companion ref
 
-### acquire/useAcquisitionRunner.ts
+### useAcquisitionRunner.ts
 
 Sequential acquisition orchestrator — runs queued acquisition tasks one at a time, ordered by priority.
 
@@ -481,7 +483,7 @@ Sequential acquisition orchestrator — runs queued acquisition tasks one at a t
 - Tracks per-task progress, timing, and results
 
 ```tsx
-import { useAcquisitionRunner } from "./hooks/acquire/useAcquisitionRunner";
+import { useAcquisitionRunner } from "@/features/acquisition/hooks/useAcquisitionRunner";
 
 const runner = useAcquisitionRunner({ fileManager, hashManager, projectManager, toast });
 
@@ -495,9 +497,9 @@ runner.clearCompleted();  // Remove finished tasks from queue
 
 ---
 
-## Export Hooks (`export/`)
+## Export Hooks ([source](../features/export/hooks))
 
-### export/companionHelper.ts
+### companionHelper.ts
 
 Writes companion sidecar `.ffx-companion.json` files and creates `evidence_collection` + `collected_item` records in `.ffxdb` after every successful acquisition.
 
@@ -506,7 +508,7 @@ Writes companion sidecar `.ffx-companion.json` files and creates `evidence_colle
 - Both operations are fire-and-forget — errors are logged but never fail the acquisition UI
 - Works for all acquisition types: E01, L01, AFF4, Raw, 7z, file copy, memory, triage
 
-### export/useExportCommon.ts
+### useExportCommon.ts
 
 Shared export state used by all format-specific export hooks.
 
@@ -516,7 +518,7 @@ Shared export state used by all format-specific export hooks.
 - `removeSourceByPath(path)` — used by sidebar bidirectional sync
 
 ```tsx
-import { useExportCommon } from "./hooks/export/useExportCommon";
+import { useExportCommon } from "@/features/export/hooks/useExportCommon";
 
 const common = useExportCommon({ initialDestination: "/exports/" });
 
@@ -526,31 +528,31 @@ common.handleAddDriveSource(path); // Adds drive path directly
 common.clearAllSources();
 ```
 
-### export/useEwfExportState.ts
+### useEwfExportState.ts
 
 E01 forensic image creation via `ewf_create_image` (libewf-ffi).
 
-### export/useL01ExportState.ts
+### useL01ExportState.ts
 
 L01 logical evidence creation via `l01_create_image` (pure-Rust l01_writer).
 
-### export/useAff4ExportState.ts
+### useAff4ExportState.ts
 
 AFF4 forensic container creation via `aff4_create_image` (pure-Rust ffx-aff4).
 
-### export/useRawExportState.ts
+### useRawExportState.ts
 
 Raw disk image creation via `raw_create_image` with segmentation and concurrent hashing.
 
-### export/useNativeExportState.ts
+### useNativeExportState.ts
 
 7z archive creation + native file copy via `create_7z_archive` / `export_files`.
 
-### export/useMemoryDumpState.ts
+### useMemoryDumpState.ts
 
 Live RAM capture via `memory_capture` (Linux `/proc/kcore`, Windows WinPmem).
 
-### export/useTriageState.ts
+### useTriageState.ts
 
 Forensic triage collection + credential/secret scanning via `triage_collect`.
 
@@ -562,101 +564,17 @@ All export state hooks follow the same pattern:
 
 ---
 
-## Architecture
+## Where to put hooks
 
-```text
-hooks/
-├── index.ts                  # Barrel exports
-├── README.md                 # This file
-├── hashUtils.ts              # Hash utility helpers
-│
-│ # Core hooks
-├── useEntrySource.ts         # Evidence source read utilities
-├── useFileManager.ts         # File discovery & management
-├── useHashManager.ts         # Hash computation
-├── useHashComputation.ts     # Batch hash orchestration
-├── useHashHistory.ts         # Hash history tracking
-├── useDatabase.ts            # SQLite persistence
-├── useProject.ts             # Project management
-├── useProcessedDatabases.ts  # Processed DB parsing
-├── useAppState.ts            # Global app state
-├── useAppActions.ts          # App-wide actions
-├── useAppHandlers.ts         # App-level event handlers
-├── useAppLifecycle.ts        # Mount/cleanup lifecycle (system stats, resize, session restore, passive WAL checkpoint)
-├── useMenuActions.ts         # Native menu bar event bridge
-├── useSearchIndex.ts         # Tantivy search index lifecycle
-├── useWorkspaceMode.ts       # Workspace mode / feature module management
-├── usePortableMode.ts        # Portable mode detection (zero-footprint USB)
-├── useProgressTracker.ts     # Smoothed progress stats (EMA speed/ETA)
-├── useLoadingState.ts        # Global loading indicator
-├── usePreferenceEffects.ts   # Preference → DOM side effects
-├── useImportAcquisitions.ts  # Import acquisitions from companion files
-│
-│ # Project sub-hooks
-├── project/
-│   ├── index.ts              # Project hook exports
-│   ├── types.ts              # Project types
-│   ├── projectHelpers.ts     # Project utility helpers
-│   ├── projectSetup.ts       # Project setup logic
-│   ├── useProjectState.ts    # Project state management
-│   ├── useProjectIO.ts       # Project file I/O
-│   ├── useProjectHelpers.ts  # Project helper utilities
-│   ├── useAutoSave.ts        # Auto-save functionality
-│   ├── useBookmarks.ts       # Evidence bookmarks
-│   ├── useNotes.ts           # Case notes
-│   ├── useActivityLog.ts     # Activity logging
-│   ├── useProjectDbSync.ts   # Write-through sync to .ffxdb
-│   ├── useProjectDbRead.ts   # Seed .ffxdb from .cffx on load
-│   └── useExaminerProfile.ts # Examiner profile persistence
-│
-│ # Acquire sub-hooks
-├── acquire/
-│   ├── types.ts              # AcquisitionTask, AcquisitionTaskType, ACQUISITION_PRIORITY
-│   └── useAcquisitionRunner.ts # Sequential acquisition orchestrator
-│
-│ # Export sub-hooks
-├── export/
-│   ├── types.ts              # Export-specific types
-│   ├── companionHelper.ts    # Companion sidecar + evidence collection records
-│   ├── useExportCommon.ts    # Shared export state (sources, destination, drives)
-│   ├── useEwfExportState.ts  # E01 export handler
-│   ├── useL01ExportState.ts  # L01 logical export handler
-│   ├── useAff4ExportState.ts # AFF4 export handler
-│   ├── useRawExportState.ts  # Raw disk image handler
-│   ├── useNativeExportState.ts # 7z archive + file copy handler
-│   ├── useMemoryDumpState.ts # Live RAM capture handler
-│   └── useTriageState.ts     # Forensic triage handler
-│
-│ # UI hooks
-├── useTheme.ts               # Theme management
-├── useFocusTrap.ts           # Modal focus trapping
-├── useHistory.tsx            # Undo/redo history
-├── useKeyboardHandler.ts     # Keyboard event handler
-├── usePanelResize.ts         # Panel resize logic
-├── useCenterPaneTabs.ts      # Center pane tab management
-├── useCommandPalette.tsx     # Command palette
-├── useCloseConfirmation.ts   # Unsaved changes guard
-├── useWindowTitle.ts         # Window title management
-├── useTextSelectionMenu.ts   # Text selection context menu (bookmark/note/search)
-│
-│ # Feature hooks
-├── useActivityLogging.ts     # Activity logging side effects
-├── useActivityManager.ts     # Running operation tracking
-├── useActivityTimeline.ts    # Activity timeline
-├── useEntryNavigation.ts     # Evidence entry click-to-open
-├── useExportState.ts         # Export panel state orchestrator
-├── useLazyLoading.ts         # Lazy loading
-├── useProjectActions.ts      # Project save/load action bundle
-├── useProjectComparison.ts   # Project comparison
-├── useProjectTemplates.ts    # Project templates
-├── useProjectRecovery.ts     # Project recovery
-├── useWorkspaceProfiles.ts   # Workspace profiles
-└── useDatabaseEffects.ts     # Database side effects
-```
+- Window lifetime and menu hooks live in [the app](../app/hooks).
+- Workflow-specific hooks belong beside their [feature](../features).
+  The [project state directory](../features/projects/state) composes project
+  lifecycle. The [project API](../features/projects/api) owns database calls.
+- Shared behavior such as focus management belongs in [shared hooks](../shared/hooks).
 
 ## Exports
 
-All hooks and utilities are exported from `index.ts`:
+The [aggregate exports](index.ts) support existing callers. A feature can import directly from its own modules.
 
 ```tsx
 import {
@@ -675,7 +593,7 @@ import {
   // Utilities
   createStateCommand,
   getLatestHash,
-} from "./hooks";
+} from "@/hooks";
 ```
 
 ---
@@ -689,4 +607,4 @@ import {
 
 ## Tauri Integration
 
-Hooks invoke backend commands with `invoke()` and listen to events for progress and system stats.
+Hooks call a feature API and listen to events for progress and system stats. Keep direct invocation in the [native bridge](../infrastructure/tauri/invoke.ts).
