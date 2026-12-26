@@ -8782,8 +8782,14 @@ COMMIT
 
     #[test]
     fn preserves_registry_tick_precision_and_distinguishes_transaction_logs() {
-        assert_eq!(filetime_to_rfc3339(116444735999999999).as_deref(), Some("1969-12-31T23:59:59.999999900Z"));
-        assert_eq!(filetime_to_rfc3339(116444736000000001).as_deref(), Some("1970-01-01T00:00:00.000000100Z"));
+        assert_eq!(
+            filetime_to_rfc3339(116444735999999999).as_deref(),
+            Some("1969-12-31T23:59:59.999999900Z")
+        );
+        assert_eq!(
+            filetime_to_rfc3339(116444736000000001).as_deref(),
+            Some("1970-01-01T00:00:00.000000100Z")
+        );
         assert_eq!(filetime_to_rfc3339(u64::MAX), None);
         assert_eq!(filetime_to_rfc3339(0), None);
         let mut b = [0u8; 512];
