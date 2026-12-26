@@ -87,11 +87,11 @@ fn walk_nodes(
         }
         let (data, level) = page(reader, NBT, pointer, expected)?;
         if level > 0 {
-            for row in data.chunks_exact(24).rev() {
+            for row in data.as_chunks::<24>().0.iter().rev() {
                 pending.push((reference(row, 8)?, Some(level - 1)));
             }
         } else {
-            for row in data.chunks_exact(32) {
+            for row in data.as_chunks::<32>().0 {
                 if !visit(row)? {
                     return Some(());
                 }
@@ -117,7 +117,7 @@ impl Blocks {
             let (data, level) = page(&mut self.reader, BBT, pointer, expected)?;
             let mut selected = None;
             let mut previous = None;
-            for row in data.chunks_exact(24) {
+            for row in data.as_chunks::<24>().0 {
                 let lower = qword(row, 0)? & !1;
                 if previous.is_some_and(|last| lower <= last) {
                     return None;
@@ -206,7 +206,7 @@ impl Blocks {
         if count == 0 || expected == 0 || data.len() != 8 + count * 8 {
             return None;
         }
-        for child in data[8..].chunks_exact(8) {
+        for child in data[8..].as_chunks::<8>().0 {
             let bid = qword(child, 0)?;
             if (bid & 2 != 0) != (level == 2) {
                 return None;

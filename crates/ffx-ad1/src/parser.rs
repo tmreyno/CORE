@@ -1048,9 +1048,8 @@ impl Session {
             let at = Self::checked_zlib_chunk_table_entry_addr(table, index)
                 .ok_or_else(|| ContainerError::ParseError("AD1 chunk table overflow".into()))?;
             let slots = self.read_bytes(at, (n as usize + 1) * 8)?;
-            let mut addresses = slots
-                .chunks_exact(8)
-                .map(|v| u64::from_le_bytes(v.try_into().unwrap()));
+            let (entries, _) = slots.as_chunks::<8>();
+            let mut addresses = entries.iter().copied().map(u64::from_le_bytes);
             let mut offset = addresses.next().unwrap();
             for next in addresses {
                 let problem = |reason: &str| RangeFailure {
