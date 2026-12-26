@@ -210,6 +210,13 @@ pub use utils::parsing::{SharedCompanionInfo, SharedStoredHash};
 
 
 def main():
+    # Validate the complete legacy input before writing a manifest or any source.
+    if os.path.exists(os.path.join(DST, "lib.rs")):
+        raise SystemExit("AD1 is already extracted. Edit crates/ffx-ad1 or src-tauri/src/adapters/ad1.")
+    missing = [name for name in FILES if not os.path.isfile(os.path.join(SRC, name))]
+    if missing:
+        raise SystemExit("Missing legacy AD1 inputs: " + ", ".join(missing))
+
     # Create directory structure
     os.makedirs(os.path.join(DST, "operations"), exist_ok=True)
     os.makedirs(os.path.join(DST, "utils"), exist_ok=True)
