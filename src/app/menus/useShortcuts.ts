@@ -1,0 +1,143 @@
+// =============================================================================
+// CORE-FFX - Forensic File Explorer
+// Copyright (c) 2024-2026 CORE-FFX Project Contributors
+// Licensed under MIT License - see LICENSE file for details
+// =============================================================================
+
+import { useKeyboardHandler, createCommandPaletteActions } from "@/hooks";
+import { isAcquireEdition, isFullEdition } from "@/utils/edition";
+import { isTauri } from "@/utils/platform";
+import { log } from "@/app/appLog";
+import type { Investigation } from "@/app/navigation/useInvestigation";
+import type { Workspace } from "@/app/layout/useWorkspace";
+import type { ProjectWorkflow } from "@/app/lifecycle/useProjectWorkflow";
+import type { AppServices } from "@/app/useAppServices";
+import type { AcquisitionState } from "@/app/useAcquisitionState";
+import type { ExportNavigation } from "@/app/navigation/useExportNavigation";
+import type { ReviewTabs } from "@/app/navigation/useReviewTabs";
+
+export function useShortcuts({ services, workspace, acquisition, tabs, sources, projects, navigation }: {
+  navigation: Investigation;
+  workspace: Workspace;
+  projects: ProjectWorkflow;
+  services: AppServices;
+  acquisition: AcquisitionState;
+  sources: ExportNavigation;
+  tabs: ReviewTabs;
+}) {
+  const { actions, entryNav, handleHashActive, activeHashEntry } = navigation;
+  const {
+    setShowCommandPalette, setShowSettingsPanel, setShowSearchPanel, setShowPerformancePanel,
+    setShowShortcutsModal, setShowProjectWizard, setShowReportWizard, showCommandPalette,
+    showShortcutsModal, setShowMergeWizard, setShowImportWizard,
+  } = workspace.modals;
+  const { showPanel, setBookmarkNotesTab } = workspace;
+  const { setCurrentViewMode } = workspace.views;
+  const { setCollapsed: setLeftCollapsed } = workspace.panels.left;
+  const { setCollapsed: setRightCollapsed } = workspace.panels.right;
+  const {
+    handleLoadProject, handleNewProject, handleOpenDirectory, getSaveOptions, handleSaveProject,
+    handleSaveProjectAs, handleScanEvidence, handleCloseProject,
+  } = projects;
+  const { history, toast, projectManager, fileManager, hashManager, themeActions } = services;
+  const { acquireView, setAcquireView, isAcquireBrowse } = acquisition;
+  const { openGuide } = sources;
+  const { setShowQuickActions, centerPaneTabs, closeInvestigationTab } = tabs;
+
+  // ===========================================================================
+  // Keyboard Handler Hook - manages global shortcuts
+  // ===========================================================================
+  log.debug("Registering keyboard handler...");
+  useKeyboardHandler({
+    onBookmarkActive: actions.bookmark_add.run,
+    onSearch: actions.open_search.run,
+    onReport: actions.generate_report.run,
+    setShowCommandPalette,
+    setShowSettingsPanel,
+    setShowSearchPanel,
+    setShowPerformancePanel,
+    setShowShortcutsModal,
+    setShowProjectWizard,
+    setShowReportWizard,
+    onLoadProject: handleLoadProject,
+    onNewProject: handleNewProject,
+    onOpenDirectory: handleOpenDirectory,
+    showCommandPalette,
+    showShortcutsModal,
+    history,
+    toast,
+    projectManager,
+    buildSaveOptions: getSaveOptions,
+    onSave: handleSaveProject,
+    onSaveAs: handleSaveProjectAs,
+    acquireView,
+    setAcquireView,
+    isAcquireEdition,
+  });
+
+  // Command palette actions - uses extracted factory
+  const projectActionsForHome: import("@/components/layout/center-pane/types").ProjectActions = {
+              files: fileManager.discoveredFiles,
+              busy: fileManager.busy,
+              scanDir: fileManager.scanDir,
+              onSelect: file => { showPanel("evidence"); entryNav.handleSelectEvidenceFile(file); },
+              onScan: isTauri ? () => { showPanel("evidence"); void handleScanEvidence(); } : undefined,
+              onBrowse: isAcquireBrowse() || isFullEdition()
+                ? () => showPanel("evidence") : undefined,
+              onActivity: isFullEdition()
+                ? () => showPanel("activity") : undefined,
+              onSearch: isFullEdition() ? actions.open_search.run : undefined,
+              onReport: isFullEdition() ? actions.generate_report.run : undefined,
+              onSaved: isFullEdition() ? () => { setBookmarkNotesTab("bookmarks"); showPanel("bookmarks"); } : undefined,
+            };
+  const paletteBindings: Record<string, typeof actions.hash_all> = {
+    verify: actions.hash_all, "verify-selected": actions.hash_selected,
+    report: actions.generate_report, search: actions.open_search, export: actions.export_selected,
+    "evidence-collection": actions.evidence_collection, "evidence-collection-list": actions.collection_list,
+    "show-bookmarks": actions.show_bookmarks, deduplication: actions.deduplication, settings: actions.open_settings,
+  };
+  const paletteDefaults = createCommandPaletteActions({
+    fileManager,
+    hashManager,
+    setCurrentViewMode,
+    setLeftCollapsed,
+    setRightCollapsed,
+    setShowReportWizard,
+    setShowSettingsPanel,
+    setShowShortcutsModal,
+    setShowProjectWizard,
+    setShowSearchPanel,
+    hasProject: () => !!projectManager.hasProject(),
+    onOpenEvidenceCollection: actions.evidence_collection.run,
+    onOpenEvidenceCollectionList: actions.collection_list.run,
+    onOpenDirectory: handleOpenDirectory,
+    onOpenProject: handleLoadProject,
+    onNewProject: handleNewProject,
+    onCloseProject: () => { void handleCloseProject(); },
+    onOpenHelp: openGuide,
+    onOpenExport: actions.export_selected.run,
+    onToggleQuickActions: () => setShowQuickActions((prev) => !prev),
+    onHashActive: handleHashActive,
+    hasHashTarget: () => !!activeHashEntry() || !!fileManager.activeFile(),
+    onCycleTheme: () => themeActions.cycleTheme(),
+    onShowDashboard: () => showPanel("dashboard"),
+    onShowEvidence: () => showPanel("evidence"),
+    onShowProcessed: () => showPanel("processed"),
+    onShowCaseDocs: () => showPanel("casedocs"),
+    onShowActivity: () => showPanel("activity"),
+    onShowBookmarks: actions.show_bookmarks.run,
+    onCloseActiveTab: () => {
+      const tabId = centerPaneTabs.activeTabId();
+      if (tabId) closeInvestigationTab(tabId);
+    },
+    onCloseAllTabs: () => centerPaneTabs.closeAllTabs(),
+    onDeduplication: actions.deduplication.run,
+    onShowPerformance: () => setShowPerformancePanel(true),
+    setShowMergeWizard,
+    setShowImportWizard,
+  });
+
+  return { paletteDefaults, paletteBindings, projectActionsForHome };
+}
+
+export type Shortcuts = ReturnType<typeof useShortcuts>;
