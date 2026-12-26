@@ -80,6 +80,7 @@ function SectionHeader(props: { title: string; number?: string }) {
 
 export interface COCItemRowProps {
   item: COCItem;
+  isPendingTransfer: (id: string) => boolean;
   isExpanded: boolean;
   onToggle: () => void;
   onUpdate: (field: keyof COCItem, value: unknown) => void;
@@ -183,7 +184,7 @@ export function COCItemRow(props: COCItemRowProps) {
                   : "badge-error"
             }`}
           >
-            {(props.item.disposition || "in_custody").replace(/_/g, " ")}
+            {(props.item.disposition || "unrecorded").replace(/_/g, " ")}
           </span>
           {/* Lock button — only for draft items */}
           <Show when={!isLocked() && !isVoided()}>
@@ -228,8 +229,21 @@ export function COCItemRow(props: COCItemRowProps) {
                 {props.item.locked_at
                   ? new Date(props.item.locked_at).toLocaleDateString()
                   : "—"}
-                . Editing will open an amendment prompt.
+                .
               </span>
+              <select class="input-xs" aria-label="Amend locked field" onChange={e => {
+                const field = e.currentTarget.value as keyof COCItem;
+                if (field) props.onUpdate(field, props.item[field] ?? "");
+                e.currentTarget.value = "";
+              }}>
+                <option value="">Amend field…</option>
+                <For each={["description", "serial_number", "make", "model", "capacity", "source",
+                  "acquisition_date", "collected_date", "entered_custody_date", "submitted_by",
+                  "received_by", "received_location", "reason_submitted", "notes", "disposition_notes"]}>
+                  {field => <option value={field}>{field.replace(/_/g, " ")}</option>}
+                </For>
+              </select>
+
             </div>
           </Show>
 
@@ -458,6 +472,7 @@ export function COCItemRow(props: COCItemRowProps) {
                 disabled={isLocked()}
                 onChange={(e) => props.onUpdate("condition", e.currentTarget.value)}
               >
+                <option value="">Unrecorded</option>
                 <For each={EVIDENCE_CONDITIONS}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
               </select>
             </div>
@@ -478,7 +493,7 @@ export function COCItemRow(props: COCItemRowProps) {
             <div class="form-group">
               <label class="label">Date Collected</label>
               <input
-                type="datetime-local"
+                type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset"
                 class="input-sm"
                 value={props.item.collected_date || ""}
                 readOnly={isLocked()}
@@ -523,7 +538,7 @@ export function COCItemRow(props: COCItemRowProps) {
             <div class="form-group">
               <label class="label">Acquisition Date</label>
               <input
-                type="datetime-local"
+                type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset"
                 class="input-sm"
                 value={props.item.acquisition_date}
                 readOnly={isLocked()}
@@ -533,7 +548,7 @@ export function COCItemRow(props: COCItemRowProps) {
             <div class="form-group">
               <label class="label">Entered Custody Date</label>
               <input
-                type="datetime-local"
+                type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset"
                 class="input-sm"
                 value={props.item.entered_custody_date}
                 readOnly={isLocked()}
@@ -583,7 +598,7 @@ export function COCItemRow(props: COCItemRowProps) {
               <div class="space-y-2">
                 <For each={props.item.transfers}>
                   {(transfer, idx) => (
-                    <div class="p-2 rounded-lg bg-bg/50 border border-border/30 space-y-1.5">
+                    <fieldset disabled={isLocked() && !props.isPendingTransfer(transfer.id)} class="p-2 rounded-lg bg-bg/50 border border-border/30 space-y-1.5">
                       <div class="flex items-center justify-between">
                         <span class="text-2xs font-semibold text-txt-muted uppercase">
                           Transfer #{idx() + 1}
@@ -603,11 +618,12 @@ export function COCItemRow(props: COCItemRowProps) {
                         </div>
                         <div class="form-group">
                           <label class="label text-xs">Date/Time</label>
-                          <input type="datetime-local" class="input-xs" value={transfer.timestamp} onInput={(e) => props.onUpdateTransfer(transfer.id, "timestamp", e.currentTarget.value)} />
+                          <input type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset" class="input-xs" value={transfer.timestamp} onInput={(e) => props.onUpdateTransfer(transfer.id, "timestamp", e.currentTarget.value)} />
                         </div>
                         <div class="form-group">
                           <label class="label text-xs">Purpose</label>
                           <select class="input-xs" value={transfer.purpose} onChange={(e) => props.onUpdateTransfer(transfer.id, "purpose", e.currentTarget.value)}>
+                            <option value="">Unrecorded</option>
                             <For each={COC_TRANSFER_PURPOSES}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
                           </select>
                         </div>
@@ -618,7 +634,6 @@ export function COCItemRow(props: COCItemRowProps) {
                           <select
                             class="input-xs"
                             value={getTransferStorage(transfer).selectedValue}
-                            disabled={isLocked()}
                             onChange={(e) =>
                               updateTransferStorage(transfer.id, transfer, {
                                 selectedValue: e.currentTarget.value,
@@ -635,7 +650,6 @@ export function COCItemRow(props: COCItemRowProps) {
                             class="input-xs"
                             value={getTransferStorage(transfer).detail}
                             placeholder="Location after transfer"
-                            readOnly={isLocked()}
                             onInput={(e) =>
                               updateTransferStorage(transfer.id, transfer, {
                                 detail: e.currentTarget.value,
@@ -645,16 +659,17 @@ export function COCItemRow(props: COCItemRowProps) {
                         </div>
                         <div class="form-group">
                           <label class="label text-xs">Date Entered Storage</label>
-                          <input type="datetime-local" class="input-xs" value={transfer.storage_date || ""} readOnly={isLocked()} onInput={(e) => props.onUpdateTransfer(transfer.id, "storage_date", e.currentTarget.value)} />
+                          <input type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset" class="input-xs" value={transfer.storage_date || ""} onInput={(e) => props.onUpdateTransfer(transfer.id, "storage_date", e.currentTarget.value)} />
                         </div>
                         <div class="form-group">
                           <label class="label text-xs">Method</label>
-                          <select class="input-xs" value={transfer.method || "in_person"} disabled={isLocked()} onChange={(e) => props.onUpdateTransfer(transfer.id, "method", e.currentTarget.value)}>
+                          <select class="input-xs" value={transfer.method || ""} onChange={(e) => props.onUpdateTransfer(transfer.id, "method", e.currentTarget.value)}>
+                            <option value="">Unrecorded</option>
                             <For each={COC_TRANSFER_METHODS}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
                           </select>
                         </div>
                       </div>
-                    </div>
+                    </fieldset>
                   )}
                 </For>
               </div>
@@ -668,10 +683,11 @@ export function COCItemRow(props: COCItemRowProps) {
               <label class="label">Disposition</label>
               <select
                 class="input-sm"
-                value={props.item.disposition || "in_custody"}
+                value={props.item.disposition || ""}
                 disabled={isLocked()}
                 onChange={(e) => props.onUpdate("disposition", e.currentTarget.value)}
               >
+                <option value="">Unrecorded</option>
                 <For each={COC_DISPOSITIONS}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
               </select>
             </div>

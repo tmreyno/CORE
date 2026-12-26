@@ -46,6 +46,16 @@ describe("formatDuration", () => {
 // =============================================================================
 
 describe("formatTimestamp", () => {
+  it("flags impossible and offset-less dates instead of normalizing them locally", () => {
+    expect(formatTimestamp("2025-02-29T12:00:00Z")).toBe("Unresolved time");
+    expect(formatTimestamp("2025-11-02T01:30:00", false)).toBe("Unresolved time");
+  });
+
+  it("does not label a future date as a recent activity", () => {
+    const future = new Date(Date.now() + 86400000).toISOString();
+    expect(formatTimestamp(future)).toBe(`Future · ${future}`);
+  });
+
   it("returns 'just now' for very recent timestamps", () => {
     const now = new Date().toISOString();
     expect(formatTimestamp(now, true)).toBe("just now");

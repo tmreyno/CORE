@@ -9,8 +9,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{deserialize_datetime_flexible, deserialize_datetime_opt};
-
 /// Flexible hash algorithm deserializer that accepts enum or string
 fn deserialize_hash_algorithm<'de, D>(deserializer: D) -> Result<HashAlgorithm, D::Error>
 where
@@ -18,27 +16,8 @@ where
 {
     use serde::de::Error;
 
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum AlgoOrString {
-        Algo(HashAlgorithm),
-        String(String),
-    }
-
-    match AlgoOrString::deserialize(deserializer)? {
-        AlgoOrString::Algo(a) => Ok(a),
-        AlgoOrString::String(s) => match s.to_uppercase().as_str() {
-            "MD5" => Ok(HashAlgorithm::MD5),
-            "SHA1" | "SHA-1" => Ok(HashAlgorithm::SHA1),
-            "SHA256" | "SHA-256" => Ok(HashAlgorithm::SHA256),
-            "SHA512" | "SHA-512" => Ok(HashAlgorithm::SHA512),
-            "BLAKE2B" | "BLAKE2" => Ok(HashAlgorithm::Blake2b),
-            "BLAKE3" => Ok(HashAlgorithm::Blake3),
-            "XXH3" => Ok(HashAlgorithm::XXH3),
-            "XXH64" => Ok(HashAlgorithm::XXH64),
-            _ => Err(D::Error::custom(format!("Unknown hash algorithm: {}", s))),
-        },
-    }
+    let name = String::deserialize(deserializer)?;
+    super::super::integrity::algorithm(&name).map_err(D::Error::custom)
 }
 
 /// Supported hash algorithms
@@ -71,7 +50,6 @@ impl HashAlgorithm {
 
 /// Hash record
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
 pub struct HashRecord {
     /// Item being hashed (also accepts item_reference from frontend)
     #[serde(alias = "item_reference")]
@@ -82,11 +60,7 @@ pub struct HashRecord {
     /// Hash value (hex string)
     pub value: String,
     /// When the hash was computed (also accepts timestamp from frontend)
-    #[serde(
-        default,
-        alias = "timestamp",
-        deserialize_with = "deserialize_datetime_opt"
-    )]
+    #[serde(default, alias = "timestamp")]
     pub computed_at: Option<DateTime<Utc>>,
     /// Verification status
     #[serde(default)]
@@ -115,16 +89,16 @@ impl Default for HashRecord {
 
 /// Timeline event
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
 pub struct TimelineEvent {
     /// Event timestamp
-    #[serde(deserialize_with = "deserialize_datetime_flexible")]
     pub timestamp: DateTime<Utc>,
     /// Timestamp type (created, modified, accessed, etc.)
+    #[serde(default)]
     pub timestamp_type: String,
     /// Event description
     pub description: String,
     /// Source of the event
+    #[serde(default)]
     pub source: String,
     /// Related file or artifact
     #[serde(default)]
@@ -153,7 +127,6 @@ impl Default for TimelineEvent {
 
 /// Chain of custody record
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct CustodyRecord {
     /// Evidence item ID
     #[serde(default)]
@@ -226,6 +199,9 @@ impl CustodyRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CocItem {
+    /// Preserve additional source, storage and audit fields from the wizard.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
     /// Internal UI identifier
     pub id: String,
     /// Unique COC item number (e.g., "24-06627-011")
@@ -282,6 +258,9 @@ pub struct CocItem {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CocTransfer {
+    /// Preserve additional source, storage and audit fields from the wizard.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
     /// Internal UI identifier
     pub id: String,
     /// Date/time of transfer
@@ -304,6 +283,9 @@ pub struct CocTransfer {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CocHashValue {
+    /// Preserve additional source, storage and audit fields from the wizard.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
     /// Hash algorithm (e.g., "MD5", "SHA-256")
     pub algorithm: String,
     /// Hash value string
@@ -311,8 +293,10 @@ pub struct CocHashValue {
     /// Whether the hash has been verified
     pub verified: Option<bool>,
     /// Timestamp of hash computation
+    #[serde(alias = "computed_at")]
     pub timestamp: Option<String>,
     /// Reference to evidence item
+    #[serde(alias = "item")]
     pub item_reference: Option<String>,
 }
 

@@ -19,7 +19,7 @@ use core_types::mobile::{MobileEvidenceCollectionPackageCocItem, MobileProject};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use tracing::warn;
 
@@ -218,13 +218,9 @@ fn build_linked_coc_items(
 
     let mut export_items = Vec::with_capacity(linked_coc_ids.len());
     for coc_item_id in linked_coc_ids {
-        let Some(coc_item) = coc_item_map.get(&coc_item_id) else {
-            warn!(
-                coc_item_id = %coc_item_id,
-                "Collected item references missing COC item during package export"
-            );
-            continue;
-        };
+        let coc_item=coc_item_map.get(&coc_item_id).ok_or_else(||
+            format!("Missing or voided linked custody record {coc_item_id}. Refusing incomplete package.")
+        )?;
 
         let transfers: Vec<core_types::coc::DbCocTransfer> = convert_shared_type(
             &db.get_coc_transfers(&coc_item_id)
@@ -280,14 +276,16 @@ fn convert_import_package(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    Ok(bounded_import_package(ImportedEvidenceCollectionPackage {
+    let converted = ImportedEvidenceCollectionPackage {
         source_app: package.source_app,
         source_case_number: package.project.case_number,
         source_case_title: package.project.case_title,
         source_examiner_name: package.project.examiner_name,
         collections,
         coc_items,
-    }))
+    };
+    validate_package(&converted)?;
+    Ok(converted)
 }
 
 fn build_evidence_collection_package(
@@ -295,27 +293,22 @@ fn build_evidence_collection_package(
     collection_id: &str,
     source_app: &str,
 ) -> Result<EvidenceCollectionPackage, String> {
-    let collection = bounded_evidence_collection(
-        db.get_evidence_collection_by_id(collection_id)
-            .map_err(|e| {
-                format!(
-                    "Failed to load evidence collection {}: {}",
-                    collection_id, e
-                )
-            })?,
-    );
-    let items: Vec<_> = db
-        .get_collected_items(collection_id)
+    let collection = db
+        .get_evidence_collection_by_id(collection_id)
         .map_err(|e| {
             format!(
-                "Failed to load collected items for {}: {}",
+                "Failed to load evidence collection {}: {}",
                 collection_id, e
             )
-        })?
-        .into_iter()
-        .take(MAX_COLLECTION_RESPONSE_ROWS)
-        .map(bounded_collected_item)
-        .collect();
+        })?;
+    validate_record(&collection, bounded_evidence_collection)?;
+    let items: Vec<_> = db.get_collected_items(collection_id).map_err(|e| {
+        format!(
+            "Failed to load collected items for {}: {}",
+            collection_id, e
+        )
+    })?;
+    validate_rows(&items, bounded_collected_item)?;
     let coc_items = build_linked_coc_items(db, &items)?;
 
     Ok(EvidenceCollectionPackage {
@@ -338,7 +331,7 @@ pub fn project_db_upsert_evidence_collection(
     window: tauri::Window,
     record: DbEvidenceCollection,
 ) -> Result<(), String> {
-    let record = bounded_evidence_collection(record);
+    validate_record(&record, bounded_evidence_collection)?;
     with_project_db(window.label(), |db| db.upsert_evidence_collection(&record))
 }
 
@@ -351,12 +344,9 @@ pub fn project_db_get_evidence_collections(
     with_project_db(window.label(), |db| {
         db.get_evidence_collections(case_number.as_deref())
     })
-    .map(|collections| {
-        collections
-            .into_iter()
-            .take(MAX_COLLECTION_RESPONSE_ROWS)
-            .map(bounded_evidence_collection)
-            .collect()
+    .and_then(|rows| {
+        validate_rows(&rows, bounded_evidence_collection)?;
+        Ok(rows)
     })
 }
 
@@ -375,8 +365,10 @@ pub fn project_db_get_evidence_collection_by_id(
     window: tauri::Window,
     id: String,
 ) -> Result<DbEvidenceCollection, String> {
-    with_project_db(window.label(), |db| db.get_evidence_collection_by_id(&id))
-        .map(bounded_evidence_collection)
+    with_project_db(window.label(), |db| db.get_evidence_collection_by_id(&id)).and_then(|entry| {
+        validate_record(&entry, bounded_evidence_collection)?;
+        Ok(entry)
+    })
 }
 
 /// Export a single evidence collection as the canonical portable package JSON.
@@ -391,8 +383,7 @@ pub fn project_db_export_evidence_collection_package(
 
         let json = serde_json::to_string_pretty(&package)
             .map_err(|e| format!("Failed to serialize evidence collection package: {}", e))?;
-        std::fs::write(&output_path, json)
-            .map_err(|e| format!("Failed to write evidence collection package: {}", e))?;
+        publish_package(Path::new(&output_path), &json)?;
 
         Ok(output_path)
     })
@@ -441,7 +432,7 @@ pub fn project_db_upsert_collected_item(
     window: tauri::Window,
     record: DbCollectedItem,
 ) -> Result<(), String> {
-    let record = bounded_collected_item(record);
+    validate_record(&record, bounded_collected_item)?;
     with_project_db(window.label(), |db| db.upsert_collected_item(&record))
 }
 
@@ -451,12 +442,9 @@ pub fn project_db_get_collected_items(
     window: tauri::Window,
     collection_id: String,
 ) -> Result<Vec<DbCollectedItem>, String> {
-    with_project_db(window.label(), |db| db.get_collected_items(&collection_id)).map(|items| {
-        items
-            .into_iter()
-            .take(MAX_COLLECTION_RESPONSE_ROWS)
-            .map(bounded_collected_item)
-            .collect()
+    with_project_db(window.label(), |db| db.get_collected_items(&collection_id)).and_then(|rows| {
+        validate_rows(&rows, bounded_collected_item)?;
+        Ok(rows)
     })
 }
 
@@ -465,12 +453,9 @@ pub fn project_db_get_collected_items(
 pub fn project_db_get_all_collected_items(
     window: tauri::Window,
 ) -> Result<Vec<DbCollectedItem>, String> {
-    with_project_db(window.label(), |db| db.get_all_collected_items()).map(|items| {
-        items
-            .into_iter()
-            .take(MAX_COLLECTION_RESPONSE_ROWS)
-            .map(bounded_collected_item)
-            .collect()
+    with_project_db(window.label(), |db| db.get_all_collected_items()).and_then(|rows| {
+        validate_rows(&rows, bounded_collected_item)?;
+        Ok(rows)
     })
 }
 
@@ -490,7 +475,7 @@ pub fn project_db_upsert_evidence_data_alternative(
     window: tauri::Window,
     record: DbEvidenceDataAlternative,
 ) -> Result<(), String> {
-    let record = bounded_evidence_data_alternative(record);
+    validate_record(&record, bounded_evidence_data_alternative)?;
     with_project_db(window.label(), |db| {
         db.upsert_evidence_data_alternative(&record)
     })
@@ -505,12 +490,9 @@ pub fn project_db_get_evidence_data_alternatives(
     with_project_db(window.label(), |db| {
         db.get_evidence_data_alternatives(&collected_item_id)
     })
-    .map(|items| {
-        items
-            .into_iter()
-            .take(MAX_COLLECTION_RESPONSE_ROWS)
-            .map(bounded_evidence_data_alternative)
-            .collect()
+    .and_then(|rows| {
+        validate_rows(&rows, bounded_evidence_data_alternative)?;
+        Ok(rows)
     })
 }
 
@@ -523,12 +505,9 @@ pub fn project_db_get_evidence_data_alternatives_by_file(
     with_project_db(window.label(), |db| {
         db.get_evidence_data_alternatives_by_file(&evidence_file_id)
     })
-    .map(|items| {
-        items
-            .into_iter()
-            .take(MAX_COLLECTION_RESPONSE_ROWS)
-            .map(bounded_evidence_data_alternative)
-            .collect()
+    .and_then(|rows| {
+        validate_rows(&rows, bounded_evidence_data_alternative)?;
+        Ok(rows)
     })
 }
 
@@ -554,37 +533,98 @@ pub fn project_db_delete_evidence_data_alternatives_for_item(
     })
 }
 
-fn bounded_import_package(
-    mut package: ImportedEvidenceCollectionPackage,
-) -> ImportedEvidenceCollectionPackage {
-    package.source_app = truncate_collection_text(&package.source_app, MAX_COLLECTION_FIELD_CHARS);
-    package.source_case_number =
-        truncate_collection_text(&package.source_case_number, MAX_COLLECTION_FIELD_CHARS);
-    package.source_case_title =
-        truncate_collection_text(&package.source_case_title, MAX_COLLECTION_FIELD_CHARS);
-    package.source_examiner_name =
-        truncate_collection_text(&package.source_examiner_name, MAX_COLLECTION_FIELD_CHARS);
-    package.collections = package
-        .collections
-        .into_iter()
-        .take(MAX_COLLECTION_RESPONSE_ROWS)
-        .map(|mut entry| {
-            entry.collection = bounded_evidence_collection(entry.collection);
-            entry.items = entry
-                .items
-                .into_iter()
-                .take(MAX_COLLECTION_RESPONSE_ROWS)
-                .map(bounded_collected_item)
-                .collect();
-            entry
-        })
-        .collect();
-    package.coc_items = package
-        .coc_items
-        .into_iter()
-        .take(MAX_COLLECTION_RESPONSE_ROWS)
-        .collect();
-    package
+/// Publish only complete, reloadable packages. An existing destination may
+/// itself be evidence, including through a symlink or hard link.
+fn publish_package(output: &Path, json: &str) -> Result<(), String> {
+    if json.len() as u64 > EVIDENCE_COLLECTION_PACKAGE_READ_MAX_BYTES {
+        return Err("Package exceeds the import size limit".into());
+    }
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut stage = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    stage
+        .write_all(json.as_bytes())
+        .and_then(|_| stage.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    let actual = read_utf8_file_with_limit(
+        stage.path(),
+        EVIDENCE_COLLECTION_PACKAGE_READ_MAX_BYTES,
+        "staged package",
+    )?;
+    if actual != json {
+        return Err("Collection package failed readback".into());
+    }
+    stage
+        .persist_noclobber(output)
+        .map_err(|e| format!("Cannot publish collection package: {}", e.error))?;
+    Ok(())
+}
+
+/// Preserve the transport limits without truncating or rewriting a case record.
+fn validate_record<T: Clone + PartialEq>(entry: &T, bound: fn(T) -> T) -> Result<(), String> {
+    if &bound(entry.clone()) != entry {
+        return Err(
+            "A collection field exceeds the transport limits. No partial record was accepted."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn check_count(size: usize) -> Result<(), String> {
+    if size > MAX_COLLECTION_RESPONSE_ROWS {
+        return Err(format!(
+            "Collection exceeds {MAX_COLLECTION_RESPONSE_ROWS} rows"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_rows<T: Clone + PartialEq>(entries: &[T], bound: fn(T) -> T) -> Result<(), String> {
+    check_count(entries.len())?;
+    entries
+        .iter()
+        .try_for_each(|entry| validate_record(entry, bound))
+}
+
+fn validate_package(package: &ImportedEvidenceCollectionPackage) -> Result<(), String> {
+    use super::forensic::{
+        validate_coc_amendment, validate_coc_audit_entry, validate_coc_item, validate_coc_transfer,
+    };
+    for field in [
+        &package.source_app,
+        &package.source_case_number,
+        &package.source_case_title,
+        &package.source_examiner_name,
+    ] {
+        if field.chars().nth(MAX_COLLECTION_FIELD_CHARS).is_some() {
+            return Err("Collection package source metadata exceeds the field limit".into());
+        }
+    }
+    check_count(package.collections.len())?;
+    check_count(package.coc_items.len())?;
+    for entry in &package.collections {
+        validate_record(&entry.collection, bounded_evidence_collection)?;
+        validate_rows(&entry.items, bounded_collected_item)?;
+    }
+    for entry in &package.coc_items {
+        validate_coc_item(&entry.item)?;
+        check_count(entry.transfers.len())?;
+        check_count(entry.amendments.len())?;
+        check_count(entry.audit_log.len())?;
+        entry.transfers.iter().try_for_each(validate_coc_transfer)?;
+        entry
+            .amendments
+            .iter()
+            .try_for_each(validate_coc_amendment)?;
+        entry
+            .audit_log
+            .iter()
+            .try_for_each(validate_coc_audit_entry)?;
+    }
+    Ok(())
 }
 
 fn bounded_evidence_collection(mut record: DbEvidenceCollection) -> DbEvidenceCollection {
@@ -733,7 +773,10 @@ fn bounded_collection_json_text(value: &str, max_chars: usize) -> String {
             truncate_collection_text(value, max_chars)
         };
     };
-    let bounded = bounded_collection_json_value(json, 0);
+    let bounded = bounded_collection_json_value(json.clone(), 0);
+    if bounded == json && value.chars().count() <= max_chars {
+        return value.to_owned();
+    }
     let Ok(serialized) = serde_json::to_string(&bounded) else {
         return "{\"truncated\":true}".to_string();
     };
@@ -1198,33 +1241,33 @@ mod tests {
     }
 
     #[test]
-    fn bounded_import_package_caps_collection_and_item_counts() {
+    fn package_refuses_incomplete_or_misattributed_payloads() {
         let mut package = make_import_package();
-        package.source_app = "a".repeat(MAX_COLLECTION_FIELD_CHARS + 32);
-        let item_heavy_collection = ImportedEvidenceCollectionPackageCollection {
-            collection: package.collections[0].collection.clone(),
-            items: vec![make_collected_item(); MAX_COLLECTION_RESPONSE_ROWS + 1],
-        };
-        package.collections = vec![
-            ImportedEvidenceCollectionPackageCollection {
-                collection: package.collections[0].collection.clone(),
-                items: vec![make_collected_item()],
-            };
-            MAX_COLLECTION_RESPONSE_ROWS + 1
-        ];
-        package.collections[0] = item_heavy_collection;
+        validate_package(&package).unwrap();
+        package.coc_items[0].transfers[0].id = "x".repeat(MAX_COLLECTION_FIELD_CHARS + 1);
+        assert!(validate_package(&package).is_err());
+        let mut package = make_import_package();
+        package.collections[0].items[0].source_ref_json = Some(r#" { "source": "exact" } "#.into());
+        validate_package(&package).unwrap();
+        package.collections[0].items[0].coc_item_id =
+            Some("x".repeat(MAX_COLLECTION_FIELD_CHARS + 1));
+        assert!(validate_package(&package).is_err());
+        assert!(check_count(MAX_COLLECTION_RESPONSE_ROWS + 1).is_err());
+        let (_dir, db) = create_test_db();
+        assert!(build_linked_coc_items(&db, &[make_collected_item()]).is_err());
+    }
 
-        let bounded = bounded_import_package(package);
-
-        assert_eq!(
-            bounded.source_app.chars().count(),
-            MAX_COLLECTION_FIELD_CHARS
-        );
-        assert_eq!(bounded.collections.len(), MAX_COLLECTION_RESPONSE_ROWS);
-        assert_eq!(
-            bounded.collections[0].items.len(),
-            MAX_COLLECTION_RESPONSE_ROWS
-        );
+    #[test]
+    fn collection_package_publish_never_replaces_an_existing_destination() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("report.json");
+        publish_package(&path, "original").unwrap();
+        assert!(publish_package(&path, "replacement").is_err());
+        let linked = dir.path().join("linked.json");
+        std::fs::hard_link(&path, &linked).unwrap();
+        assert!(publish_package(&linked, "replacement").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

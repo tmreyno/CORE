@@ -850,30 +850,29 @@ mod tests {
     }
 
     #[test]
-    fn test_deserialize_datetime_opt_nonpadded() {
-        // Non-padded datetime through the optional deserializer (used by acquisition_date, etc.)
-        let json = r#"{"evidence_id":"EV001","description":"test","evidence_type":"HardDrive","acquisition_date":"2004-9-22 9:6:4"}"#;
-        let item: EvidenceItem = serde_json::from_str(json).unwrap();
-        assert!(item.received_date.is_some());
-        assert_eq!(
-            item.received_date
-                .unwrap()
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "2004-09-22T09:06:04Z"
-        );
+    fn acquisition_does_not_supply_a_receipt_date_or_assumed_timezone() {
+        for raw in ["2004-9-22 9:6:4", "2004-9-22", "2004-09-22T12:34:56-07:00"] {
+            let value = serde_json::json!({"evidence_id":"EV001","description":"test","evidence_type":"HardDrive","acquisition_date":raw});
+            let item: EvidenceItem = serde_json::from_value(value).unwrap();
+            assert!(item.received_date.is_none());
+            assert_eq!(item.acquisition_date.as_deref(), Some(raw));
+        }
     }
 
     #[test]
-    fn test_deserialize_datetime_opt_date_only() {
-        let json = r#"{"evidence_id":"EV001","description":"test","evidence_type":"HardDrive","acquisition_date":"2004-9-22"}"#;
-        let item: EvidenceItem = serde_json::from_str(json).unwrap();
-        assert!(item.received_date.is_some());
+    fn separate_receipt_is_preserved() {
+        let item: EvidenceItem = serde_json::from_value(serde_json::json!({
+            "evidence_id":"EV001","acquisition_date":"2004-9-22",
+            "received_date":"2004-09-23T16:01:02-03:00"
+        }))
+        .unwrap();
         assert_eq!(
             item.received_date
                 .unwrap()
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "2004-09-22T00:00:00Z"
+            "2004-09-23T19:01:02Z"
         );
+        assert_eq!(item.acquisition_date.as_deref(), Some("2004-9-22"));
     }
 
     #[test]

@@ -6,7 +6,15 @@ const labels: Record<string, string> = {
   directory: "Folders",
   empty: "Zero-byte files",
   metadata_only: "Names and paths only",
-  partial: "Partial or truncated",
+  forensic: "Forensic artifact fields",
+  mail: "Outlook message text",
+  legacy: "Legacy Office text",
+  ocr: "OCR text",
+  ocr_skipped: "Too small for OCR",
+  ocr_empty: "OCR found no text",
+  ocr_failed: "OCR failed",
+  ocr_unavailable: "OCR unavailable",
+  partial: "Other partial text",
   unsupported: "Unsupported format",
   encrypted: "Encrypted",
   failed: "Extraction failed",
@@ -15,6 +23,23 @@ const labels: Record<string, string> = {
   empty_text: "No usable text",
   unknown: "Unknown",
 };
+
+export function coverageLabel(key: string) {
+  switch (key) {
+    case "ocr":
+      return "OCR · verify against the original";
+    case "forensic":
+      return "Selected forensic fields";
+    case "mail":
+      return "Outlook · selected message fields";
+    case "legacy":
+      return "Legacy Office · partial text";
+    case "partial":
+      return "Partial or truncated";
+    default:
+      return labels[key] ?? key.replace(/_/g, " ");
+  }
+}
 
 function quantity(n: number, unit: string) {
   return `${n.toLocaleString()} ${unit}${n === 1 ? "" : "s"}`;
@@ -54,7 +79,12 @@ export function EvidenceCoverage(props: {
 }) {
   let details!: HTMLDetailsElement;
   const counts = () => props.coverage.counts ?? {};
-  const entries = () => Object.entries(counts()).filter(([, n]) => n > 0);
+  const entries = () =>
+    Object.keys(labels)
+      .filter((key) => counts()[key] > 0)
+      .map((key) => [key, counts()[key]] as const);
+  const hasRecognition = () =>
+    counts().ocr || counts().ocr_empty || counts().ocr_failed;
   return (
     <details ref={details} class="px-4 py-2 text-xs border-b border-border">
       <summary
@@ -63,7 +93,7 @@ export function EvidenceCoverage(props: {
       >
         Coverage · entire index · {coverageDescription(props.coverage)}
       </summary>
-      <div class="mt-2 max-h-36 overflow-y-auto space-y-1.5">
+      <div class="mt-2 max-h-[min(32vh,17rem)] overflow-y-auto space-y-1.5">
         <Show when={props.coverage.status === "unavailable"}>
           <p>Rebuild the index to check which files are searchable.</p>
         </Show>
@@ -95,8 +125,8 @@ export function EvidenceCoverage(props: {
         </Show>
         <Show when={entries().length > 0}>
           <p>
-            Choose a group to search all evidence, replacing the current query
-            and filters.
+            Choose a group to inspect all evidence. You can return to
+            your query and filters.
           </p>
           <div class="grid grid-cols-2 gap-x-4 gap-y-1">
             <For each={entries()}>
@@ -117,13 +147,39 @@ export function EvidenceCoverage(props: {
               )}
             </For>
           </div>
+          <Show when={counts().forensic || counts().legacy || counts().mail}>
+            <p>
+              Selected fields only. Check original logs, shortcuts, Prefetch,
+              browser databases, documents and messages for omitted records or
+              attachments.
+            </p>
+          </Show>
+          <Show when={counts().mail}>
+            <p>Outlook results identify a file. Search terms can occur in different messages. Check the original before attributing a match to a specific message.</p>
+          </Show>
+          <Show when={hasRecognition()}>
+            <p>
+              Verify OCR against the original. CORE samples eligible images and
+              up to three TIFF frames or scanned PDF pages. PDFs with embedded
+              text skip OCR.
+            </p>
+          </Show>
+          <Show when={counts().ocr_skipped}>
+            <p>OCR skips images under 40,000 pixels or smaller than 320 × 48 pixels in either orientation.</p>
+          </Show>
+          <Show when={counts().ocr_failed || counts().ocr_unavailable}>
+            <p class="text-warning">
+              OCR failed or was unavailable for some files. Review them manually
+              or rebuild the content index on a supported Mac to retry.
+            </p>
+          </Show>
           <p class="text-txt-muted">
             CORE indexes up to{" "}
             {(props.coverage.textLimitBytes ?? 256 * 1024) / 1024} KiB of text
-            per file. Structured files over{" "}
+            per file. Source limits are{" "}
             {(props.coverage.sourceLimitBytes ?? 10 * 1024 ** 2) / 1024 ** 2}{" "}
-            MiB exceed the parser limit. Review originals for omitted text,
-            images and attachments.
+            MiB for structured files and 64 MiB for Outlook files. Plain text
+            can be read from a prefix.
           </p>
         </Show>
       </div>

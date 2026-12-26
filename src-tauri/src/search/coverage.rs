@@ -3,12 +3,20 @@ use super::SearchIndex;
 use serde_json::{json, Value};
 use tantivy::{collector::Count, query::TermQuery, schema::IndexRecordOption, Term};
 
-const STATES: &[&str] = &[
+pub(super) const STATES: &[&str] = &[
     "directory",
     "empty",
     "metadata_only",
     "extracted",
     "partial",
+    "forensic",
+    "mail",
+    "legacy",
+    "ocr",
+    "ocr_skipped",
+    "ocr_empty",
+    "ocr_failed",
+    "ocr_unavailable",
     "unsupported",
     "encrypted",
     "failed",
@@ -61,6 +69,56 @@ pub fn summary(index: &SearchIndex) -> Result<Value, String> {
     }))
 }
 
+/// Use the same content flags and live documents as the index-wide totals.
+/// A partial extraction can produce no text, while punctuation alone can
+/// be searchable even when Tantivy did not emit a token.
+pub(super) fn add_source_counts(
+    output: &mut std::collections::BTreeMap<String, SourceCoverage>,
+    fields: &super::SearchFields,
+    segment: &tantivy::SegmentReader,
+    has_content: &[bool],
+) -> tantivy::Result<()> {
+    use tantivy::{DocSet, TERMINATED};
+    let states = segment.inverted_index(fields.coverage)?;
+    let mut rows = vec!["unknown"; segment.max_doc() as usize];
+    for &status in STATES {
+        let term = Term::from_field_text(fields.coverage, status);
+        if let Some(mut p) = states.read_postings(&term, IndexRecordOption::Basic)? {
+            while p.doc() != TERMINATED {
+                rows[p.doc() as usize] = status;
+                p.advance();
+            }
+        }
+    }
+    let sources = segment.inverted_index(fields.container_path)?;
+    let mut terms = sources.terms().stream()?;
+    while terms.advance() {
+        let mut docs =
+            sources.read_postings_from_terminfo(terms.value(), IndexRecordOption::Basic)?;
+        let name = String::from_utf8_lossy(terms.key()).into_owned();
+        let row = output.entry(name).or_default();
+        while docs.doc() != TERMINATED {
+            let doc = docs.doc();
+            if !segment.is_deleted(doc) {
+                let status = rows[doc as usize];
+                *row.counts.entry(status).or_default() += 1;
+                if status != "directory" {
+                    row.files += 1;
+                    row.searchable += u64::from(has_content[doc as usize]);
+                }
+            }
+            docs.advance();
+        }
+    }
+    Ok(())
+}
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SourceCoverage {
+    pub files: u64,
+    pub searchable: u64,
+    pub counts: std::collections::BTreeMap<&'static str, u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,7 +169,12 @@ mod tests {
         assert_eq!(summary(&index).unwrap()["inventoryRecorded"], false);
         index
             .commit_with_inventory(Some(
-                r#"["core-image-index-v6",false,[["image.E01",245,1]]]"#,
+                &serde_json::json!([
+                    crate::search::inventory::INVENTORY_VERSION,
+                    false,
+                    [["image.E01", 245, 1]]
+                ])
+                .to_string(),
             ))
             .unwrap();
         let report = summary(&index).unwrap();
@@ -133,11 +196,38 @@ mod tests {
         index.commit().unwrap();
         let coverage = summary(&index).unwrap();
         assert_eq!(coverage["total"], 2);
+        let stats = index.stats().unwrap();
+        let row = &stats.by_source["image"];
+        assert_eq!(row.files, 2);
+        assert_eq!(row.searchable, 0);
+        assert_eq!(row.counts["metadata_only"], 1);
+        assert!(!row.counts.contains_key("extracted"));
         assert_eq!(coverage["limited"], 2);
         assert_eq!(coverage["counts"]["extracted"], 0);
         assert_eq!(coverage["counts"]["metadata_only"], 1);
         assert_eq!(coverage["status"], "partial");
         assert_eq!(coverage["inventoryRecorded"], false);
+    }
+
+    #[test]
+    fn source_counts_require_text_even_for_partial_extractions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = SearchIndex::open_or_create(tmp.path()).unwrap();
+        for (id, text) in [("empty", ""), ("tokens", "excerpt"), ("literal", "!!!")] {
+            index
+                .add_with_coverage(
+                    id, "disk.E01", "e01", id, id, "txt", text, 12, 0, false, "text", "partial",
+                    "metadata",
+                )
+                .unwrap();
+        }
+        index.commit().unwrap();
+        let stats = index.stats().unwrap();
+        let source = &stats.by_source["disk.E01"];
+        assert_eq!(source.files, 3);
+        assert_eq!(source.counts["partial"], 3);
+        assert_eq!(source.searchable, 2);
+        assert_eq!(source.searchable, stats.content_indexed_docs);
     }
 
     #[test]
@@ -168,6 +258,12 @@ mod tests {
         }
         index.commit_with_inventory(Some("unrecognized")).unwrap();
         let coverage = summary(&index).unwrap();
+        let stats = index.stats().unwrap();
+        assert_eq!(stats.by_source.len(), 2);
+        for row in stats.by_source.values() {
+            assert_eq!(row.files, STATES.len() as u64 - 1);
+            assert_eq!(row.counts["unreadable"], 1);
+        }
         assert_eq!(coverage["inventoryRecorded"], false);
         for &status in STATES {
             let options = serde_json::from_value(json!({

@@ -28,6 +28,9 @@ use crate::viewer::document::binary::{
     analyze_binary_bytes, BinaryFormat, BinaryInfo, LinuxModuleInfo,
 };
 
+pub(crate) mod checkpoint;
+pub mod upgrade;
+
 use super::{classify_extension, is_text_eligible, SearchIndex};
 
 // =============================================================================
@@ -38,6 +41,8 @@ use super::{classify_extension, is_text_eligible, SearchIndex};
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexProgress {
+    pub resumed: u64,
+    pub checkpoint_error: bool,
     pub container_path: String,
     pub phase: IndexPhase,
     pub files_indexed: u64,
@@ -59,6 +64,9 @@ pub enum IndexPhase {
 
 /// Shared state for tracking indexing progress.
 pub struct IndexingState {
+    checkpoint: std::sync::Mutex<Option<checkpoint::Checkpoint>>,
+    pub resumed: AtomicU64,
+    pub checkpoint_error: AtomicBool,
     pub files_indexed: AtomicU64,
     pub files_total: AtomicU64,
     pub content_extracted: AtomicU64,
@@ -73,6 +81,9 @@ pub struct IndexingState {
 impl Default for IndexingState {
     fn default() -> Self {
         Self {
+            checkpoint: Default::default(),
+            resumed: AtomicU64::new(0),
+            checkpoint_error: AtomicBool::new(false),
             files_indexed: AtomicU64::new(0),
             files_total: AtomicU64::new(0),
             content_extracted: AtomicU64::new(0),
@@ -170,6 +181,10 @@ impl IndexingState {
             _ => return Err("Unknown indexing action".into()),
         }
         self.wake.notify_all();
+        drop(paused);
+        if action != "resume" {
+            self.flush_checkpoint();
+        }
         Ok(())
     }
 
@@ -197,6 +212,8 @@ impl IndexingState {
             0.0
         };
         IndexProgress {
+            resumed: self.resumed.load(Ordering::Relaxed),
+            checkpoint_error: self.checkpoint_error.load(Ordering::Relaxed),
             container_path: container_path.to_string(),
             phase,
             files_indexed: indexed,
@@ -685,6 +702,10 @@ fn index_text(
         }
         return IndexedText::skipped("metadata_only");
     }
+    state.checkpoint_extract(entry, || extract_live(container_path, entry, state))
+}
+
+fn extract_live(container_path: &str, entry: &CrawledEntry, state: &IndexingState) -> IndexedText {
     let unreadable = |reason: String| {
         state.record_read_error(&entry.entry_path);
         debug!(
@@ -721,7 +742,7 @@ fn index_text(
     // Keep derived metadata separate from text. A preview can duplicate or
     // exhaust the document text budget and generate misleading content hits.
     let metadata = truncate_index_content(artifact_search_terms(&artifact).join("\n"));
-    if text.len() > MAX_CONTENT_SIZE {
+    if text.len() > MAX_CONTENT_SIZE && status == "extracted" {
         status = "partial";
     }
     let content = truncate_index_content(text);
@@ -760,14 +781,39 @@ impl EvidenceByteSource for IndexInput<'_> {
     }
 }
 
+fn expanded_format(filename: &str, ext: &str) -> bool {
+    super::forensic::supports(filename, ext)
+        || super::extract::legacy_format(ext)
+        || super::ocr::supports(ext)
+        || matches!(ext, "pst" | "ost" | "msg")
+}
+
 impl IndexInput<'_> {
     fn extract_entry_text(
         &mut self,
         entry: &CrawledEntry,
     ) -> Result<(String, &'static str), String> {
+        let ext = entry.extension.as_str();
+        #[cfg(feature = "mod-viewers")]
+        if matches!(ext, "pst" | "ost" | "msg") {
+            let (text, status) = super::mail_store::extract(self.source, self.size, ext)?;
+            return Ok(if text.is_empty() {
+                (text, status)
+            } else {
+                (text, "mail")
+            });
+        }
+        // On platforms without Vision there is no reason to load an entire
+        // raster file. PDFs may still have an embedded text layer.
+        #[cfg(not(all(target_os = "macos", core_macos_ocr)))]
+        if ext != "pdf" && super::ocr::supports(ext) {
+            return Ok((String::new(), "ocr_unavailable"));
+        }
+        let forensic = super::forensic::supports(&entry.filename, ext);
         let plain =
-            super::extract::is_plain_text(&entry.filename, &entry.extension, &entry.category);
-        if !plain && !entry.text_eligible && entry.extension != "zip" {
+            !forensic && super::extract::is_plain_text(&entry.filename, ext, &entry.category);
+        if !plain && !entry.text_eligible && ext != "zip" && !expanded_format(&entry.filename, ext)
+        {
             return Ok((String::new(), "unsupported"));
         }
         // Some archive backends inflate the entire member even for a small read.
@@ -785,6 +831,9 @@ impl IndexInput<'_> {
         };
         self.prefix =
             read_range_fully(self.source, 0, read_size as usize).map_err(|e| e.to_string())?;
+        if forensic {
+            return Ok(super::forensic::extract(&self.prefix, ext));
+        }
         let category = if plain { "text" } else { &entry.category };
         let (text, mut status) = super::extract::extract(&self.prefix, &entry.extension, category);
         if read_size < self.size && matches!(status, "extracted" | "empty_text") {
@@ -1301,6 +1350,46 @@ fn truncate_index_content(text: String) -> String {
 }
 
 /// Open a byte source for a crawled entry.
+/// Use the same bounded reader and exact AD1 address as the search pipeline.
+pub(crate) fn examination_source(
+    container_path: &str,
+    entry_path: &str,
+    data_addr: Option<u64>,
+    size: u64,
+) -> Result<std::sync::Arc<dyn EvidenceByteSource>, String> {
+    if entry_path.is_empty()
+        || entry_path.contains('\0')
+        || entry_path.split(['/', '\\']).any(|part| part == "..")
+    {
+        return Err("Select a valid file within the evidence image.".into());
+    }
+    let kind = if ad1::is_ad1(container_path).unwrap_or(false) {
+        "ad1"
+    } else if ewf::is_l01_file(container_path).unwrap_or(false) {
+        "l01"
+    } else if ewf::is_ewf(container_path).unwrap_or(false) {
+        "e01"
+    } else if raw::is_raw(container_path).unwrap_or(false) {
+        "raw"
+    } else if archive::is_archive(container_path).unwrap_or(false) {
+        "archive"
+    } else {
+        return Err("This evidence format does not support examination.".into());
+    };
+    let source = open_container_entry_source_with_options(
+        container_path,
+        entry_path,
+        kind,
+        ContainerEntrySourceOptions {
+            known_size: size_hint(size),
+            data_addr: if kind == "ad1" { data_addr } else { None },
+        },
+    )
+    .map_err(|e| format!("Cannot open evidence entry: {e}"))?;
+    checked_entry_length(source.as_ref(), size)?;
+    Ok(std::sync::Arc::from(source))
+}
+
 fn open_entry_byte_source(
     container_path: &str,
     entry: &CrawledEntry,
@@ -1637,6 +1726,19 @@ pub(crate) fn index_with_issues(
     count
 }
 
+fn rollback_staged(index: &SearchIndex) -> Result<(), String> {
+    let mut guard = index
+        .writer
+        .lock()
+        .map_err(|e| format!("Writer lock: {e}"))?;
+    if let Some(writer) = guard.as_mut() {
+        writer
+            .rollback()
+            .map_err(|e| format!("Could not restore the previous search index: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Re-index everything: delete all documents and re-crawl all containers.
 pub fn rebuild_index(
     search_index: &SearchIndex,
@@ -1648,27 +1750,32 @@ pub fn rebuild_index(
     if state.is_cancelled() {
         return Err("Indexing cancelled".into());
     }
+    let session = checkpoint::Session::start(
+        search_index,
+        state,
+        stamp.as_deref().filter(|_| index_content),
+    );
     // Keep the previous commit available during a long content upgrade.
     // Only do this when all parts still match a completed image inventory.
     // Changed sources must lose stale hits immediately.
-    let staged = stamp.as_deref().is_some_and(|current| {
-        search_index.matches_inventory(current)
+    let keep_previous = stamp.as_deref().is_some_and(|current| {
+        search_index.can_stage_previous(current)
             || (index_content
                 && super::inventory::inventory(container_paths, false)
-                    .is_some_and(|catalog| search_index.matches_inventory(&catalog)))
+                    .is_some_and(|catalog| search_index.can_stage_previous(&catalog)))
     });
     {
         let mut writer_guard = search_index
             .writer
             .lock()
             .map_err(|e| format!("Writer lock: {}", e))?;
-        if let Some(ref mut writer) = *writer_guard {
-            writer
-                .delete_all_documents()
-                .map_err(|e| format!("Failed to clear index: {}", e))?;
-        }
+        writer_guard
+            .as_mut()
+            .ok_or("Index writer has been closed")?
+            .delete_all_documents()
+            .map_err(|e| format!("Failed to clear index: {}", e))?;
     }
-    if !staged {
+    if !keep_previous {
         search_index.commit()?;
     }
     let mut issues = Vec::new();
@@ -1689,39 +1796,38 @@ pub fn rebuild_index(
                 &mut read_warnings,
             ),
         );
-        if !staged {
-            search_index.commit()?;
-        }
     }
 
     if state.is_cancelled() {
-        if staged {
-            let mut guard = search_index
-                .writer
-                .lock()
-                .map_err(|e| format!("Writer lock: {e}"))?;
-            if let Some(writer) = guard.as_mut() {
-                writer
-                    .rollback()
-                    .map_err(|e| format!("Could not restore the previous search index: {e}"))?;
-            }
-        }
+        rollback_staged(search_index)?;
         return Err("Indexing cancelled".into());
     }
-    // Per-file read errors have a durable, searchable coverage record.
-    // Reuse a complete traversal with those warnings, but never cache a
-    // traversal gap, missing segment, interrupted job or changed source.
+    if keep_previous && !issues.is_empty() {
+        // A traversal gap must not replace a complete catalog of these parts.
+        rollback_staged(search_index)?;
+        issues.extend(read_warnings);
+        return Err(format!(
+            "Partial index. Previous search index retained. {}",
+            issues.join(" · ")
+        ));
+    }
+    if let Some(emit) = &state.emit {
+        emit(state.progress("Evidence", IndexPhase::Committing, ""));
+    }
+    // Publish the entire crawl once. No container's new results may become
+    // visible before every input segment has passed its final check.
+    if let Err(error) = search_index.finish_inventory(
+        stamp.as_deref(),
+        container_paths,
+        index_content,
+        issues.is_empty(),
+        state,
+    ) {
+        rollback_staged(search_index).map_err(|reason| format!("{error}. {reason}"))?;
+        return Err(error);
+    }
     if issues.is_empty() {
-        if let Err(error) = search_index.finish_inventory(stamp, container_paths, index_content) {
-            // Never leave pending writes to leak into a subsequent command.
-            if staged {
-                search_index.commit()?;
-            }
-            return Err(error);
-        }
-    } else if staged {
-        // Salvage readable entries without certifying a partial traversal.
-        search_index.commit()?;
+        session.published();
     }
     issues.extend(read_warnings);
     if !issues.is_empty() {
@@ -1735,6 +1841,51 @@ mod tests {
     use super::*;
     use crate::common::EvidenceSourceError;
     use std::io::{Cursor, Write};
+
+    #[test]
+    fn fresh_rebuild_hides_all_hits_until_final_segment_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let index =
+            std::sync::Arc::new(SearchIndex::open_or_create(&dir.path().join("idx")).unwrap());
+        let part = dir.path().join("source.E01");
+        // Segment discovery uses the filename. The signature-based archive
+        // reader gives us a one-entry crawl without a disk image fixture.
+        std::fs::write(&part, build_docx_with_document_xml(b"sample")).unwrap();
+        let paths = vec![part.to_str().unwrap().to_owned()];
+        let reader = index.clone();
+        let state = IndexingState::with_progress(move |event| {
+            if matches!(event.phase, IndexPhase::Committing) {
+                assert_eq!(event.files_indexed, 1);
+                assert_eq!(reader.searcher().num_docs(), 0);
+                std::fs::write(&part, b"changed").unwrap();
+            }
+        });
+        let err = rebuild_index(&index, &paths, false, &state).unwrap_err();
+        assert!(err.contains("Evidence changed"), "{err}");
+        index.commit().unwrap(); // A future write must not leak pending hits.
+        assert_eq!(index.searcher().num_docs(), 0);
+    }
+
+    #[test]
+    fn traversal_gap_preserves_the_previous_complete_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = SearchIndex::open_or_create(&dir.path().join("idx")).unwrap();
+        let part = dir.path().join("source.E01");
+        std::fs::write(&part, b"damaged").unwrap();
+        let paths = vec![part.to_str().unwrap().to_owned()];
+        let old = crate::search::inventory::inventory(&paths, false).unwrap();
+        index
+            .add_document(
+                "doc", &paths[0], "e01", "/note", "note", "", "", 1, 0, false, "text",
+            )
+            .unwrap();
+        index.commit_with_inventory(Some(&old)).unwrap();
+        let err = rebuild_index(&index, &paths, true, &IndexingState::new()).unwrap_err();
+        assert!(err.contains("Previous search index retained"), "{err}");
+        assert!(index.matches_inventory(&old));
+        index.commit().unwrap();
+        assert_eq!(index.searcher().num_docs(), 1);
+    }
 
     #[test]
     fn image_progress_accumulates_across_sources_without_guessing_a_total() {

@@ -203,6 +203,20 @@ describe("createBookmarkManager", () => {
       expect(markModified).toHaveBeenCalledOnce();
     });
 
+    it("adds an existing examination bookmark to the timeline without replacing its notes", () => {
+      const bookmark: ProjectBookmark = {
+        id: "bk-1", target_type: "file", target_path: "/case/image.E01::mail.eml",
+        name: "Message", notes: "Original notes", created_by: "user1", created_at: "2025-01-01T00:00:00Z",
+        context: { examination: { id: "message:1" } },
+      };
+      const { signals, setters, getProject } = createTestState(makeProject({ bookmarks: [bookmark] }));
+      const mgr = createBookmarkManager(signals, setters, markModified, logger);
+      const context = { ...bookmark.context, timeline: true };
+      mgr.updateBookmark(bookmark.id, { context });
+      expect(getProject()?.bookmarks).toEqual([{ ...bookmark, context }]);
+      expect(markModified).toHaveBeenCalledOnce();
+    });
+
     it("updates tags and color", () => {
       const bookmark: ProjectBookmark = {
         id: "bk-1",

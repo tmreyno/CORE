@@ -25,6 +25,44 @@ export function hasFullEvidenceSelection(
     groups.every(group => selected.has(group.primaryFile.path));
 }
 
+/** Assign IDs before filtering so references survive a selection change. */
+export function reportSources(groups: readonly EvidenceGroup[]) {
+  const byPath = new Map<string, string>();
+  groups.forEach((group, index) => {
+    const id = `EV${String(index + 1).padStart(3, "0")}`;
+    for (const file of [group.primaryFile, ...group.segments]) {
+      if (byPath.has(file.path) && byPath.get(file.path) !== id) {
+        throw new Error("More than one evidence group claims the same source path.");
+      }
+      byPath.set(file.path, id);
+    }
+  });
+  return (path: string) => byPath.get(path) ?? byPath.get(path.split("::", 1)[0]);
+}
+
+/** A primary-only discovery may be intentional. Explicit gaps or failed parts are not. */
+export function reportGroupStatus(
+  group: EvidenceGroup,
+  statuses?: ReadonlyMap<string, ReportStatus>,
+  unavailable?: ReadonlySet<string>,
+): ReportStatus | undefined {
+  if (unavailable?.has(group.primaryFile.path) || group.segments.some(segment => unavailable?.has(segment.path))) {
+    return { status: "error", error: "Source unavailable" };
+  }
+  const primary = statuses?.get(group.primaryFile.path);
+  for (const [index, segment] of group.segments.entries()) {
+    const member = /\.(?:[el]x?|ad|s)(\d+)$/i.exec(segment.filename);
+    if (member && Number(member[1]) !== index + 1) {
+      return { status: "error", error: "Incomplete or ambiguous segment sequence" };
+    }
+    const status = statuses?.get(segment.path);
+    if (segment.path !== group.primaryFile.path && status && /^(error|loading|hashing|verifying|cancelled|canceled|failed|incomplete|pending)$/.test(status.status)) {
+      return { status: "error", error: `Segment ${segment.filename} — ${status.error || status.status}` };
+    }
+  }
+  return primary;
+}
+
 /** Metadata reads can fail before hashing starts. Successful reads must not erase a failed verification. */
 export function reportErrors(
   verification: ReadonlyMap<string, ReportStatus>,
@@ -32,7 +70,7 @@ export function reportErrors(
 ): ReadonlyMap<string, ReportStatus> {
   const errors = new Map(verification);
   for (const [path, row] of rows) {
-    if (row.status === "error" && row.error) errors.set(path, row);
+    if (row.status === "error") errors.set(path, row);
   }
   return errors;
 }
@@ -49,6 +87,7 @@ export function currentReportHash(
   status?: { status: string; error?: string },
 ): FileHashInfo | undefined {
   if (!result || result.fromProjectCache || info?.ad1?.missing_segments?.length) return;
+  if (status && /^(loading|hashing|verifying|cancelled|canceled|failed|incomplete|pending)$/.test(status.status)) return;
   if (status?.status === "error" && !(result.verified === false && status.error === "Hash mismatch")) return;
   return result;
 }
@@ -145,6 +184,11 @@ export function groupEvidenceFiles(files: DiscoveredFile[]): EvidenceGroup[] {
 /**
  * Detects the evidence type based on filename and container type.
  */
+export function reportEvidenceType(file: DiscoveredFile, info?: ContainerInfo): EvidenceType {
+  // A container filename can suggest a medium but cannot establish one.
+  return /\.(?:[el]x?0*1|ad1)$/i.test(file.filename) ? "ForensicImage" : detectEvidenceType(file, info);
+}
+
 export function detectEvidenceType(file: DiscoveredFile, _info?: ContainerInfo): EvidenceType {
   const name = file.filename.toLowerCase();
   const type = file.container_type.toLowerCase();

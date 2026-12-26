@@ -24,7 +24,7 @@ import {
 import { EVIDENCE_TYPES } from "../../../constants";
 import type { EvidenceType } from "../../../types";
 import { useWizard } from "../../WizardContext";
-import { currentReportHash, hasOnlyStoredSize, getSegmentLabel, getDisplayName, getDisplaySize, getAcquisitionDate, detectEvidenceType } from "../../utils/evidenceUtils";
+import { currentReportHash, hasOnlyStoredSize, getSegmentLabel, getDisplayName, getDisplaySize, getAcquisitionDate, reportEvidenceType, reportGroupStatus } from "../../utils/evidenceUtils";
 import { countEwfFields, countAd1Fields, countUfedFields } from "./fieldCounters";
 import { ContainerMetadata } from "./ContainerMetadata";
 import { StoredHashesDetail } from "./StoredHashesDetail";
@@ -34,7 +34,7 @@ export function EvidenceCard(props: EvidenceCardProps) {
   const ctx = useWizard();
   const file = props.group.primaryFile;
   const info = () => ctx.props.fileInfoMap.get(file.path);
-  const status = () => ctx.props.fileStatusMap?.get(file.path);
+  const status = () => reportGroupStatus(props.group, ctx.props.fileStatusMap, new Set(ctx.props.unavailable));
   const result = () => ctx.props.fileHashMap.get(file.path);
   const hashInfo = () => currentReportHash(result(), info(), status());
   const missing = () => info()?.ad1?.missing_segments?.join(", ");
@@ -52,7 +52,7 @@ export function EvidenceCard(props: EvidenceCardProps) {
 
   // Auto-detect evidence type if not overridden
   const effectiveType = () =>
-    props.evidenceType || detectEvidenceType(file);
+    props.evidenceType || reportEvidenceType(file, info());
 
   // Count metadata items available for the info badge
   const metadataCount = () => {
@@ -131,11 +131,11 @@ export function EvidenceCard(props: EvidenceCardProps) {
             <Show when={hashInfo()}>
               {(hash) => (
                 <span class={`text-xs font-mono flex items-center gap-1 ${
-                  hash().verified === true ? "text-success" :
+                  hash().verified === true && hash().comparisonSource !== "history" ? "text-success" :
                   hash().verified === false ? "text-error" : "text-txt/60"
                 }`}>
                   {hash().algorithm}
-                  {hash().verified === true ? " ✓ Verified" : hash().verified === false ? " ✗ Mismatch" : " — Unverified"}
+                  {hash().verified && hash().comparisonSource === "history" ? " — Prior calculation matches" : hash().verified === true ? " ✓ Verified" : hash().verified === false ? " ✗ Mismatch" : " — Unverified"}
                 </span>
               )}
             </Show>

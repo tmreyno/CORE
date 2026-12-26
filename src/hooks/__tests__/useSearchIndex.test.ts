@@ -40,7 +40,7 @@ describe("useSearchIndex project binding", () => {
     let reject!: (e: string) => void;
     mockInvoke.mockImplementation(async (cmd) => {
       if (cmd === "search_open_index" || cmd === "search_get_stats") return original;
-      if (cmd === "search_rebuild_index") return new Promise((_, fail) => { reject = fail; });
+      if (cmd === "search_rebuild_index" && !reject) return new Promise((_, fail) => { reject = fail; });
     });
     const { hook, dispose } = setup("/case/control.cffx");
     disposeRoot = dispose;
@@ -58,12 +58,30 @@ describe("useSearchIndex project binding", () => {
     expect(hook.indexError()).toContain("incomplete");
     expect(hook.stopping()).toBe(false);
     await hook.retry();
-    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", {
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === "search_rebuild_index")).toHaveLength(2);
+    expect(mockInvoke).toHaveBeenCalledWith("search_rebuild_index", {
       containerPaths: ["/evidence/disk.E01"], indexContent: true,
     });
     expect(hook.indexError()).toBe("");
     expect(mockInvoke.mock.calls.filter(([name]) => name === "search_control_index")
       .map(([,args]) => args.action)).toEqual(["pause", "resume", "cancel"]);
+  });
+
+  it("bypasses a rejected selective upgrade on explicit retry", async () => {
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === "search_index_all") throw "Inconsistent search records. Rebuild the search index.";
+      if (cmd === "search_rebuild_index") return 10;
+      return { ...original, contentRequested: true, coverage: { inventoryRecorded: false } };
+    });
+    const { hook, dispose } = setup("/case/old.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(hook.indexError()).toContain("Inconsistent search records");
+    await hook.retry();
+    expect(mockInvoke).toHaveBeenCalledWith("search_rebuild_index", {
+      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+    });
+    expect(hook.indexError()).toBe("");
   });
 
   it("keeps the previous catalog after cancellation and rereads images on retry", async () => {

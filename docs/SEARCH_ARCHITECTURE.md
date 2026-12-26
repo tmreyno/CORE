@@ -41,7 +41,7 @@ my-project.ffxdb-index/   ← Tantivy index directory (MmapDirectory)
 
 ## Index Schema
 
-The Tantivy index has **12 fields**:
+The Tantivy index has **13 fields**:
 
 | Field | Tantivy Type | Options | Purpose |
 |-------|-------------|---------|---------|
@@ -51,7 +51,9 @@ The Tantivy index has **12 fields**:
 | `entry_path` | TEXT | STORED, tokenized (freqs + positions) | Full path within container |
 | `filename` | TEXT | STORED, tokenized (freqs + positions) | Filename only — **boosted 3× in queries** |
 | `extension` | STRING | STORED | Lowercase file extension |
-| `content` | TEXT | Tokenized (positions only, NOT stored) | Extracted text content |
+| `content` | TEXT | STORED, tokenized with positions | Extracted text, also used for literal searches and excerpts |
+| `artifact` | TEXT | STORED, tokenized | Derived file and binary metadata |
+| `coverage` | STRING | STORED | One extraction status per indexed entry |
 | `size` | u64 | INDEXED, STORED, FAST | File size in bytes |
 | `modified` | i64 | INDEXED, STORED, FAST | Last modified timestamp (Unix seconds) |
 | `is_dir` | u64 | INDEXED, STORED | 0 = file, 1 = directory |
@@ -83,29 +85,15 @@ Every indexed file is classified into one of 16 categories by `classify_extensio
 
 ### Text Eligibility
 
-Content extraction is only attempted for categories that are likely to contain readable text:
-
-```
-text, code, config, markup, email, document, spreadsheet
-```
-
-All other categories (images, audio, video, executables, etc.) are indexed by metadata only.
+A names-only pass records the path, category and file metadata. Content indexing also checks extensions, known database names and file signatures. Some formats have separate eligibility checks even when the category usually contains binary data.
 
 ---
 
 ## Index Lifecycle
 
-```text
-Project Load
-  → useSearchIndex hook (App.tsx)
-    → search_open_index (opens/creates Tantivy index)
-    → search_index_all (indexes all discovered containers)
-      → For each container: search_index_container
-        → Crawl → Extract → Index → Commit
-  
-Project Close
-  → search_close_index (removes from global registry)
-```
+The search hook opens the project index and calls `search_index_all` when the evidence scan finishes. A completed inventory can be reused only for the same mode, extraction version and set of image parts. An inventory records file identity, modification times and sizes. Verify hashes separately.
+
+An unchanged all-E01 content index from version 6 can upgrade to version 7 by rereading newly supported files and previous read failures. CORE checks the stored container, path and document identity before using an entry, stages the replacements, and checks the inventory again before commit. Cancellation or changed evidence rolls back the staged upgrade. Other sources, including mixed E01 and AD1 projects, use the full crawler. An explicit content rebuild always rereads the evidence. The macOS Vision extractor uses its own inventory version.
 
 ### Global Registry
 
@@ -167,53 +155,27 @@ is_ad1() → is_l01() → is_archive() → is_ewf() → is_raw() → skip
 
 ## Content Extraction Pipeline
 
-When `index_content = true`, the indexer extracts text from files inside containers.
+Choose **Index file contents** to index evidence text. The index stores up to 256 KiB of text per entry. Structured documents and images have a 10 MiB input limit, with a separate 64 MiB limit for Outlook sources. Plain files on bounded readers can contribute an initial text prefix even above the structured input limit. Search index files can contain sensitive evidence text and should remain with the case.
 
-### Extraction Constraints
+### Coverage and review
 
-| Constraint | Value | Rationale |
-|-----------|-------|-----------|
-| Max content size | 256 KB | Prevent index bloat from large files |
-| Max file size for extraction | 10 MB | Skip huge binaries/media |
-| Text eligibility | Category-based | Only text-like categories (see above) |
+Open **Coverage** to filter the entire inventory by status. **Restore search** returns to the previous query, source and filters. Select **Show indexed excerpt** to inspect or copy the available text, then **Open original** to check the file. A coverage sample in a result is distinct from a matched keyword. Exports retain the coverage status and separate content and metadata match flags.
 
-### Extraction Flow
+To search within a group, combine the coverage filter and a content term, such as `coverage:mail AND content:secured`. Choose **Bookmark** on selected results to retain the query and file paths. The report wizard includes the query alongside the examiner's notes. A coverage-only selection does not assert a content match. Review the wording and confirm any OCR transcription in the original before exporting.
 
-```text
-CrawledEntry (text_eligible = true)
-  → read_entry_bytes(container_path, entry)
-    → 6-arm routing: AD1/L01/Archive/E01-VFS/Raw-VFS/Disk
-    → Returns raw bytes (up to 256 KB)
-  → extract_text_from_bytes(bytes, extension, category)
-    → Dispatch by extension to appropriate parser
-  → Truncate to 256 KB
-  → Index as "content" field
-```
+When a completed v6 content index covers only unchanged E01 sources, CORE reuses the inventory and reads newly supported formats and previously unreadable files. A pending search runs when indexing finishes. During a staged upgrade, stopping leaves the earlier index available. **Retry indexing** performs a full rebuild from the discovered evidence. If a segment changes, rescan the evidence first.
 
-### Content Parsers
+| Query | Scope and limitations |
+|---|---|
+| `coverage:forensic` | Selected values from up to 1,024 records per EVTX log, paths and strings from Windows shortcuts and Jump Lists, executable and resource names from uncompressed Prefetch, and selected browser SQLite columns. SQLite reads a private read-only snapshot without WAL data, views or cookie values. |
+| `coverage:mail` | Selected subject, address and message fields from Outlook MSG, Unicode v23 PST and unencrypted v36 OST/PST stores. Up to 4,096 messages. Complex nodes, attachments and RTF-only bodies can be absent. Terms may occur in different fields or messages within a matching file. |
+| `coverage:legacy` | Word, Excel and PowerPoint files and templates with older extensions. The parser distinguishes binary Office documents, ZIP-based Office XML and disguised Word RTF. Embedded objects and some stories or cells can be absent. |
+| `coverage:ocr` | Approximate text from local macOS Vision. Up to three pages from a PDF with no usable text layer, three TIFF frames, or the first eligible raster image. Verify handwriting, identifiers and equations against the original. |
+| `coverage:ocr_skipped` | Raster images with a long edge under 320 pixels, a short edge under 48 pixels or fewer than 40,000 pixels. Raster images over 40 megapixels or 16,384 pixels per edge count as oversized. |
+| `coverage:ocr_empty`, `coverage:ocr_failed`, `coverage:ocr_unavailable` | Recognition returned no usable text, failed or timed out, or the recognition service was unavailable. These entries need manual review. |
+| `coverage:unreadable` | A read failed. A successful directory scan or readable header cannot establish that every compressed block is readable. Check the source and its segments before retrying. |
 
-| Format | Extensions | Method |
-|--------|-----------|--------|
-| Plain text | txt, log, md, json, xml, yaml, css, py, js, rs, c, java, go, sh, sql, etc. (50+ extensions) | `String::from_utf8_lossy` |
-| PDF | pdf | `pdf_extract::extract_text_from_mem` |
-| DOCX | docx | ZIP → `word/document.xml` → `<w:t>` tag extraction |
-| RTF | rtf | Simple control-word stripping |
-| Email | eml, mbox | `mail_parser::MessageParser` → subject + from + body_text |
-| Plist | plist | `plist::from_bytes` → debug format |
-| Unknown | * | Heuristic: if >85% printable ASCII in first 1024 bytes, treat as text |
-
-### read_entry_bytes Routing
-
-The 6-arm router extracts file bytes from containers for content indexing:
-
-| Container | Extraction Method |
-|-----------|-------------------|
-| AD1 | `ad1::read_entry_data_by_path` |
-| L01 | `ewf::read_l01_entry_data` via VFS |
-| Archive | `archive::libarchive_read_file` |
-| E01 (VFS) | `EwfVfs::open` → `read(path, offset, len)` |
-| Raw (VFS) | `RawVfs::open_filesystem` → `read(path, offset, len)` |
-| Disk | `std::fs::read` (direct file read) |
+These groups count files or paths, including aliases. They do not count individual messages or events. Other parsers cover plain text and markup, XML Office documents, embedded PDF text, RTF, EML, MBOX and property lists. Coverage can also indicate partial, encrypted, oversized, unsupported, empty or failed content. A zero-result search cannot exclude a term in omitted data.
 
 ---
 
@@ -295,7 +257,7 @@ Located in `src/hooks/useSearchIndex.ts`, this hook:
 1. **Opens** the search index when a project loads (`search_open_index`)
 2. **Indexes all containers** when discovered files change (`search_index_all`)
 3. **Closes** the index when a project closes (`search_close_index`)
-4. **Listens** for `"index-progress"` events to track indexing state
+4. **Listens** for `"search-index-progress"` events to track indexing state
 
 ### Search Flow (2-Tier)
 
@@ -318,7 +280,7 @@ The search handler in `useAppActions.ts` implements a 2-tier strategy:
 | `indexAllContainers(paths, content)` | `search_index_all` | Index all containers |
 | `rebuildSearchIndex(paths, content)` | `search_rebuild_index` | Clear + re-index everything |
 | `searchQuery(options)` | `search_query` | Execute a search |
-| `listenIndexProgress(cb)` | — (event listener) | Listen for `"index-progress"` events |
+| `listenIndexProgress(cb)` | — (event listener) | Listen for `"search-index-progress"` events |
 
 ### Search UI Components
 

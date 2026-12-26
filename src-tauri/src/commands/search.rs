@@ -33,9 +33,11 @@ fn window_index_state(window: tauri::Window, idx: &search::SearchIndex) -> Index
 }
 
 #[tauri::command]
-pub fn search_control_index(window: tauri::Window, action: String) -> Result<(), String> {
+pub async fn search_control_index(window: tauri::Window, action: String) -> Result<(), String> {
     let index = search::get_search_index(window.label()).ok_or("No open project index")?;
-    index.control_job(&action)
+    tauri::async_runtime::spawn_blocking(move || index.control_job(&action))
+        .await
+        .map_err(|error| format!("Index control failed: {error}"))?
 }
 
 // =============================================================================
@@ -209,24 +211,30 @@ pub async fn search_index_all(
             return Err("Indexing cancelled".into());
         }
         let stamp = search::inventory::inventory(&containerPaths, indexContent);
-        if stamp
-            .as_deref()
-            .is_some_and(|revision| idx.matches_inventory(revision))
+        if !(indexContent && search::indexer::checkpoint::saved(&idx) > 0)
+            && stamp
+                .as_deref()
+                .is_some_and(|revision| idx.matches_inventory(revision))
         {
             return Ok(None);
         }
         // A changed inventory can also mean evidence was removed. Replace
         // the prior set so those hits cannot survive a rescan.
-        let result = search::indexer::rebuild_index(&idx, &containerPaths, indexContent, &state);
+        let result = search::indexer::upgrade::update_or_rebuild(
+            &idx,
+            &containerPaths,
+            indexContent,
+            &state,
+        );
 
-        if state.is_cancelled() {
-            return Err("Indexing cancelled".into());
-        }
-        // Emit done
+        // The worker makes the last cancellation check before committing.
+        // A late control request cannot undo a completed commit.
         let _ = window_clone.emit_to(
             window_clone.label(),
             "search-index-progress",
             IndexProgress {
+                resumed: state.resumed.load(Ordering::Relaxed),
+                checkpoint_error: state.checkpoint_error.load(Ordering::Relaxed),
                 container_path: String::new(),
                 phase: IndexPhase::Done,
                 files_indexed: state.files_indexed.load(Ordering::Relaxed),
@@ -265,6 +273,8 @@ pub async fn search_rebuild_index(
             window_clone.label(),
             "search-index-progress",
             IndexProgress {
+                resumed: state.resumed.load(Ordering::Relaxed),
+                checkpoint_error: state.checkpoint_error.load(Ordering::Relaxed),
                 container_path: String::new(),
                 phase: IndexPhase::Scanning,
                 files_indexed: 0,
@@ -276,14 +286,13 @@ pub async fn search_rebuild_index(
         );
 
         let result = search::indexer::rebuild_index(&idx, &containerPaths, indexContent, &state);
-        if state.is_cancelled() {
-            return Err("Indexing cancelled".into());
-        }
 
         let _ = window_clone.emit_to(
             window_clone.label(),
             "search-index-progress",
             IndexProgress {
+                resumed: state.resumed.load(Ordering::Relaxed),
+                checkpoint_error: state.checkpoint_error.load(Ordering::Relaxed),
                 container_path: String::new(),
                 phase: IndexPhase::Done,
                 files_indexed: state.files_indexed.load(Ordering::Relaxed),

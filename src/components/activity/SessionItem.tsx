@@ -29,11 +29,11 @@ export const SessionItem: Component<SessionItemProps> = (props) => {
         </Show>
       </div>
       <div class="flex items-center gap-3 mt-1 text-xs text-txt-muted">
-        <span class="flex items-center gap-1">
+        <span class="flex items-center gap-1" title={props.session.started_at}>
           <HiOutlineCalendar class="w-3 h-3" />
           {formatTimestamp(props.session.started_at, false)}
         </span>
-        <span class="flex items-center gap-1">
+        <span class="flex items-center gap-1" title={props.session.ended_at ?? undefined}>
           <HiOutlineClock class="w-3 h-3" />
           {props.session.ended_at 
             ? formatDuration(props.session.duration_seconds) 

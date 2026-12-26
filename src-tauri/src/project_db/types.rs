@@ -42,7 +42,7 @@ pub const APP_NAME: &str = "CORE-FFX";
 // =============================================================================
 
 /// Activity log entry (immutable audit trail of examiner actions)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbActivityEntry {
     pub id: String,
@@ -485,7 +485,7 @@ pub struct DbArtifactCategory {
 // =============================================================================
 
 /// Export history record
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbExportRecord {
     pub id: String,
@@ -512,7 +512,7 @@ pub struct DbExportRecord {
 // =============================================================================
 
 /// Per-evidence Chain of Custody item
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbCocItem {
     pub id: String,
@@ -582,8 +582,17 @@ fn default_coc_status() -> String {
     "draft".to_string()
 }
 
+/// A complete transfer snapshot for one item in an atomic wizard save.
+/// Unlisted items are unaffected. Missing transfers may only be removed from drafts.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCocSnapshot {
+    pub item: DbCocItem,
+    pub transfers: Vec<DbCocTransfer>,
+}
+
 /// COC amendment record (append-only field change audit)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbCocAmendment {
     pub id: String,
@@ -596,8 +605,11 @@ pub struct DbCocAmendment {
     pub reason: Option<String>,
 }
 
+/// Maximum characters for each summary and details payload, including internally generated history.
+pub(crate) const MAX_COC_AUDIT_CHARS: usize = 65_536;
+
 /// COC audit log entry (immutable action history)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbCocAuditEntry {
     pub id: String,
@@ -624,7 +636,7 @@ pub struct DbFormSubmission {
 }
 
 /// COC transfer record (Relinquished to / Storage Location)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbCocTransfer {
     pub id: String,
@@ -647,7 +659,7 @@ pub struct DbCocTransfer {
 // =============================================================================
 
 /// Evidence collection event record
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbEvidenceCollection {
     pub id: String,
@@ -675,7 +687,7 @@ fn default_draft_status() -> String {
 }
 
 /// Individual collected item within a collection event
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbCollectedItem {
     pub id: String,
@@ -732,7 +744,7 @@ pub struct DbCollectedItem {
 
 /// Alternative data record — stores non-selected field values when user resolves
 /// conflicts between container metadata and manual entries. Preserves both sources.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbEvidenceDataAlternative {
     pub id: String,

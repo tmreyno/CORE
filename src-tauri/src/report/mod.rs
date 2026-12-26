@@ -54,11 +54,13 @@
 //! ```
 
 pub mod commands;
+mod details;
 pub mod docx;
 pub mod error;
 pub mod evidence_collection_export;
 pub mod format_helpers;
 pub mod html;
+pub mod integrity;
 pub mod markdown;
 pub mod pdf;
 pub mod pdf_coc_form7;
@@ -201,7 +203,9 @@ impl ReportGenerator {
         format: OutputFormat,
         output_path: impl AsRef<Path>,
     ) -> ReportResult<()> {
-        match format {
+        integrity::validate(report)?;
+        integrity::publish(output_path.as_ref(), |output_path| {
+            match format {
             OutputFormat::Pdf => self.pdf_generator.generate(report, output_path),
             OutputFormat::Docx => self.docx_generator.generate(report, output_path),
             OutputFormat::Html => self.html_generator.generate(report, output_path),
@@ -213,6 +217,7 @@ impl ReportGenerator {
                 "Typst support requires the 'typst-reports' feature. Rebuild with: cargo build --features typst-reports".to_string()
             )),
         }
+        })
     }
 
     /// Render the canonical HTML preview used by the report wizard.

@@ -42,6 +42,7 @@ export interface CenterTab {
 }
 
 export interface ProjectActions {
+  coverage?: () => import("solid-js").JSX.Element;
   files: Accessor<DiscoveredFile[]>;
   busy: Accessor<boolean>;
   scanDir: Accessor<string>;

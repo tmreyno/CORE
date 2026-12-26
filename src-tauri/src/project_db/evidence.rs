@@ -214,12 +214,12 @@ impl ProjectDatabase {
     /// Summarize hashes by algorithm.
     pub fn summarize_hashes_by_algorithm(&self) -> SqlResult<Vec<DbHashAlgorithmSummary>> {
         let conn = self.conn.lock();
+        let latest = latest_by_instant(&conn, "SELECT algorithm, computed_at FROM hashes")?;
         let mut stmt = conn.prepare(
             "SELECT algorithm,
                     COUNT(*) AS count,
                     COUNT(DISTINCT file_id) AS evidence_file_count,
-                    COUNT(DISTINCT COALESCE(source_id, file_id || ':' || COALESCE(segment_name, 'whole'))) AS source_count,
-                    MAX(computed_at) AS latest_computed_at
+                    COUNT(DISTINCT COALESCE(source_id, file_id || ':' || COALESCE(segment_name, 'whole'))) AS source_count
              FROM hashes
              GROUP BY algorithm
              ORDER BY algorithm",
@@ -231,7 +231,7 @@ impl ProjectDatabase {
                 count: row.get(1)?,
                 evidence_file_count: row.get(2)?,
                 source_count: row.get(3)?,
-                latest_computed_at: row.get(4)?,
+                latest_computed_at: latest.get(&row.get::<_, String>(0)?).cloned(),
             })
         })?;
         rows.collect()
@@ -375,31 +375,61 @@ impl ProjectDatabase {
             })
         })?;
 
-        rows.collect()
+        let mut records = rows.collect::<SqlResult<Vec<_>>>()?;
+        records.sort_by_cached_key(|v| {
+            std::cmp::Reverse(chrono::DateTime::parse_from_rfc3339(&v.verified_at).ok())
+        });
+        Ok(records)
     }
 
     /// Keep report status tied to the particular hash record that was checked.
     pub(crate) fn latest_verification_results(&self) -> SqlResult<HashMap<String, String>> {
         let conn = self.conn.lock();
+        // ISO offsets and fractional precision make text ordering unreliable.
+        // Check legacy records too, including rows written before input validation.
         let mut stmt = conn.prepare(
-            "SELECT hash_id, result FROM (
-                SELECT hash_id, result, ROW_NUMBER() OVER (
-                    PARTITION BY hash_id ORDER BY verified_at DESC, id DESC
-                ) AS position FROM verifications
-             ) WHERE position = 1",
+            "SELECT v.hash_id,v.verified_at,v.result,v.expected_hash,v.actual_hash,h.algorithm,h.hash_value
+             FROM verifications v LEFT JOIN hashes h ON h.id=v.hash_id ORDER BY v.rowid",
         )?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect()
+        let mut rows = stmt.query([])?;
+        let mut newest = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let at: String = row.get(1)?;
+            let status: String = row.get(2)?;
+            let expected: String = row.get(3)?;
+            let actual: String = row.get(4)?;
+            let name: String = row.get(5)?;
+            let digest: String = row.get(6)?;
+            let algorithm =
+                HashAlgorithm::from_str(&name).map_err(|e| hash_validation_error(e.to_string()))?;
+            if !is_valid_hash(&expected, algorithm) || !is_valid_hash(&actual, algorithm) {
+                return Err(hash_validation_error("Malformed stored comparison".into()));
+            }
+            let instant = checked_comparison(&at, &status, &expected, &actual, &digest)?;
+            let current = newest
+                .entry(id)
+                .or_insert_with(|| (instant, status.clone()));
+            if instant > current.0 {
+                *current = (instant, status);
+            } else if instant == current.0 && current.1 != status {
+                current.1 = "conflict".to_string();
+            }
+        }
+        Ok(newest
+            .into_iter()
+            .map(|(id, (_, status))| (id, status))
+            .collect())
     }
 
     /// Summarize hash verification results by status.
     pub fn summarize_verifications_by_result(&self) -> SqlResult<Vec<DbVerificationResultSummary>> {
         let conn = self.conn.lock();
+        let latest = latest_by_instant(&conn, "SELECT result, verified_at FROM verifications")?;
         let mut stmt = conn.prepare(
             "SELECT result,
                     COUNT(*) AS count,
-                    COUNT(DISTINCT hash_id) AS hash_count,
-                    MAX(verified_at) AS latest_verified_at
+                    COUNT(DISTINCT hash_id) AS hash_count
              FROM verifications
              GROUP BY result
              ORDER BY result",
@@ -410,11 +440,33 @@ impl ProjectDatabase {
                 result: row.get(0)?,
                 count: row.get(1)?,
                 hash_count: row.get(2)?,
-                latest_verified_at: row.get(3)?,
+                latest_verified_at: latest.get(&row.get::<_, String>(0)?).cloned(),
             })
         })?;
         rows.collect()
     }
+}
+
+/// Preserve the original timestamp spelling in the appendix. SQLite text
+/// ordering misorders offsets, and Julian days lose submillisecond precision.
+fn latest_by_instant(conn: &Connection, sql: &str) -> SqlResult<HashMap<String, String>> {
+    let mut stmt = conn.prepare(sql)?;
+    let mut rows = stmt.query([])?;
+    let mut latest = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let group: String = row.get(0)?;
+        let raw: String = row.get(1)?;
+        let time = chrono::DateTime::parse_from_rfc3339(&raw)
+            .map_err(|_| hash_validation_error("Ambiguous report timestamp".into()))?;
+        let current = latest.entry(group).or_insert_with(|| (time, raw.clone()));
+        if time > current.0 {
+            *current = (time, raw);
+        }
+    }
+    Ok(latest
+        .into_iter()
+        .map(|(k, (_, value))| (k, value))
+        .collect())
 }
 
 fn validate_evidence_file_record(file: &DbEvidenceFile) -> SqlResult<()> {
@@ -568,15 +620,37 @@ fn validate_verification_record(v: &DbProjectVerification) -> SqlResult<()> {
     validate_required_hash_text_field("actual_hash", &v.actual_hash, &v.id)
 }
 
+fn checked_comparison(
+    at: &str,
+    status: &str,
+    expected: &str,
+    actual: &str,
+    digest: &str,
+) -> SqlResult<chrono::DateTime<chrono::FixedOffset>> {
+    let instant = chrono::DateTime::parse_from_rfc3339(at).map_err(|_| {
+        hash_validation_error("Verification timestamp requires a UTC offset".into())
+    })?;
+    let same = expected.eq_ignore_ascii_case(actual);
+    if (status == "match" && !same)
+        || (status == "mismatch" && same)
+        || !(digest.eq_ignore_ascii_case(expected) || digest.eq_ignore_ascii_case(actual))
+    {
+        return Err(hash_validation_error(
+            "Comparison contradicts the referenced hash or result".into(),
+        ));
+    }
+    Ok(instant)
+}
+
 fn validate_verification_hash_values(
     conn: &Connection,
     v: &DbProjectVerification,
 ) -> SqlResult<()> {
-    let algorithm = conn
+    let (algorithm, digest) = conn
         .query_row(
-            "SELECT algorithm FROM hashes WHERE id = ?1",
+            "SELECT algorithm,hash_value FROM hashes WHERE id = ?1",
             params![v.hash_id],
-            |row| row.get::<_, String>(0),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?
         .ok_or_else(|| {
@@ -609,6 +683,13 @@ fn validate_verification_hash_values(
         )));
     }
 
+    checked_comparison(
+        &v.verified_at,
+        &v.result,
+        &v.expected_hash,
+        &v.actual_hash,
+        &digest,
+    )?;
     Ok(())
 }
 
@@ -688,4 +769,78 @@ fn row_to_hash(row: &rusqlite::Row<'_>) -> SqlResult<DbProjectHash> {
         segment_name: row.get(8)?,
         source: row.get(9)?,
     })
+}
+
+#[cfg(test)]
+mod verification_tests {
+    use super::*;
+    #[test]
+    fn reports_select_the_latest_instant_and_refuse_false_matches() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = ProjectDatabase::open(&temp.path().join("test.ffxdb")).unwrap();
+        db.upsert_evidence_file(&DbEvidenceFile {
+            id: "ev1".into(),
+            path: "/test/disk.E01".into(),
+            filename: "disk.E01".into(),
+            container_type: "e01".into(),
+            total_size: 12,
+            segment_count: 1,
+            discovered_at: "2026-01-01T00:00:00Z".into(),
+            created: None,
+            modified: None,
+        })
+        .unwrap();
+        let hash = "a".repeat(64);
+        db.insert_hash(&DbProjectHash {
+            id: "h1".into(),
+            file_id: "ev1".into(),
+            source_id: None,
+            source_ref_json: None,
+            algorithm: "SHA-256".into(),
+            hash_value: hash.clone(),
+            computed_at: "2026-01-01T00:00:00Z".into(),
+            segment_index: None,
+            segment_name: None,
+            source: "computed".into(),
+        })
+        .unwrap();
+        let mut v = DbProjectVerification {
+            id: "z".into(),
+            hash_id: "h1".into(),
+            verified_at: "2026-01-01T10:00:00.1234567+01:00".into(),
+            result: "match".into(),
+            expected_hash: hash.clone(),
+            actual_hash: hash.clone(),
+        };
+        db.insert_verification(&v).unwrap();
+        v.id = "a".into();
+        v.verified_at = "2026-01-01T09:00:00.1234568Z".into();
+        v.actual_hash = "b".repeat(64);
+        assert!(db.insert_verification(&v).is_err());
+        v.result = "mismatch".into();
+        db.insert_verification(&v).unwrap();
+        assert_eq!(db.latest_verification_results().unwrap()["h1"], "mismatch");
+        v.id = "b".into();
+        v.result = "match".into();
+        v.expected_hash = v.actual_hash.clone();
+        assert!(db.insert_verification(&v).is_err());
+        v.expected_hash = hash.clone();
+        v.actual_hash = hash;
+        db.insert_verification(&v).unwrap();
+        assert_eq!(db.latest_verification_results().unwrap()["h1"], "conflict");
+        assert_eq!(
+            db.get_verifications_for_hash("h1")
+                .unwrap()
+                .last()
+                .unwrap()
+                .id,
+            "z"
+        );
+        let totals = db.summarize_verifications_by_result().unwrap();
+        let matching = totals.iter().find(|v| v.result == "match").unwrap();
+        assert_eq!(
+            matching.latest_verified_at.as_deref(),
+            Some("2026-01-01T09:00:00.1234568Z")
+        );
+    }
 }

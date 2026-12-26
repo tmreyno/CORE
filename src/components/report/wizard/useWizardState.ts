@@ -31,8 +31,10 @@ import type {
 import type { ProjectDbReportEvidence } from "../../../report/api";
 import { REPORT_PRESETS, REPORT_TYPE_DEFAULTS, type ReportPreset, type ReportPresetConfig } from "../constants";
 import { getPreference } from "../../preferences";
+import { evidenceEvents } from "../../examination/navigation";
 import { reportTimeline } from "./utils/reportTimeline";
 import { generateReportNumber } from "./utils/reportNumbering";
+import type { EvidenceState } from "./hooks/useEvidenceState";
 import type { WizardStep, SectionVisibility, EvidenceGroup, ReportWizardProps, WizardStepConfig } from "./types";
 import { getStepsForReportType } from "./types";
 import { useAiAssistant, type AiAssistantState, type AiAssistantActions } from "./hooks/useAiAssistant";
@@ -90,6 +92,8 @@ export interface WizardState {
   selectedEvidence: Accessor<Set<string>>;
   setSelectedEvidence: Setter<Set<string>>;
   groupedEvidence: Accessor<EvidenceGroup[]>;
+  evidenceAnnotations: EvidenceState["evidenceAnnotations"];
+  setEvidenceAnnotations: EvidenceState["setEvidenceAnnotations"];
   toggleEvidence: (path: string) => void;
 
   // Chain of Custody
@@ -286,6 +290,7 @@ export function useWizardState(props: ReportWizardProps): WizardState {
     selectedEvidence,
     setSelectedEvidence,
     groupedEvidence,
+    evidenceAnnotations, setEvidenceAnnotations,
     toggleEvidence,
   } = useEvidenceState(props.files);
 
@@ -342,9 +347,10 @@ export function useWizardState(props: ReportWizardProps): WizardState {
 
   // ==========================================================================
   // Derive both preview and export from the same evidence selection.
-  const projectTimeline = createMemo((): TimelineEvent[] =>
-    reportTimeline(props.activityLog ?? [], groupedEvidence(), selectedEvidence(), enabledSections().timeline)
-  );
+  // Evaluate in the preview/export boundary so malformed source references
+  // produce an actionable error without preventing the wizard from opening.
+  const projectTimeline = (): TimelineEvent[] =>
+    reportTimeline([...(props.activityLog ?? []), ...evidenceEvents(props.bookmarks)], groupedEvidence(), selectedEvidence(), enabledSections().timeline);
 
   // ==========================================================================
   // PREVIEW STATE
@@ -431,6 +437,7 @@ export function useWizardState(props: ReportWizardProps): WizardState {
 
     // Evidence
     selectedEvidence, setSelectedEvidence, groupedEvidence, toggleEvidence,
+    evidenceAnnotations, setEvidenceAnnotations,
 
     // Chain of Custody
     chainOfCustody, setChainOfCustody,

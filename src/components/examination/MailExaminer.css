@@ -1,0 +1,40 @@
+.mail-examiner {
+  container: examiner / inline-size;
+}
+
+.mail-examiner .mail-columns {
+  display: grid;
+  grid-template-columns: minmax(12rem, 31%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.mail-examiner .mail-folders {
+  width: clamp(10rem, 21%, 15rem);
+}
+
+.mail-examiner .mail-body {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@container examiner (max-width: 790px) {
+  .mail-examiner .mail-folders {
+    position: absolute;
+    z-index: 5;
+    inset: 0 auto 0 0;
+    width: min(19rem, 90%);
+    box-shadow: 4px 0 12px rgba(0, 0, 0, 0.14);
+  }
+}
+
+@container examiner (max-width: 560px) {
+  .mail-examiner .mail-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(5rem, 30%) minmax(0, 1fr);
+  }
+
+  .mail-examiner .mail-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border, currentColor);
+  }
+}

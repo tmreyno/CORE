@@ -12,10 +12,23 @@
 //! - Work pattern analysis
 //! - Exportable timeline reports
 
-use crate::project::{ActivityLogEntry, FFXProject};
+use crate::project::FFXProject;
 use chrono::{Datelike, Timelike};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+// Compare absolute instants across offsets. Preserve the source strings in
+// exported records. Summaries use UTC so equal instants share a bin.
+fn utc(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|dt| dt.to_utc())
+}
+
+pub(crate) fn activity_key(s: &str) -> (bool, Option<chrono::DateTime<chrono::Utc>>) {
+    let time = utc(s);
+    (time.is_none(), time)
+}
 
 /// Timeline visualization data
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,7 +245,7 @@ fn compute_timeline_summary(project: &FFXProject) -> TimelineSummary {
     // Date range
     let timestamps: Vec<_> = activities
         .iter()
-        .filter_map(|a| chrono::DateTime::parse_from_rfc3339(&a.timestamp).ok())
+        .filter_map(|a| utc(&a.timestamp))
         .collect();
 
     let (start, end) = if !timestamps.is_empty() {
@@ -250,32 +263,31 @@ fn compute_timeline_summary(project: &FFXProject) -> TimelineSummary {
             .max()
             .expect("len >= 2")
             .signed_duration_since(*timestamps.iter().min().expect("len >= 2"));
-        duration.num_hours() as f64 + (duration.num_minutes() % 60) as f64 / 60.0
+        duration.as_seconds_f64() / 3600.0
     } else {
         0.0
     };
 
     // Most active day and hour
-    let mut day_counts: HashMap<String, usize> = HashMap::new();
+    let mut day_counts: HashMap<chrono::NaiveDate, usize> = HashMap::new();
     let mut hour_counts: HashMap<u32, usize> = HashMap::new();
 
-    for activity in activities {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&activity.timestamp) {
-            let date = dt.format("%Y-%m-%d").to_string();
-            *day_counts.entry(date).or_insert(0) += 1;
-            *hour_counts.entry(dt.hour()).or_insert(0) += 1;
-        }
+    for dt in &timestamps {
+        let date = dt.date_naive();
+        *day_counts.entry(date).or_insert(0) += 1;
+        *hour_counts.entry(dt.hour()).or_insert(0) += 1;
     }
 
+    // Resolve ties to the earliest UTC bin, independent of hash iteration order.
     let most_active_day = day_counts
         .iter()
-        .max_by_key(|(_, count)| *count)
-        .map(|(day, _)| day.clone())
+        .max_by_key(|(bin, count)| (**count, std::cmp::Reverse(*bin)))
+        .map(|(day, _)| day.to_string())
         .unwrap_or_default();
 
     let most_active_hour = hour_counts
         .iter()
-        .max_by_key(|(_, count)| *count)
+        .max_by_key(|(bin, count)| (**count, std::cmp::Reverse(*bin)))
         .map(|(hour, _)| *hour)
         .unwrap_or(0);
 
@@ -300,7 +312,7 @@ fn compute_activity_heatmap(project: &FFXProject) -> ActivityHeatmap {
     let mut max_value = 0usize;
 
     for activity in &project.activity_log {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&activity.timestamp) {
+        if let Some(dt) = utc(&activity.timestamp) {
             let day = dt.weekday().num_days_from_sunday() as usize;
             let hour = dt.hour() as usize;
             data[day][hour] += 1;
@@ -326,16 +338,15 @@ fn compute_activity_heatmap(project: &FFXProject) -> ActivityHeatmap {
 
 /// Compute daily activities
 fn compute_daily_activities(project: &FFXProject) -> Vec<DailyActivity> {
-    let mut daily_map: HashMap<String, DailyActivity> = HashMap::new();
+    let mut daily_map = BTreeMap::new();
+    let mut users = std::collections::HashSet::new();
 
     for activity in &project.activity_log {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&activity.timestamp) {
-            let date = dt.format("%Y-%m-%d").to_string();
-            let day_of_week = dt.weekday().num_days_from_sunday();
-
-            let entry = daily_map.entry(date.clone()).or_insert(DailyActivity {
-                date: date.clone(),
-                day_of_week,
+        if let Some(dt) = utc(&activity.timestamp) {
+            let date = dt.date_naive();
+            let entry = daily_map.entry(date).or_insert_with(|| DailyActivity {
+                date: date.to_string(),
+                day_of_week: dt.weekday().num_days_from_sunday(),
                 count: 0,
                 by_type: HashMap::new(),
                 duration_minutes: 0.0,
@@ -343,35 +354,19 @@ fn compute_daily_activities(project: &FFXProject) -> Vec<DailyActivity> {
             });
 
             entry.count += 1;
+            if users.insert((date, &activity.user)) {
+                entry.unique_users += 1;
+            }
             *entry.by_type.entry(activity.action.clone()).or_insert(0) += 1;
         }
     }
 
-    // Count unique users per day
-    for (date, entry) in daily_map.iter_mut() {
-        let users: std::collections::HashSet<_> = project
-            .activity_log
-            .iter()
-            .filter(|a| {
-                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&a.timestamp) {
-                    dt.format("%Y-%m-%d").to_string() == *date
-                } else {
-                    false
-                }
-            })
-            .map(|a| a.user.clone())
-            .collect();
-        entry.unique_users = users.len();
-    }
-
-    let mut result: Vec<_> = daily_map.into_values().collect();
-    result.sort_by(|a, b| a.date.cmp(&b.date));
-    result
+    daily_map.into_values().collect()
 }
 
 /// Compute type distribution
 fn compute_type_distribution(project: &FFXProject) -> Vec<TypeDistribution> {
-    let mut type_counts: HashMap<String, usize> = HashMap::new();
+    let mut type_counts: BTreeMap<String, usize> = BTreeMap::new();
     let total = project.activity_log.len();
 
     for activity in &project.activity_log {
@@ -413,20 +408,21 @@ fn compute_user_activity(project: &FFXProject) -> Vec<UserActivity> {
                 user: activity.user.clone(),
                 total_activities: 0,
                 by_type: HashMap::new(),
-                first_activity: activity.timestamp.clone(),
-                last_activity: activity.timestamp.clone(),
+                first_activity: String::new(),
+                last_activity: String::new(),
                 active_days: 0,
             });
 
         entry.total_activities += 1;
         *entry.by_type.entry(activity.action.clone()).or_insert(0) += 1;
 
-        // Update timestamps
-        if activity.timestamp < entry.first_activity {
-            entry.first_activity = activity.timestamp.clone();
-        }
-        if activity.timestamp > entry.last_activity {
-            entry.last_activity = activity.timestamp.clone();
+        if let Some(t) = utc(&activity.timestamp) {
+            if utc(&entry.first_activity).is_none_or(|v| t < v) {
+                entry.first_activity = activity.timestamp.clone();
+            }
+            if utc(&entry.last_activity).is_none_or(|v| t > v) {
+                entry.last_activity = activity.timestamp.clone();
+            }
         }
     }
 
@@ -436,49 +432,46 @@ fn compute_user_activity(project: &FFXProject) -> Vec<UserActivity> {
             .activity_log
             .iter()
             .filter(|a| a.user == *user)
-            .filter_map(|a| {
-                chrono::DateTime::parse_from_rfc3339(&a.timestamp)
-                    .ok()
-                    .map(|dt| dt.format("%Y-%m-%d").to_string())
-            })
+            .filter_map(|a| utc(&a.timestamp).map(|dt| dt.format("%Y-%m-%d").to_string()))
             .collect();
         entry.active_days = dates.len();
     }
 
     let mut result: Vec<_> = user_map.into_values().collect();
-    result.sort_by_key(|entry| std::cmp::Reverse(entry.total_activities));
+    result.sort_by(|a, b| {
+        b.total_activities
+            .cmp(&a.total_activities)
+            .then_with(|| a.user.cmp(&b.user))
+    });
     result
 }
 
 /// Identify peak activity periods
 fn identify_peak_periods(project: &FFXProject) -> Vec<PeakPeriod> {
     // Group activities into 30-minute windows
-    let mut windows: HashMap<String, Vec<&ActivityLogEntry>> = HashMap::new();
+    let mut windows = BTreeMap::new();
 
     for activity in &project.activity_log {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&activity.timestamp) {
+        if let Some(dt) = utc(&activity.timestamp) {
             // Round down to 30-minute window
             let window_start = dt
                 .with_minute((dt.minute() / 30) * 30)
                 .expect("valid minute value")
                 .with_second(0)
-                .expect("0 is valid second");
-            let key = window_start.to_rfc3339();
-            windows.entry(key).or_default().push(activity);
+                .and_then(|d| d.with_nanosecond(0))
+                .expect("valid second and fraction");
+            *windows.entry(window_start).or_insert(0usize) += 1;
         }
     }
 
     // Find top 5 peak periods
     let mut peaks: Vec<_> = windows
         .into_iter()
-        .map(|(start, activities)| {
-            let count = activities.len();
-            let start_dt = chrono::DateTime::parse_from_rfc3339(&start)
-                .expect("key was produced by to_rfc3339()");
+        .map(|(start_dt, count)| {
             let end_dt = start_dt + chrono::Duration::minutes(30);
 
             PeakPeriod {
-                start_time: start,
+                start_time: start_dt.to_rfc3339(),
                 end_time: end_dt.to_rfc3339(),
                 duration_minutes: 30.0,
                 activity_count: count,
@@ -488,6 +481,7 @@ fn identify_peak_periods(project: &FFXProject) -> Vec<PeakPeriod> {
         })
         .collect();
 
+    // Stable sort retains chronological order for ties.
     peaks.sort_by_key(|entry| std::cmp::Reverse(entry.activity_count));
     peaks.truncate(5);
     peaks
@@ -607,7 +601,7 @@ fn analyze_activity_trends(project: &FFXProject) -> ActivityTrends {
 
 /// Export timeline to JSON
 pub fn export_timeline(project: &FFXProject, exported_by: String) -> TimelineExport {
-    let activities: Vec<ActivityExportEntry> = project
+    let mut activities: Vec<ActivityExportEntry> = project
         .activity_log
         .iter()
         .map(|a| ActivityExportEntry {
@@ -623,6 +617,7 @@ pub fn export_timeline(project: &FFXProject, exported_by: String) -> TimelineExp
         })
         .collect();
 
+    activities.sort_by_cached_key(|a| activity_key(&a.timestamp));
     let statistics = compute_timeline_summary(project);
 
     TimelineExport {
@@ -644,6 +639,7 @@ pub fn export_timeline(project: &FFXProject, exported_by: String) -> TimelineExp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::ActivityLogEntry;
 
     #[test]
     fn test_empty_timeline() {
@@ -658,5 +654,75 @@ mod tests {
         let heatmap = compute_activity_heatmap(&project);
         assert_eq!(heatmap.data.len(), 7); // 7 days
         assert_eq!(heatmap.data[0].len(), 24); // 24 hours
+    }
+
+    #[test]
+    fn equal_utc_bins_choose_earliest_even_across_a_year_boundary() {
+        let mut project = FFXProject::new("/tmp/test_project");
+        for (id, timestamp) in [
+            ("b", "9999-12-31T23:00:00-05:00"),
+            ("a", "2024-01-01T02:30:00Z"),
+        ] {
+            project.activity_log.push(ActivityLogEntry {
+                id: id.into(),
+                timestamp: timestamp.into(),
+                user: id.into(),
+                category: "test".into(),
+                action: id.into(),
+                description: String::new(),
+                file_path: None,
+                details: None,
+            });
+        }
+        let viz = compute_timeline_visualization(&project);
+        assert_eq!(viz.summary.most_active_hour, 2);
+        assert_eq!(viz.summary.most_active_day, "2024-01-01");
+        assert_eq!(viz.daily_chart[0].date, "2024-01-01");
+        assert_eq!(viz.peak_periods.len(), 2);
+        assert_eq!(viz.peak_periods[0].start_time, "2024-01-01T02:30:00+00:00");
+        assert_eq!(viz.user_activity[0].user, "a");
+        assert_eq!(viz.type_distribution[0].activity_type, "a");
+    }
+
+    #[test]
+    fn offsets_and_fractions_share_utc_bins_and_preserve_raw_times() {
+        let mut p = FFXProject::new("/tmp/test_project");
+        for (id, ts) in [
+            ("bad", "undated"),
+            ("later", "2024-11-03T01:00:00.0000002-05:00"),
+            ("earlier", "2024-11-03T06:00:00.0000001Z"),
+            ("tie", "2024-11-03T06:00:00.0000001Z"),
+        ] {
+            p.activity_log.push(ActivityLogEntry {
+                id: id.into(),
+                timestamp: ts.into(),
+                user: "u".into(),
+                category: "test".into(),
+                action: id.into(),
+                description: String::new(),
+                file_path: None,
+                details: None,
+            });
+        }
+        let e = export_timeline(&p, "tester".into());
+        assert_eq!(
+            e.activities
+                .iter()
+                .map(|a| a.activity_type.as_str())
+                .collect::<Vec<_>>(),
+            ["earlier", "tie", "later", "bad"]
+        );
+        assert!(e.statistics.total_duration_hours > 0.0);
+        let viz = compute_timeline_visualization(&p);
+        assert_eq!(viz.peak_periods.len(), 1);
+        assert_eq!(viz.peak_periods[0].activity_count, 3);
+        assert_eq!(
+            viz.user_activity[0].first_activity,
+            p.activity_log[2].timestamp
+        );
+        assert_eq!(
+            viz.user_activity[0].last_activity,
+            p.activity_log[1].timestamp
+        );
     }
 }

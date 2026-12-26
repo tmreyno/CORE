@@ -2255,3 +2255,6 @@ fn test_collected_item_upsert_rejects_invalid_source_and_hash_payloads() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].hash_algorithm.as_deref(), Some("sha256"));
 }
+
+#[path = "custody_tests.rs"]
+mod custody_tests;

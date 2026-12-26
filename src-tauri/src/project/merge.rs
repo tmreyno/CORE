@@ -381,7 +381,12 @@ pub fn merge_projects(projects: &[FFXProject], merged_name: &str, merged_root: &
         }
     }
     let mut merged_activity: Vec<ActivityLogEntry> = activity_map.into_values().collect();
-    merged_activity.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    merged_activity.sort_by_cached_key(|a| {
+        (
+            crate::activity_timeline::activity_key(&a.timestamp),
+            a.id.clone(),
+        )
+    });
 
     // --- Merge evidence cache (union discovered files by path) ---
     let mut discovered_map: HashMap<String, CachedDiscoveredFile> = HashMap::new();

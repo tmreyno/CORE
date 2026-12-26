@@ -1,6 +1,7 @@
 import type { ActivityLogEntry } from "../../../../types/project";
+import { orderTimeline } from "../../../../utils/timelineOrder";
 import type { TimelineEvent } from "../../types";
-import { hasFullEvidenceSelection } from "./evidenceUtils";
+import { hasFullEvidenceSelection, reportSources } from "./evidenceUtils";
 import type { EvidenceGroup } from "../types";
 
 export function reportTimeline(
@@ -11,25 +12,24 @@ export function reportTimeline(
 ): TimelineEvent[] {
   if (!enabled) return [];
   const complete = hasFullEvidenceSelection(groups, selected);
-  const paths = new Set<string>();
-  for (const group of groups) {
-    if (!selected.has(group.primaryFile.path)) continue;
-    paths.add(group.primaryFile.path);
-    for (const segment of group.segments) paths.add(segment.path);
-  }
-  // A partial report must not silently include project-wide history. Match
-  // whole source paths, including entries logged by older versions of CORE.
-  return events.filter(entry => {
-    if (complete) return true;
-    const source = entry.details?.containerPath;
-    if (typeof source === "string") return paths.has(source);
-    const path = entry.file_path;
-    return !!path && (paths.has(path) || paths.has(path.split("::", 1)[0]));
-  }).map(entry => ({
+  const sourceFor = reportSources(groups);
+  const ids = new Set([...selected].map(sourceFor).filter(Boolean));
+  // Retain case-wide activity only for complete reports. A path embedded in
+  // an event must not override a contradictory explicit container.
+  const scoped = events.flatMap(entry => {
+    const container = entry.details?.containerPath;
+    const pathId = entry.file_path ? sourceFor(entry.file_path) : undefined;
+    const id = typeof container === "string" && container ? sourceFor(container) : pathId;
+    if (pathId && pathId !== id) throw new Error("Conflicting timeline evidence references.");
+    if (!complete && (!id || !ids.has(id))) return [];
+    return [{ ...entry, evidence_ref: id }];
+  });
+  return orderTimeline(scoped).events.map(entry => ({
     timestamp: entry.timestamp,
     event_type: entry.category,
     description: `[${entry.action}] ${entry.description}`,
-    source: entry.user || "system",
+    source: entry.user || "Unattributed",
     artifact_path: entry.file_path || undefined,
+    evidence_ref: entry.evidence_ref,
   }));
 }

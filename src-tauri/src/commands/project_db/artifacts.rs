@@ -21,6 +21,8 @@ mod source_cache;
 mod sqlite;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "mod-viewers")]
+pub mod timeline;
 mod unix_accounts;
 mod windows;
 

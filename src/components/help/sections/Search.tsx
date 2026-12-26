@@ -22,7 +22,19 @@ export const SearchContent: Component = () => (
         </p>
       </div>
       <div class="p-3 bg-bg-secondary rounded-lg border border-border/50">
-        <div class="font-medium text-txt text-sm">Full-Text Search</div>
+        <div class="font-medium text-txt text-sm">Evidence contents and coverage</div>
+        <p class="text-xs text-txt-muted mt-1">
+          Choose <strong>Index file contents</strong> to include supported files. Open <strong>Coverage</strong> to see
+          searchable Office and Outlook fields, Windows artifacts, OCR samples and read failures. Choose a group to inspect
+          those entries across the project. <strong>Restore search</strong> returns to your previous scope and filters.
+        </p>
+        <p class="text-xs text-txt-muted mt-1">
+          OCR runs locally on supported Macs. It can misread text, especially handwriting. Check every excerpt against
+          the original. Missing segments, damaged files, attachments and parser limits can hide relevant results.
+        </p>
+      </div>
+      <div class="p-3 bg-bg-secondary rounded-lg border border-border/50">
+        <div class="font-medium text-txt text-sm">Project records</div>
         <p class="text-xs text-txt-muted mt-1">
           Search the project database using SQLite FTS (full-text search) for bookmarks, notes, and file metadata.
           Recent searches are saved and can be re-run quickly.
@@ -33,7 +45,7 @@ export const SearchContent: Component = () => (
         <p class="text-xs text-txt-muted mt-1">
           Identify duplicate files across evidence containers using hash-based comparison.
           Available via <strong>Tools → Deduplication</strong>.
-          Especially useful for proving file movement between devices (e.g., laptop → USB drive).
+          Check timestamps and device history when investigating how a file moved.
         </p>
       </div>
     </div>
@@ -44,7 +56,7 @@ export const SearchContent: Component = () => (
         <p><strong>1.</strong> Press <Kbd keys="Cmd+F" muted /> to open the Search panel.</p>
         <p><strong>2.</strong> Type your search query — matching files appear in real time as you type.</p>
         <p><strong>3.</strong> Click any result to navigate to the file in the evidence tree and open it for viewing.</p>
-        <p><strong>4.</strong> For project-wide metadata search (bookmarks, notes), switch to the <strong>Full-Text Search</strong> tab.</p>
+        <p><strong>4.</strong> Choose <strong>Project records</strong> in the scope menu to find bookmarks and notes.</p>
       </div>
 
       <h4 class="font-semibold text-txt text-sm">How to Use Deduplication</h4>
@@ -52,16 +64,15 @@ export const SearchContent: Component = () => (
         <p><strong>1.</strong> First compute hashes for all evidence files (see Hash Verification section).</p>
         <p><strong>2.</strong> Open <strong>Tools → Deduplication</strong> from the sidebar (overlapping pages icon).</p>
         <p><strong>3.</strong> Results show groups of identical files across containers — each group shares the same hash.</p>
-        <p><strong>4.</strong> Examine the locations to determine how data moved between devices or storage media.</p>
+        <p><strong>4.</strong> Compare the locations and timestamps with other evidence of file transfers.</p>
       </div>
     </div>
 
     <div class="p-3 bg-info/10 border border-info/20 rounded-lg text-sm">
-      <p class="text-info font-medium mb-1">Forensic Use Case: Cross-Device File Tracking</p>
+      <p class="text-info font-medium mb-1">Cross-device file tracking</p>
       <p class="text-txt-secondary text-xs">
-        Deduplication is a powerful tool for insider threat and data theft investigations. By matching file hashes 
-        across a suspect's laptop, USB drives, cloud backups, and email attachments, you can definitively prove 
-        which files were copied to which devices — and the hash match makes the evidence mathematically certain.
+        Matching file hashes can help you locate identical content on multiple devices. To determine who copied a file,
+        when and in which direction, corroborate the match with other evidence.
       </p>
     </div>
   </div>

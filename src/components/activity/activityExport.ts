@@ -5,27 +5,14 @@
 // =============================================================================
 
 import type { ActivityLogEntry } from "../../types/project";
+import { timelineCsvCell } from "../../utils/timelineExport";
 
 /** Convert activity entries to CSV string */
 export const activitiesToCsv = (entries: ActivityLogEntry[]): string => {
   const header = "Timestamp,Category,Action,Description,User,File Path";
-  const rows = entries.map((e) => {
-    const escapeCsv = (val: string | undefined) => {
-      if (!val) return "";
-      if (val.includes(",") || val.includes('"') || val.includes("\n")) {
-        return `"${val.replace(/"/g, '""')}"`;
-      }
-      return val;
-    };
-    return [
-      e.timestamp,
-      e.category,
-      e.action,
-      escapeCsv(e.description),
-      escapeCsv(e.user),
-      escapeCsv(e.file_path),
-    ].join(",");
-  });
+  const rows = entries.map(e => [
+    e.timestamp, e.category, e.action, e.description, e.user, e.file_path,
+  ].map(timelineCsvCell).join(","));
   return [header, ...rows].join("\n");
 };
 

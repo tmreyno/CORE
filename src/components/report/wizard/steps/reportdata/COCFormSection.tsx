@@ -17,7 +17,10 @@
  *  - All actions are logged to the COC audit trail.
  */
 
-import { currentReportHash } from "../../utils/evidenceUtils";
+import { invoke } from "@tauri-apps/api/core";
+import type { DbCocAmendment } from "../../../../../types/projectDb";
+import { validateCustodyItem } from "../../utils/reportValidation";
+import { persistCocItemsToDb } from "../../cocPersistence";
 import { For, Show, createSignal } from "solid-js";
 import {
   HiOutlinePlus,
@@ -57,6 +60,22 @@ export function COCFormSection() {
   const [lockingItemId, setLockingItemId] = createSignal<string | null>(null);
   const [lockInitials, setLockInitials] = createSignal("");
 
+  const [saving, setSaving] = createSignal(false);
+  const [saveError, setSaveError] = createSignal("");
+  const pendingTransfers = new Set<string>();
+  const writeCustody = async (write: () => Promise<void>) => {
+    if (saving()) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await write();
+    } catch (error) {
+      setSaveError(`Custody operation failed. ${String(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const toggleExpanded = (id: string) => {
     setExpandedItems((prev) => {
       const next = new Set(prev);
@@ -76,11 +95,11 @@ export function COCFormSection() {
       case_number: ctx.caseInfo().case_number || "",
       case_title: caseTitle,
       description: "",
-      item_type: "HardDrive",
-      condition: "sealed",
+      item_type: "Other",
+      condition: "",
       acquisition_date: "",
       entered_custody_date: "",
-      submitted_by: ctx.examiner().name || "",
+      submitted_by: "",
       collected_date: "",
       received_by: "",
       storage_location: "",
@@ -89,7 +108,6 @@ export function COCFormSection() {
       transfers: [],
       intake_hashes: [],
       notes: "",
-      disposition: "in_custody",
       status: "draft",
     };
     ctx.setCocItems([...ctx.cocItems(), newItem]);
@@ -103,6 +121,7 @@ export function COCFormSection() {
 
     // Locked items require amendment workflow
     if (item.status === "locked") {
+      setSaveError("");
       setAmendingField({
         itemId: id,
         field,
@@ -124,60 +143,61 @@ export function COCFormSection() {
   };
 
   /** Apply an amendment to a locked item after initials are provided */
-  const applyAmendment = () => {
+  const applyAmendment = () => writeCustody(async () => {
     const info = amendingField();
-    if (!info || !amendInitials().trim()) return;
-    ctx.setCocItems(
-      ctx.cocItems().map((i) =>
-        i.id === info.itemId ? { ...i, [info.field]: amendNewValue() } : i
-      )
-    );
+    const initials = amendInitials().trim();
+    const reason = amendReason().trim();
+    if (!info || !initials || !reason) return;
+    const result = await invoke<DbCocAmendment>("project_db_amend_coc_item", {
+      cocItemId: info.itemId, fieldName: info.field, oldValue: info.oldValue,
+      newValue: amendNewValue(), amendedByInitials: initials, reason,
+    });
+    if (result.cocItemId !== info.itemId || result.fieldName !== info.field) {
+      throw new Error("Unexpected amendment acknowledgement. Reload the record.");
+    }
+    ctx.setCocItems(items => items.map(item => item.id === info.itemId
+      ? { ...item, [info.field]: result.newValue, modified_at: result.amendedAt } : item));
     setAmendingField(null);
-  };
+  });
 
-  /** Lock a COC item (makes it immutable; future edits require amendment) */
-  const confirmLock = () => {
+  const confirmLock = () => writeCustody(async () => {
     const id = lockingItemId();
     const initials = lockInitials().trim();
-    if (!id || !initials) return;
-    ctx.setCocItems(
-      ctx.cocItems().map((i) =>
-        i.id === id
-          ? {
-              ...i,
-              status: "locked" as const,
-              locked_at: new Date().toISOString(),
-              locked_by: initials,
-            }
-          : i
-      )
-    );
+    const item = ctx.cocItems().find(row => row.id === id);
+    if (!item || !initials) return;
+    validateCustodyItem(item, ctx.caseInfo().case_number);
+    await persistCocItemsToDb([item], initials);
+    // A failed lock still leaves a saved draft. It now requires an audited void.
+    ctx.setCocItems(items => items.map(row => row.id === id ? { ...row, saved: true } : row));
+    const lockedAt = await invoke<string>("project_db_lock_coc_item", { id, lockedBy: initials });
+    if (!lockedAt) throw new Error("Missing lock acknowledgement. Reload the record.");
+    for (const transfer of item.transfers) pendingTransfers.delete(transfer.id);
+    ctx.setCocItems(items => items.map(row => row.id === id
+      ? { ...row, status: "locked" as const, locked_at: lockedAt, locked_by: initials, modified_at: lockedAt }
+      : row));
     setLockingItemId(null);
     setLockInitials("");
-  };
+  });
 
-  /** Void (soft-delete) a COC item with audit trail */
-  const confirmVoid = () => {
+  const confirmVoid = () => writeCustody(async () => {
     const id = voidingItemId();
     const initials = voidInitials().trim();
     const reason = voidReason().trim();
     if (!id || !initials || !reason) return;
-    ctx.setCocItems(
-      ctx.cocItems().map((i) =>
-        i.id === id ? { ...i, status: "voided" as const } : i
-      )
-    );
+    await invoke("project_db_delete_coc_item", { id, voidedBy: initials, reason });
+    ctx.setCocItems(items => items.map(row => row.id === id ? { ...row, status: "voided" as const } : row));
     setVoidingItemId(null);
     setVoidInitials("");
     setVoidReason("");
-  };
+  });
 
   /** Remove (draft) or void (locked) a COC item */
   const removeItem = (id: string) => {
     const item = ctx.cocItems().find((i) => i.id === id);
     if (!item) return;
-    if (item.status === "locked") {
-      // Locked items must go through void workflow
+    if (item.status === "locked" || "created_at" in item || "saved" in item) {
+      // Stored records must go through the audited void workflow.
+      setSaveError("");
       setVoidingItemId(id);
       return;
     }
@@ -188,14 +208,15 @@ export function COCFormSection() {
   const addTransfer = (cocId: string) => {
     const transfer: COCTransfer = {
       id: crypto.randomUUID(),
-      timestamp: new Date().toISOString().slice(0, 16),
+      timestamp: "",
       released_by: "",
       received_by: "",
-      purpose: "examination",
+      purpose: "",
       storage_location: "",
       storage_class: undefined,
       storage_location_detail: undefined,
     };
+    pendingTransfers.add(transfer.id);
     ctx.setCocItems(
       ctx.cocItems().map((item) =>
         item.id === cocId
@@ -246,26 +267,19 @@ export function COCFormSection() {
     const groups = ctx.groupedEvidence().filter((g) =>
       selected.has(g.primaryFile.path)
     );
-    const existingIds = new Set(ctx.cocItems().map((c) => c.evidence_id));
+    const existingPaths = new Set(ctx.cocItems().flatMap(c => [c.source, c.evidence_id]));
     const newItems: COCItem[] = [];
-    const caseNum = ctx.caseInfo().case_number || "0000";
+    const caseNum = ctx.caseInfo().case_number || "";
     const caseTitle = ctx.caseInfo().case_name || ctx.props.projectName || "";
     const examiner = ctx.examiner().name || "";
-    let idx = ctx.cocItems().length;
+
 
     for (const group of groups) {
       const evId = group.primaryFile.path;
-      if (existingIds.has(evId)) continue;
-      idx++;
+      if (existingPaths.has(evId)) continue;
 
       // Pull container metadata if available
       const info = ctx.props.fileInfoMap.get(group.primaryFile.path);
-
-      // Pull hash info if available
-      const hashEntry = currentReportHash(
-        ctx.props.fileHashMap.get(group.primaryFile.path), info,
-        ctx.props.fileStatusMap?.get(group.primaryFile.path),
-      );
 
       // Get prefilled fields from container metadata
       const prefilled = prefillCocFromContainer(
@@ -282,42 +296,34 @@ export function COCFormSection() {
         unknownDefaultsToOther: false,
       });
 
-      // Merge hash from fileHashMap if no intake_hashes from container
-      const intakeHashes = (prefilled.intake_hashes && prefilled.intake_hashes.length > 0)
-        ? prefilled.intake_hashes
-        : hashEntry
-          ? [{ item: group.baseName, algorithm: hashEntry.algorithm as import("../../../types").HashAlgorithmType, value: hashEntry.hash }]
-          : [];
-
       newItems.push({
         id: crypto.randomUUID(),
-        coc_number: `${caseNum}-COC-${String(idx).padStart(3, "0")}`,
+        coc_number: generateCocNumber(caseNum || undefined),
         evidence_id: prefilled.evidence_id || evId,
         case_number: prefilled.case_number || caseNum,
         case_title: prefilled.case_title || caseTitle,
         description: prefilled.description || group.baseName,
-        item_type: prefilled.item_type || "HardDrive",
+        item_type: prefilled.item_type || "Other",
         make: prefilled.make,
         model: prefilled.model,
         serial_number: prefilled.serial_number,
         capacity: prefilled.capacity,
-        condition: prefilled.condition || "sealed",
+        condition: prefilled.condition || "",
         source: prefilled.source,
         collection_method: prefilled.collection_method,
         acquisition_date: prefilled.acquisition_date || "",
         entered_custody_date: prefilled.entered_custody_date || "",
         collected_date: prefilled.collected_date,
-        submitted_by: prefilled.submitted_by || examiner,
-        received_by: prefilled.received_by || examiner,
+        submitted_by: prefilled.submitted_by || "",
+        received_by: prefilled.received_by || "",
         storage_location:
           composeStructuredOptionLegacyValue(STORAGE_OPTIONS, storage) ||
           prefilled.storage_location,
         storage_class: storage.selectedValue || undefined,
         storage_location_detail: storage.detail || undefined,
         transfers: [],
-        intake_hashes: intakeHashes,
+        intake_hashes: prefilled.intake_hashes ?? [],
         notes: prefilled.notes || "",
-        disposition: "in_custody",
         status: "draft",
       });
     }
@@ -331,7 +337,8 @@ export function COCFormSection() {
   };
 
   return (
-    <div class="space-y-3">
+    <fieldset class="space-y-3" disabled={saving()}>
+      <Show when={saveError()}><p role="alert" class="text-error text-sm">{saveError()}</p></Show>
       {/* Header */}
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
@@ -363,6 +370,7 @@ export function COCFormSection() {
 
       {/* ── Modals ── */}
       <AmendmentModal
+        error={saveError()}
         info={amendingField()}
         newValue={amendNewValue()}
         onNewValueChange={(v) => setAmendNewValue(v)}
@@ -374,6 +382,7 @@ export function COCFormSection() {
         onClose={() => setAmendingField(null)}
       />
       <LockConfirmationModal
+        error={saveError()}
         itemId={lockingItemId()}
         initials={lockInitials()}
         onInitialsChange={(v) => setLockInitials(v)}
@@ -381,6 +390,7 @@ export function COCFormSection() {
         onClose={() => setLockingItemId(null)}
       />
       <VoidConfirmationModal
+        error={saveError()}
         itemId={voidingItemId()}
         initials={voidInitials()}
         onInitialsChange={(v) => setVoidInitials(v)}
@@ -405,11 +415,13 @@ export function COCFormSection() {
             {(item) => (
               <COCItemRow
                 item={item}
+                isPendingTransfer={id => pendingTransfers.has(id)}
                 isExpanded={expandedItems().has(item.id)}
                 onToggle={() => toggleExpanded(item.id)}
                 onUpdate={(field, value) => updateItem(item.id, field, value)}
                 onRemove={() => removeItem(item.id)}
                 onLock={() => {
+                  setSaveError("");
                   setLockingItemId(item.id);
                   setLockInitials("");
                 }}
@@ -421,6 +433,6 @@ export function COCFormSection() {
           </For>
         </div>
       </Show>
-    </div>
+    </fieldset>
   );
 }

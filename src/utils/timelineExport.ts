@@ -5,13 +5,14 @@
 // =============================================================================
 
 /**
- * timelineExport - Comprehensive forensic timeline export utility.
+ * Export examiner activity for the current project.
  *
- * Merges activity log, sessions, bookmarks, notes, and hash events into a
+ * Merges activity log, sessions, bookmarks and notes into a
  * unified chronological timeline exportable as CSV or JSON.
  */
 
 import type { FFXProject, ActivityLogEntry, ProjectSession, ProjectBookmark, ProjectNote } from "../types/project";
+import { orderTimeline } from "./timelineOrder";
 
 // =============================================================================
 // Types
@@ -40,6 +41,8 @@ export interface FullTimelineExport {
     export_date: string;
     exported_by: string;
     total_events: number;
+    /** Preserved at the end, excluded from date_range. */
+    invalid_timestamps?: number;
     date_range: [string, string] | null;
     format_version: string;
   };
@@ -138,8 +141,7 @@ function noteToEvent(note: ProjectNote): TimelineEvent {
 // =============================================================================
 
 /**
- * Build a comprehensive forensic timeline from all project data sources.
- * Events are returned in chronological order (oldest first).
+ * Return the project activity timeline oldest first, with undated rows last.
  */
 export function buildFullTimeline(project: FFXProject, exportedBy: string = "user"): FullTimelineExport {
   const events: TimelineEvent[] = [];
@@ -174,13 +176,7 @@ export function buildFullTimeline(project: FFXProject, exportedBy: string = "use
     }
   }
 
-  // Sort chronologically (oldest first for forensic timeline)
-  events.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-  // Compute date range
-  const dateRange: [string, string] | null = events.length > 0
-    ? [events[0].timestamp, events[events.length - 1].timestamp]
-    : null;
+  const ordered = orderTimeline(events);
 
   return {
     metadata: {
@@ -188,10 +184,11 @@ export function buildFullTimeline(project: FFXProject, exportedBy: string = "use
       export_date: new Date().toISOString(),
       exported_by: exportedBy,
       total_events: events.length,
-      date_range: dateRange,
+      date_range: ordered.dateRange,
+      ...(ordered.invalidCount ? { invalid_timestamps: ordered.invalidCount } : {}),
       format_version: "1.0",
     },
-    events,
+    events: ordered.events,
   };
 }
 
@@ -199,29 +196,18 @@ export function buildFullTimeline(project: FFXProject, exportedBy: string = "use
 // Export Formatters
 // =============================================================================
 
-/**
- * Convert timeline to CSV string.
- */
+/** Quote every activity field consistently, including malformed timestamps. */
+export function timelineCsvCell(value?: string): string {
+  if (!value) return "";
+  return /[,"\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/** Convert timeline to CSV string. */
 export function timelineToCsv(timeline: FullTimelineExport): string {
   const header = "Timestamp,Category,Action,Description,User,File Path,Details";
-  const rows = timeline.events.map(e => {
-    const esc = (val: string) => {
-      if (!val) return "";
-      if (val.includes(",") || val.includes('"') || val.includes("\n")) {
-        return `"${val.replace(/"/g, '""')}"`;
-      }
-      return val;
-    };
-    return [
-      e.timestamp,
-      e.category,
-      esc(e.action),
-      esc(e.description),
-      esc(e.user),
-      esc(e.file_path),
-      esc(e.details),
-    ].join(",");
-  });
+  const rows = timeline.events.map(e => [
+    e.timestamp, e.category, e.action, e.description, e.user, e.file_path, e.details,
+  ].map(timelineCsvCell).join(","));
   return [header, ...rows].join("\n");
 }
 

@@ -67,6 +67,7 @@ export interface AppModalsProps {
   onSelectSearchResult: (result: SearchResult) => void;
   /** Pre-filled search query (e.g., from text selection in viewers) */
   searchInitialQuery?: Accessor<string | undefined>;
+  searchInitialSource?: Accessor<string | undefined>;
   /** Called after the initial query is consumed by SearchPanel */
   onSearchInitialQueryConsumed?: () => void;
   
@@ -170,6 +171,7 @@ export const AppModals: Component<AppModalsProps> = (props) => {
           onSelectResult={props.onSelectSearchResult}
           placeholder="Search files, bookmarks, notes, and activity..."
           initialQuery={props.searchInitialQuery?.()}
+          initialSource={props.searchInitialSource?.()}
           onInitialQueryConsumed={props.onSearchInitialQueryConsumed}
         />
         </Show>

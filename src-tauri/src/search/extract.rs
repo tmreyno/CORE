@@ -69,15 +69,46 @@ pub(super) fn extract(bytes: &[u8], ext: &str, category: &str) -> Outcome {
     std::panic::catch_unwind(|| decode(bytes, ext, category)).unwrap_or_else(|_| no_text("failed"))
 }
 
+pub(super) fn legacy_format(ext: &str) -> bool {
+    matches!(ext, "doc" | "dot" | "xls" | "xlt" | "ppt" | "pps" | "pot")
+}
+
 fn decode(bytes: &[u8], ext: &str, category: &str) -> Outcome {
     // Windows ReadyBoot traces share the .fx suffix with text shader source.
     if ext == "fx" && bytes.starts_with(b"xFcE") {
         return no_text("unsupported");
     }
+    // Templates and renamed OOXML files often retain 97–2003 suffixes.
+    // Choose the decoder by structure, and retain the source file's name.
+    let cfb = bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1");
+    if legacy_format(ext) {
+        let (text, status) = if cfb {
+            super::legacy::extract(bytes, ext)
+        } else if bytes.starts_with(b"PK\x03\x04") {
+            let format = match ext {
+                "doc" | "dot" => "docx",
+                "xls" | "xlt" => "xlsx",
+                _ => "pptx",
+            };
+            office(bytes, format)
+        } else if matches!(ext, "doc" | "dot") && bytes.starts_with(br"{\rtf") {
+            rtf(bytes)
+        } else {
+            return no_text("unsupported");
+        };
+        return if text.trim().is_empty() {
+            (text, status)
+        } else {
+            (text, "legacy")
+        };
+    }
+    if super::ocr::supports(ext) && ext != "pdf" {
+        return super::ocr::extract(bytes, ext);
+    }
     if is_plain_text("", ext, category) {
         return plain(bytes);
     }
-    if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+    if cfb {
         return match cfb::CompoundFile::open(Cursor::new(bytes)) {
             Ok(doc) if doc.is_stream("/EncryptedPackage") => no_text("encrypted"),
             Ok(_) => no_text("unsupported"),
@@ -169,11 +200,12 @@ fn pdf(bytes: &[u8]) -> Outcome {
     let mut text = String::new();
     let result = pdf_extract::output_doc(&doc, &mut pdf_extract::PlainTextOutput::new(&mut text));
     if text.trim().is_empty() {
-        no_text(if result.is_ok() {
-            "empty_text"
+        let recognized = super::ocr::extract(bytes, "pdf");
+        if result.is_err() && matches!(recognized.1, "ocr_empty" | "ocr_unavailable") {
+            no_text("failed")
         } else {
-            "failed"
-        })
+            recognized
+        }
     } else {
         (text, "partial")
     }
@@ -660,6 +692,14 @@ mod tests {
             let (text, status) = extract(&bytes, ext, "document");
             assert_eq!(status, "partial");
             assert_eq!(text.trim(), "Sierra & Fire");
+            let suffixes = match ext {
+                "docx" => ["doc", "dot"],
+                "xlsx" => ["xls", "xlt"],
+                _ => ["ppt", "pot"],
+            };
+            for suffix in suffixes {
+                assert_eq!(extract(&bytes, suffix, "other"), (text.clone(), "legacy"));
+            }
         }
     }
 

@@ -8,29 +8,17 @@
 //!
 //! Generates a PDF Chain of Custody form.
 //!
-//! Page structure:
-//!   Page 1: Case header, owner info, source checkboxes, collected by,
-//!           relinquishment rows (6), final disposition, item/description table
-//!   Page 2+: Continuation — Item/Box Number + Description table
-//!   Last page(s): Continuation — Additional relinquishment/transfer rows
+//! Each item has its own custody sheet. Continuation sheets carry that
+//! item's identity and never borrow another item's people or chronology.
 
 use genpdf::{
-    elements::{Break, LinearLayout, Paragraph, StyledElement, TableLayout, Text},
+    elements::{Break, LinearLayout, Paragraph, TableLayout},
     fonts, style, Alignment, Document, Element,
 };
 use std::path::Path;
 
 use super::error::{ReportError, ReportResult};
 use super::types::{CocItem, ForensicReport};
-
-/// Maximum relinquishment rows on page 1
-const PAGE1_RELINQUISHMENT_ROWS: usize = 6;
-/// Maximum relinquishment rows on a continuation page
-const CONTINUATION_RELINQUISHMENT_ROWS: usize = 20;
-/// Maximum item rows on page 1 (after relinquishment section)
-const PAGE1_ITEM_ROWS: usize = 8;
-/// Maximum item rows on a continuation page
-const CONTINUATION_ITEM_ROWS: usize = 30;
 
 /// Generate the Chain of Custody PDF
 pub fn generate_coc_form7(
@@ -48,74 +36,46 @@ pub fn generate_coc_form7(
     let mut doc = Document::new(font_family);
     doc.set_title("Chain of Custody");
     doc.set_minimal_conformance();
+    let mut pages = genpdf::SimplePageDecorator::new();
+    pages.set_margins(15);
+    pages.set_header(|page| {
+        Paragraph::new(format!("Chain of custody | Page {page}"))
+            .aligned(Alignment::Right)
+            .styled(style::Style::new().with_font_size(8))
+    });
+    doc.set_page_decorator(pages);
 
-    // Use the first COC item for case-level header fields
-    let primary = &coc_items[0];
-
-    // Calculate total pages
-    let total_item_rows: usize = coc_items.len();
-    let total_transfers: usize = coc_items.iter().map(|c| c.transfers.len()).sum();
-
-    // Page 1 content
-    add_form_header(&mut doc)?;
-    add_case_header(&mut doc, report, primary)?;
-    add_owner_section(&mut doc, primary)?;
-    add_source_section(&mut doc, primary)?;
-    add_collected_by_section(&mut doc, primary)?;
-
-    // Relinquishment rows (page 1: up to 6 from first item's transfers)
-    let transfers = &primary.transfers;
-    add_relinquishment_section(&mut doc, transfers, 0, PAGE1_RELINQUISHMENT_ROWS)?;
-
-    // Final disposition section
-    add_disposition_section(&mut doc, primary)?;
-
-    // Item/Description table header + first batch of items
-    let items_on_page1 = total_item_rows.min(PAGE1_ITEM_ROWS);
-    add_item_table(&mut doc, coc_items, 0, items_on_page1)?;
-
-    add_form_footer(&mut doc, 1)?;
-
-    // Continuation pages for additional items
-    let mut item_offset = items_on_page1;
-    let mut page_num = 2;
-    while item_offset < total_item_rows {
-        doc.push(Break::new(4.0)); // page break approximation
-        add_continuation_header(&mut doc, report, primary, "Items")?;
-
-        let batch = (total_item_rows - item_offset).min(CONTINUATION_ITEM_ROWS);
-        add_item_table(&mut doc, coc_items, item_offset, batch)?;
-
-        item_offset += batch;
-        add_form_footer(&mut doc, page_num)?;
-        page_num += 1;
-    }
-
-    // Continuation pages for additional transfers (beyond page 1's 6)
-    if total_transfers > PAGE1_RELINQUISHMENT_ROWS {
-        doc.push(Break::new(4.0));
-        add_continuation_header(&mut doc, report, primary, "Transfers")?;
-
-        // Gather all transfers across all COC items
-        let all_transfers: Vec<_> = coc_items.iter().flat_map(|c| c.transfers.iter()).collect();
-
-        let remaining_start = PAGE1_RELINQUISHMENT_ROWS;
-        let mut transfer_offset = remaining_start;
-        while transfer_offset < all_transfers.len() {
-            let batch =
-                (all_transfers.len() - transfer_offset).min(CONTINUATION_RELINQUISHMENT_ROWS);
-            add_relinquishment_rows_from_slice(
-                &mut doc,
-                &all_transfers[transfer_offset..transfer_offset + batch],
-            )?;
-            transfer_offset += batch;
-
-            add_form_footer(&mut doc, page_num)?;
-            page_num += 1;
-
-            if transfer_offset < all_transfers.len() {
-                doc.push(Break::new(4.0));
-                add_continuation_header(&mut doc, report, primary, "Transfers")?;
+    for (index, item) in coc_items.iter().enumerate() {
+        if index > 0 {
+            doc.push(genpdf::elements::PageBreak::new());
+        }
+        add_form_header(&mut doc, report)?;
+        add_case_header(&mut doc, report, item)?;
+        add_owner_section(&mut doc, item)?;
+        add_source_section(&mut doc, item)?;
+        add_collected_by_section(&mut doc, item)?;
+        add_disposition_section(&mut doc, item)?;
+        doc.push(
+            Paragraph::new("ITEM / BOX NUMBER AND DESCRIPTION")
+                .styled(style::Style::new().bold().with_font_size(10)),
+        );
+        super::pdf::PdfGenerator::push_fact(&mut doc, super::details::custody_item(item));
+        // Leave blank signature lines for a paper handoff. Never infer storage
+        // dates, authorization or signatures from an intake or transfer.
+        if item.transfers.is_empty() {
+            for _ in 0..6 {
+                add_signature_line(&mut doc)?;
+            }
+        }
+        for transfers in item.transfers.chunks(5) {
+            doc.push(genpdf::elements::PageBreak::new());
+            add_continuation_header(&mut doc, report, item, "Transfers")?;
+            for transfer in transfers {
+                super::pdf::PdfGenerator::push_fact(
+                    &mut doc,
+                    super::details::transfer(item, transfer),
+                );
+                add_signature_line(&mut doc)?;
             }
         }
     }
@@ -131,17 +91,14 @@ pub fn generate_coc_form7(
 // Form sections
 // =============================================================================
 
-fn add_form_header(doc: &mut Document) -> ReportResult<()> {
-    doc.push(
-        Paragraph::new("United States Environmental Protection Agency")
-            .aligned(Alignment::Center)
-            .styled(style::Style::new().bold().with_font_size(11)),
-    );
-    doc.push(
-        Paragraph::new("Criminal Investigation Division")
-            .aligned(Alignment::Center)
-            .styled(style::Style::new().bold().with_font_size(11)),
-    );
+fn add_form_header(doc: &mut Document, report: &ForensicReport) -> ReportResult<()> {
+    if let Some(agency) = &report.case_info.agency {
+        doc.push(
+            Paragraph::new(agency)
+                .aligned(Alignment::Center)
+                .styled(style::Style::new().bold().with_font_size(11)),
+        );
+    }
     doc.push(Break::new(0.3));
     doc.push(
         Paragraph::new("CHAIN OF CUSTODY")
@@ -190,12 +147,11 @@ fn add_owner_section(doc: &mut Document, primary: &CocItem) -> ReportResult<()> 
     let mut table = TableLayout::new(vec![1, 1, 1]);
     table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
 
-    // Owner info — using submitted_by as owner name, received_location as address
     table
         .row()
-        .element(label_value("Owner Name:", &primary.submitted_by))
+        .element(label_value("Submitted by:", &primary.submitted_by))
         .element(label_value(
-            "Address:",
+            "Received at:",
             primary.received_location.as_deref().unwrap_or(""),
         ))
         .element(label_value("Phone:", ""))
@@ -229,7 +185,7 @@ fn add_source_section(doc: &mut Document, primary: &CocItem) -> ReportResult<()>
     let mut line1 = String::new();
     let mut line2 = String::new();
     for (i, opt) in source_options.iter().enumerate() {
-        let checked = reason.to_lowercase().contains(&opt.to_lowercase());
+        let checked = reason.trim().eq_ignore_ascii_case(opt);
         let mark = if checked { "[X]" } else { "[ ]" };
         let entry = format!("{} {}   ", mark, opt);
         if i < 4 {
@@ -266,7 +222,7 @@ fn add_collected_by_section(doc: &mut Document, primary: &CocItem) -> ReportResu
 
     table
         .row()
-        .element(label_value("Collected By (Print):", &primary.received_by))
+        .element(label_value("Received by:", &primary.received_by))
         .element(label_value("Sign:", ""))
         .element(label_value("Date:", &primary.entered_custody_date))
         .push()
@@ -282,7 +238,7 @@ fn add_collected_by_section(doc: &mut Document, primary: &CocItem) -> ReportResu
             "Storage Location:",
             primary.storage_location.as_deref().unwrap_or(""),
         ))
-        .element(label_value("Date Entered:", &primary.entered_custody_date))
+        .element(label_value("Date Entered:", ""))
         .push()
         .map_err(|e| ReportError::Pdf(e.to_string()))?;
     doc.push(storage);
@@ -304,72 +260,17 @@ fn add_collected_by_section(doc: &mut Document, primary: &CocItem) -> ReportResu
     Ok(())
 }
 
-fn add_relinquishment_section(
-    doc: &mut Document,
-    transfers: &[super::types::CocTransfer],
-    offset: usize,
-    max_rows: usize,
-) -> ReportResult<()> {
-    let end = (offset + max_rows).min(transfers.len());
-
-    for i in 0..max_rows {
-        let mut row = TableLayout::new(vec![2, 1, 1, 2, 1]);
-        row.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-        if offset + i < end {
-            let t = &transfers[offset + i];
-            row.row()
-                .element(label_value("Relinquished to (Print):", &t.received_by))
-                .element(label_value("Sign:", ""))
-                .element(label_value("Date:", &t.timestamp))
-                .element(label_value(
-                    "Storage Location:",
-                    t.location.as_deref().unwrap_or(""),
-                ))
-                .element(label_value("Date Entered:", &t.timestamp))
-                .push()
-                .map_err(|e| ReportError::Pdf(e.to_string()))?;
-        } else {
-            // Empty row for blank form lines
-            row.row()
-                .element(label_value("Relinquished to (Print):", ""))
-                .element(label_value("Sign:", ""))
-                .element(label_value("Date:", ""))
-                .element(label_value("Storage Location:", ""))
-                .element(label_value("Date Entered:", ""))
-                .push()
-                .map_err(|e| ReportError::Pdf(e.to_string()))?;
-        }
-
-        doc.push(row);
-    }
-
-    doc.push(Break::new(0.3));
-    Ok(())
-}
-
-fn add_relinquishment_rows_from_slice(
-    doc: &mut Document,
-    transfers: &[&super::types::CocTransfer],
-) -> ReportResult<()> {
-    for t in transfers {
-        let mut row = TableLayout::new(vec![2, 1, 1, 2, 1]);
-        row.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-        row.row()
-            .element(label_value("Relinquished to (Print):", &t.received_by))
-            .element(label_value("Sign:", ""))
-            .element(label_value("Date:", &t.timestamp))
-            .element(label_value(
-                "Storage Location:",
-                t.location.as_deref().unwrap_or(""),
-            ))
-            .element(label_value("Date Entered:", &t.timestamp))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-
-        doc.push(row);
-    }
+fn add_signature_line(doc: &mut Document) -> ReportResult<()> {
+    let mut row = TableLayout::new(vec![2, 2, 1]);
+    row.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
+    row.row()
+        .element(label_value("Released (sign):", ""))
+        .element(label_value("Received (sign):", ""))
+        .element(label_value("Date:", ""))
+        .push()
+        .map_err(|e| ReportError::Pdf(e.to_string()))?;
+    doc.push(row);
+    doc.push(Break::new(0.5));
     Ok(())
 }
 
@@ -381,16 +282,13 @@ fn add_disposition_section(doc: &mut Document, primary: &CocItem) -> ReportResul
     let mut table = TableLayout::new(vec![1, 1, 1, 1]);
     table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
 
-    let disp = primary.disposition.as_deref().unwrap_or("in_custody");
+    let disp = primary.disposition.as_deref().unwrap_or("");
     let disp_date = primary.disposition_date.as_deref().unwrap_or("");
     let disp_notes = primary.disposition_notes.as_deref().unwrap_or("");
 
     table
         .row()
-        .element(label_value(
-            "Final Disposition By (Print/Sign):",
-            &primary.received_by,
-        ))
+        .element(label_value("Final Disposition By (Print/Sign):", ""))
         .element(label_value("Returned to (Sign/Date):", ""))
         .element(label_value(
             "Destruction Date:",
@@ -412,100 +310,19 @@ fn add_disposition_section(doc: &mut Document, primary: &CocItem) -> ReportResul
     Ok(())
 }
 
-fn add_item_table(
-    doc: &mut Document,
-    items: &[CocItem],
-    offset: usize,
-    count: usize,
-) -> ReportResult<()> {
-    doc.push(
-        Paragraph::new("ITEM / BOX NUMBER AND DESCRIPTION")
-            .styled(style::Style::new().bold().with_font_size(10)),
-    );
-    doc.push(Break::new(0.2));
-
-    let mut table = TableLayout::new(vec![1, 4]);
-    table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-    // Header
-    table
-        .row()
-        .element(Text::new("Item/Box Number").styled(style::Style::new().bold().with_font_size(9)))
-        .element(Text::new("Description").styled(style::Style::new().bold().with_font_size(9)))
-        .push()
-        .map_err(|e| ReportError::Pdf(e.to_string()))?;
-
-    let end = (offset + count).min(items.len());
-    for item in &items[offset..end] {
-        // Build description string with details
-        let mut desc_parts = vec![item.description.clone()];
-        if let Some(ref make) = item.make {
-            desc_parts.push(format!("Make: {}", make));
-        }
-        if let Some(ref model) = item.model {
-            desc_parts.push(format!("Model: {}", model));
-        }
-        if let Some(ref sn) = item.serial_number {
-            desc_parts.push(format!("S/N: {}", sn));
-        }
-        if let Some(ref cap) = item.capacity {
-            desc_parts.push(format!("Capacity: {}", cap));
-        }
-        if !item.condition.is_empty() {
-            desc_parts.push(format!("Condition: {}", item.condition));
-        }
-
-        // Include intake hashes
-        for h in &item.intake_hashes {
-            desc_parts.push(format!("{}: {}", h.algorithm, h.value));
-        }
-
-        let desc = desc_parts.join(" | ");
-
-        table
-            .row()
-            .element(Text::new(&item.evidence_id).styled(style::Style::new().with_font_size(8)))
-            .element(Text::new(desc).styled(style::Style::new().with_font_size(8)))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-    }
-
-    // Fill remaining rows as empty for the form appearance
-    let filled = end - offset;
-    let total_rows = if offset == 0 {
-        PAGE1_ITEM_ROWS
-    } else {
-        CONTINUATION_ITEM_ROWS
-    };
-    for _ in filled..total_rows {
-        table
-            .row()
-            .element(Text::new("").styled(style::Style::new().with_font_size(8)))
-            .element(Text::new("").styled(style::Style::new().with_font_size(8)))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-    }
-
-    doc.push(table);
-    Ok(())
-}
-
 fn add_continuation_header(
     doc: &mut Document,
     report: &ForensicReport,
     primary: &CocItem,
     section: &str,
 ) -> ReportResult<()> {
-    doc.push(
-        Paragraph::new("United States Environmental Protection Agency")
-            .aligned(Alignment::Center)
-            .styled(style::Style::new().bold().with_font_size(10)),
-    );
-    doc.push(
-        Paragraph::new("Criminal Investigation Division")
-            .aligned(Alignment::Center)
-            .styled(style::Style::new().bold().with_font_size(10)),
-    );
+    if let Some(agency) = &report.case_info.agency {
+        doc.push(
+            Paragraph::new(agency)
+                .aligned(Alignment::Center)
+                .styled(style::Style::new().bold().with_font_size(10)),
+        );
+    }
     doc.push(
         Paragraph::new(format!("CHAIN OF CUSTODY — Continuation ({})", section))
             .aligned(Alignment::Center)
@@ -532,21 +349,18 @@ fn add_continuation_header(
     Ok(())
 }
 
-fn add_form_footer(doc: &mut Document, page_num: usize) -> ReportResult<()> {
-    doc.push(Break::new(0.5));
-    doc.push(
-        Paragraph::new(format!("Chain of Custody Form  Page {} of __", page_num))
-            .aligned(Alignment::Center)
-            .styled(style::Style::new().with_font_size(7)),
-    );
-    Ok(())
-}
-
-// =============================================================================
-// Helpers
-// =============================================================================
-
-/// Create a paragraph with a bold label followed by the value
-fn label_value(label: &str, value: &str) -> StyledElement<Paragraph> {
-    Paragraph::new(format!("{} {}", label, value)).styled(style::Style::new().with_font_size(9))
+/// Keep values clear of the borders and leave room for handwritten signatures.
+fn label_value(label: &str, value: &str) -> impl Element {
+    let bottom = if label.to_ascii_lowercase().contains("sign") {
+        4.0
+    } else {
+        1.1
+    };
+    Paragraph::new(format!(
+        "{} {}",
+        label,
+        super::pdf::wrap_long_tokens(value, 18)
+    ))
+    .styled(style::Style::new().with_font_size(9))
+    .padded(genpdf::Margins::trbl(1.2, 1.5, bottom, 1.5))
 }

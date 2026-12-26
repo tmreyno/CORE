@@ -21,6 +21,8 @@ import {
 import { Kbd, ModifierKeys } from "../ui/Kbd";
 import { save } from "@tauri-apps/plugin-dialog";
 import { exportSearchResults } from "../../api/search";
+import { isMac } from "../../utils/platform";
+import { RecognizedPages, useRecognizedPages } from "./RecognizedPages";
 import { EvidenceCoverage } from "./EvidenceCoverage";
 import { SearchFilters } from "./SearchFilters";
 import { SearchHistory } from "./SearchHistory";
@@ -82,6 +84,10 @@ export function SearchPanel(props: SearchPanelProps) {
   // Apply initialQuery when panel opens with one
   createEffect(() => {
     if (props.isOpen && props.initialQuery) {
+      if (props.initialSource) {
+        search.setFilters({ source: "evidence", containerPath: props.initialSource, matchMode: "standard", searchContent: true });
+        setShowFilters(false);
+      }
       search.setQuery(props.initialQuery);
       props.onInitialQueryConsumed?.();
     }
@@ -99,6 +105,11 @@ export function SearchPanel(props: SearchPanelProps) {
   const [page, setPage] = createSignal<EvidencePage>();
   const [exporting, setExporting] = createSignal(false);
   const [exportMessage, setExportMessage] = createSignal("");
+  const pages = useRecognizedPages(() =>
+    props.isOpen && props.searchIndex?.indexReady() && usesEvidence() && !waitingForIndex() &&
+    !missingScope() && search.query() === search.debouncedQuery()
+      ? { query: search.debouncedQuery(), filters: search.filters(), sources: props.sources ?? [], revision: retry() }
+      : undefined);
   const coverage = () => props.searchIndex?.stats()?.coverage;
   const contentRequested = () => props.searchIndex?.stats()?.contentRequested
     ?? (!!props.searchIndex?.stats()?.contentIndexedDocs || !!coverage()?.counts?.unreadable);
@@ -376,6 +387,9 @@ export function SearchPanel(props: SearchPanelProps) {
             {(index) => (
               <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-b border-border text-xs text-txt-muted">
                 <span role="status" class="break-words min-w-0 max-h-24 overflow-auto" classList={{ "text-warning": !!index().indexError() }}>
+                  <Show when={!index().indexing() && index().indexError() && index().stats()?.contentIndexedDocs}>
+                    <span class="block text-txt-muted">Files with indexed text · {index().stats()?.contentIndexedDocs.toLocaleString()}</span>
+                  </Show>
                   {index().indexing()
                     ? (index().paused() ? "Indexing paused · " : "") + indexingLabel(index().indexProgress())
                     : index().indexError() || (index().stats()?.contentIndexedDocs
@@ -383,6 +397,12 @@ export function SearchPanel(props: SearchPanelProps) {
                       : contentRequested()
                         ? "No searchable text extracted. Review coverage below."
                         : "Search names now. Index contents to search inside supported files.")}
+                  <Show when={index().indexing() && !index().stopping() && search.query().trim() && !missingScope()}>
+                    <span class="block text-txt">Your search will run automatically when indexing finishes.</span>
+                  </Show>
+                  <Show when={isMac && index().indexing() && index().indexProgress()?.phase === "extractingContent"}>
+                    <span class="block text-txt-muted">Local OCR can take up to three minutes to start. Pause and stop wait for active files to finish.</span>
+                  </Show>
                 </span>
                 <IndexControls index={index()} />
                 <Show when={!index().indexing() && !(index().indexError() && contentRequested())}>
@@ -444,6 +464,7 @@ export function SearchPanel(props: SearchPanelProps) {
 
           {/* Results */}
           <div ref={resultsRef} onScroll={e => { scroll = e.currentTarget.scrollTop; }} class="flex-1 overflow-y-auto">
+            <RecognizedPages pages={pages} select={result => { props.onSelectResult(result); props.onClose(); }}/>
             <Show when={search.results().length > 0}>
               <For each={search.results()}>
                 {(result, index) => (
@@ -478,7 +499,7 @@ export function SearchPanel(props: SearchPanelProps) {
                 <button class="btn-sm" onClick={() => setRetry(n => n + 1)}>Retry search</button>
               </div>
             </Show>
-            <Show when={search.query() === search.debouncedQuery() && search.debouncedQuery() && !missingScope() && !queryFailed() && !waitingForIndex() && !search.isSearching() && search.results().length === 0}>
+            <Show when={search.query() === search.debouncedQuery() && search.debouncedQuery() && !missingScope() && !queryFailed() && !waitingForIndex() && !search.isSearching() && search.results().length === 0 && !pages.pending() && !pages.result().length}>
               <SearchEmptyStates
                 query={search.debouncedQuery()}
                 limitedCoverage={!!coverageWarning() || limited()}

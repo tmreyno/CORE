@@ -746,17 +746,18 @@ describe("ContainerEntryViewer", () => {
         <ContainerEntryViewer entry={entry} viewMode="preview" />
       );
 
-      await tick(200);
-
-      expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "container_extract_entry_to_temp")).toBe(false);
-      expect(mockInvoke).toHaveBeenCalledWith("viewer_get_binary_info_source", {
-        source: expect.objectContaining({
-          containerPath: "/evidence/container.ad1",
-          entryPath: "files/report.pdf",
-          containerType: "ad1",
-        }),
-      });
-      dispose();
+      try {
+        await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("viewer_get_binary_info_source", {
+          source: expect.objectContaining({
+            containerPath: "/evidence/container.ad1",
+            entryPath: "files/report.pdf",
+            containerType: "ad1",
+          }),
+        }));
+        expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "container_extract_entry_to_temp")).toBe(false);
+      } finally {
+        dispose();
+      }
     });
 
     it("uses source-backed preview for archive entries without temp extraction", async () => {

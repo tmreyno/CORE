@@ -372,12 +372,13 @@ fn stored_match<'a>(
     None
 }
 
+fn escape(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn highlight_literal(text: &str, matched: regex::Match<'_>) -> String {
-    fn escape(raw: &str) -> String {
-        raw.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    }
     let before = &text[..matched.start()];
     let from = before.char_indices().rev().nth(79).map_or(0, |(n, _)| n);
     let context = text[matched.end()..].chars().take(80).collect::<String>();
@@ -575,6 +576,7 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
             let html = bounded_snippet_html(gen.snippet_from_doc(&doc).to_html());
             html.contains("<b>").then_some(html)
         };
+        let coverage = get_text(&doc, fields.coverage);
         let (snippet, content_match, artifact_match) = if let Some(pattern) = &matcher {
             let (source, matched, content) = stored_match(&doc, fields, &options, pattern)
                 .ok_or("A cached search hit no longer matches the stored document")?;
@@ -583,6 +585,17 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
             (text, true, false)
         } else if let Some(text) = artifact_snippet_gen.as_ref().and_then(snippet_for) {
             (text, false, true)
+        } else if options.search_content
+            && options.query.strip_prefix("coverage:") == Some(coverage.as_str())
+            && matches!(coverage.as_str(), "ocr" | "legacy" | "mail" | "forensic")
+        {
+            // Browsing a coverage group selects a file, not a keyword. Keep
+            // both match flags false so exports retain this distinction.
+            let body = doc
+                .get_first(fields.content)
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            (escape(&truncate_chars(body, 512)), false, false)
         } else {
             (
                 snippet_for(&filename_snippet_gen).unwrap_or_default(),
@@ -602,7 +615,7 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
             modified,
             is_dir: is_dir_val == 1,
             file_category,
-            coverage: get_text(&doc, fields.coverage),
+            coverage,
             score,
             snippet,
             content_match,
@@ -953,6 +966,36 @@ mod tests {
         idx.commit().unwrap();
         idx.reader.reload().unwrap();
         (tmp, idx)
+    }
+
+    #[test]
+    fn coverage_group_has_a_safe_preview_without_claiming_a_keyword_match() {
+        let (_tmp, idx) = fixture();
+        idx.add_with_coverage(
+            "scan",
+            "case.ad1",
+            "ad1",
+            "x.png",
+            "x.png",
+            "png",
+            &format!("<b>Invoice</b> {}", "Å".repeat(1000)),
+            512,
+            0,
+            false,
+            "image",
+            "ocr",
+            "",
+        )
+        .unwrap();
+        idx.commit().unwrap();
+        idx.reader.reload().unwrap();
+        let mut options = search_options_for_test();
+        options.query = "coverage:ocr".into();
+        let hits = search(&idx, &options).unwrap().hits;
+        assert_eq!(hits.len(), 1);
+        assert!(!hits[0].content_match && !hits[0].artifact_match);
+        assert!(hits[0].snippet.starts_with("&lt;b&gt;Invoice&lt;/b&gt;"));
+        assert!(hits[0].snippet.chars().count() <= 530);
     }
 
     #[test]

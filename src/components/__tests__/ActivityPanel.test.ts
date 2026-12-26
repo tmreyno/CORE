@@ -5,6 +5,7 @@
 // =============================================================================
 
 import { describe, it, expect } from "vitest";
+import { applyFilters, type FilterOptions } from "../activity/activityFilters";
 import { activitiesToCsv, activitiesToJson } from "../ActivityPanel";
 import type { ActivityLogEntry } from "../../types/project";
 
@@ -20,48 +21,6 @@ function makeEntry(overrides: Partial<ActivityLogEntry> = {}): ActivityLogEntry 
     details: {},
     ...overrides,
   };
-}
-
-type ActivityFilter = "all" | "project" | "file" | "hash" | "export" | "search" | "bookmark" | "note";
-type SortDirection = "newest" | "oldest";
-
-interface FilterOptions {
-  filter: ActivityFilter;
-  sortDirection: SortDirection;
-  searchQuery: string;
-  dateFrom: string;
-  dateTo: string;
-}
-
-function applyFilters(entries: ActivityLogEntry[], opts: FilterOptions): ActivityLogEntry[] {
-  let activities = [...entries];
-  if (opts.filter !== "all") {
-    activities = activities.filter(e => e.category === opts.filter);
-  }
-  const query = opts.searchQuery.toLowerCase().trim();
-  if (query) {
-    activities = activities.filter(e =>
-      e.description?.toLowerCase().includes(query) ||
-      e.action?.toLowerCase().includes(query) ||
-      e.user?.toLowerCase().includes(query) ||
-      e.file_path?.toLowerCase().includes(query)
-    );
-  }
-  if (opts.dateFrom) {
-    const fromDate = new Date(opts.dateFrom);
-    fromDate.setHours(0, 0, 0, 0);
-    activities = activities.filter(e => new Date(e.timestamp) >= fromDate);
-  }
-  if (opts.dateTo) {
-    const toDate = new Date(opts.dateTo);
-    toDate.setHours(23, 59, 59, 999);
-    activities = activities.filter(e => new Date(e.timestamp) <= toDate);
-  }
-  activities.sort((a, b) => {
-    const diff = new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
-    return opts.sortDirection === "newest" ? diff : -diff;
-  });
-  return activities;
 }
 
 const defaultOpts: FilterOptions = {
@@ -175,6 +134,36 @@ describe("activitiesToJson", () => {
 });
 
 describe("Activity filter logic", () => {
+  it.each(["2025-03-09", "2025-11-02"])("selects every instant on local day %s", day => {
+    const [year, month, date] = day.split("-").map(Number);
+    const midnight = new Date(year, month - 1, date).getTime();
+    const tomorrow = new Date(year, month - 1, date + 1).getTime();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const entries = [
+      makeEntry({ id: "first", timestamp: iso(midnight) }),
+      makeEntry({ id: "before", timestamp: iso(midnight - 1) }),
+      makeEntry({ id: "last", timestamp: iso(tomorrow - 1).replace(".999Z", ".999999999Z") }),
+      makeEntry({ id: "after", timestamp: iso(tomorrow) }),
+      makeEntry({ id: "invalid", timestamp: day + "T12:00:00" }),
+    ];
+    const rows = applyFilters(entries, { ...defaultOpts, dateFrom: day, dateTo: day });
+    expect(rows.map(row => row.id)).toEqual(["last", "first"]);
+  });
+
+  it("keeps submillisecond order, stable ties and unresolved times last in either direction", () => {
+    const rows = [
+      makeEntry({ id: "unresolved", timestamp: "malformed" }),
+      makeEntry({ id: "first", timestamp: "2025-11-02T01:59:59.0000001-08:00" }),
+      makeEntry({ id: "tied", timestamp: "2025-11-02T09:59:59.000000100Z" }),
+      makeEntry({ id: "second", timestamp: "2025-11-02T09:59:59.0000002Z" }),
+      makeEntry({ id: "third", timestamp: "2025-11-02T01:00:00-09:00" }),
+    ];
+    expect(applyFilters(rows, defaultOpts).map(r => r.id))
+      .toEqual(["third", "second", "first", "tied", "unresolved"]);
+    expect(applyFilters(rows, { ...defaultOpts, sortDirection: "oldest" }).map(r => r.id))
+      .toEqual(["first", "tied", "second", "third", "unresolved"]);
+  });
+
   describe("category filter", () => {
     const entries = [
       makeEntry({ id: "e1", category: "file", description: "File action" }),

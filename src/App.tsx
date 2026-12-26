@@ -10,6 +10,11 @@ import { EmptyStateProjectActive } from "./components/layout/center-pane/EmptySt
 import { RunningJobs } from "./components/activity/RunningJobs";
 import { SourceReview } from "./components/project-dashboard/SourceReview";
 import { readWorkspace, TextPositions, sourceKey, type SearchResume, type ReviewWorkspace } from "./hooks/project/reviewWorkspace";
+import { ExaminationView } from "./components/examination/ExaminationView";
+import { evidenceEvents, savedFocus } from "./components/examination/navigation";
+import { timelineInstant } from "./utils/timelineOrder";
+import type { ExaminationFinding } from "./components/examination/types";
+import { CoverageDashboard } from "./components/project-dashboard/CoverageDashboard";
 import { ProjectHealth } from "./components/project-dashboard/ProjectHealth";
 import { IndexControls, indexingLabel } from "./components/search/IndexControls";
 import { useEvidenceAvailability } from "./hooks/useEvidenceAvailability";
@@ -186,7 +191,12 @@ function App() {
   const [selectedFindings,setSelectedFindings] = createSignal<import("./components/report/types").Finding[]>();
   const [revision, setRevision] = createSignal<import("./components/report/wizard/revision").Revision>();
   const [issued, setIssued] = createSignal<import("./types/project").ProjectReportRecord>();
+  const [evidenceEventRequest, requestEvidenceEvents] = createSignal(0);
   const [activityView, setActivityView] = createSignal<"Timeline" | "History" | "Running" | "Errors">("Timeline");
+  const [searchInitialSource, setSearchInitialSource] = createSignal<string>();
+  type Focus = ReturnType<typeof savedFocus>;
+  const [inspection, setInspection] = createSignal<{ key: string; focus: Focus }>();
+  let pendingSearch: Focus | undefined;
   const [lastResult, setLastResult] = createSignal("");
   const [overview, setOverview] = createSignal(false);
   const [reportsVisible, setReportsVisible] = createSignal(false);
@@ -216,6 +226,8 @@ function App() {
     setReviewedSources(new Set(saved?.reviewedSources));
     setLeftPanelMode(saved?.panelMode ?? "tabs");
     setLastResult(saved?.lastResult ?? "");
+    setInspection(undefined);
+    setSearchInitialSource(undefined);
     setSearchInitialQuery(undefined);
     setShowSearchPanel(false);
     setActivityView(saved?.timeline===false?"History":"Timeline");
@@ -789,7 +801,7 @@ function App() {
   
   // Search handlers from useAppActions
   const { handleSearch, handleSearchResultSelect } = createSearchHandlers({
-    onOpenEntry: openReviewFile,
+    onOpenEntry: entry => openReviewFile(entry, pendingSearch),
     fileManager,
     projectManager,
     onOpenEvidenceFile: centerPaneTabs.openEvidenceFile,
@@ -1360,7 +1372,52 @@ function App() {
     reviewChanged();
   }
   createEffect(on(reviewEntry,entry=>{if(entry)assess(entry);}));
-  function openReviewFile(entry:SelectedEntry){
+  function focusFor(entry: SelectedEntry) {
+    const current = inspection();
+    return current?.key === fileKey(entry) ? current.focus : undefined;
+  }
+  function saveExamination(entry: SelectedEntry, item: ExaminationFinding, timeline = false) {
+    if (!projectManager.hasProject()) return;
+    const target = entryTarget(entry);
+    const existing = projectManager.project()?.bookmarks?.find(bookmark => {
+      const saved = bookmark.context?.entry as SelectedEntry | undefined;
+      return bookmark.target_path === target.target_path && saved && fileKey(saved) === fileKey(entry)
+        && savedFocus(bookmark.context).initialId === item.id;
+    });
+    const dated = timeline && !!item.timestamp && !!timelineInstant(item.timestamp);
+    const context = {
+      ...target.context,
+      searchQuery: focusFor(entry)?.query,
+      matchType: focusFor(entry)?.query ? "content" : undefined,
+      coverage: focusFor(entry)?.coverage,
+      ...existing?.context,
+      examination: item,
+      timeline: dated || existing?.context?.timeline === true,
+    };
+    if (existing) {
+      if (dated && !existing.context?.timeline) projectManager.updateBookmark(existing.id, { context });
+    } else {
+      projectManager.addBookmark({
+        target_type: "file", name: item.title, target_path: target.target_path, context,
+        tags: [item.kind === "message" ? "Email" : item.kind === "page" ? "PDF page" : "Forensic artifact"],
+        notes: item.description,
+      });
+    }
+    if (dated) {
+      requestEvidenceEvents(n => n + 1);
+      showPanel("activity");
+      setActivityView("Timeline");
+      toast.success("Evidence event saved", item.title);
+    } else {
+      toast.success(existing ? "Already bookmarked" : "Bookmark saved", item.title);
+    }
+  }
+  const timelineEvents = createMemo(() => [
+    ...evidenceEvents(projectManager.project()?.bookmarks),
+    ...(projectManager.project()?.activity_log ?? []),
+  ]);
+  function openReviewFile(entry:SelectedEntry, focus?: Focus){
+    setInspection(focus ? {key: fileKey(entry), focus} : undefined);
     const existing=centerPaneTabs.tabs().find(t=>t.entry && fileKey(t.entry)===fileKey(entry));
     if(existing)return activateTab(existing.id);
     setReportsVisible(false);setOverview(false);
@@ -1372,13 +1429,17 @@ function App() {
     const entry=resolveEntry(item,fileManager.discoveredFiles());
     showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);
     setFindingsFilter("name" in item?item.name:item.title);
-    if(entry)openReviewFile(entry);
+    if(entry)openReviewFile(entry, savedFocus("context" in item ? item.context : undefined));
     else if(item.target_path){
       const source=sourcesByPath().get(item.target_path);
       if(source)void entryNav.handleSelectEvidenceFile(source);
     }
   }
   function eventTarget(e:import("./types/project").ActivityLogEntry):(()=>void)|undefined{
+    if (e.action === "evidence_event") {
+      const saved = projectManager.project()?.bookmarks.find(b => b.id === e.details?.bookmarkId);
+      return saved ? () => openFinding(saved) : undefined;
+    }
     const group=eventGroup(e);
     if(group==="Reports & exports" && /report/i.test(e.action+" "+e.description))return ()=>{setOverview(false);setReportsVisible(true);};
     if(group==="Findings")return ()=>{showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);setFindingsFilter(e.file_path??"");};
@@ -1452,6 +1513,17 @@ function App() {
   
   // Command palette actions - uses extracted factory
   const projectActionsForHome: import("./components/layout/center-pane/types").ProjectActions = {
+              coverage: isFullEdition() && isTauri ? () => (
+                <CoverageDashboard files={fileManager.discoveredFiles()} index={searchIndex}
+                  reviews={reviewList()} hashes={hashManager.fileHashMap()} errors={hashManager.verificationErrors()}
+                  offline={availability.offline()}
+                  open={file => { showPanel("evidence"); void entryNav.handleSelectEvidenceFile(file); }}
+                  inspect={(path, key) => {
+                    setSearchInitialSource(path);
+                    setSearchInitialQuery("coverage:" + key);
+                    setShowSearchPanel(true);
+                  }}/>
+              ) : undefined,
               files: fileManager.discoveredFiles,
               busy: fileManager.busy,
               scanDir: fileManager.scanDir,
@@ -1788,7 +1860,10 @@ function App() {
             const file = fileManager.discoveredFiles().find(f => f.path === (hit.containerPath || hit.path));
             if (!file || hit.isDir || hit.id.startsWith("fts:")) continue;
             const target = entryTarget(searchEntry(hit, file));
-            projectManager.addBookmark({ target_type: "file", name: hit.name, ...target, context: {...target.context, searchQuery: query} });
+            projectManager.addBookmark({
+              target_type: "file", name: hit.name, ...target,
+              context: { ...target.context, searchQuery: query, coverage: hit.coverage, matchType: hit.matchType },
+            });
             added++;
           }
           toast.info("Findings", `${added} of ${hits.length} results bookmarked`);
@@ -1802,10 +1877,18 @@ function App() {
             setBookmarkNotesTab(note ? "notes" : "bookmarks");
             showPanel(note || hit.matchType?.includes("bookmark") ? "bookmarks" : "activity");
             toast.info("Project record", hit.name);
-          } else handleSearchResultSelect(hit);
+          } else {
+            pendingSearch = {
+              initialId: hit.pageNumber ? "page:" + hit.pageNumber : undefined,
+              query: hit.matchType === "content" ? captureSearch?.().query : undefined,
+              coverage: hit.coverage,
+            };
+            try { handleSearchResultSelect(hit); } finally { pendingSearch = undefined; }
+          }
         }}
         searchInitialQuery={searchInitialQuery}
-        onSearchInitialQueryConsumed={() => setSearchInitialQuery(undefined)}
+        searchInitialSource={searchInitialSource}
+        onSearchInitialQueryConsumed={() => { setSearchInitialQuery(undefined); setSearchInitialSource(undefined); }}
         showDedupPanel={showDedupPanel}
         setShowDedupPanel={setShowDedupPanel}
         fileContextMenu={fileContextMenu}
@@ -2231,7 +2314,7 @@ function App() {
                 }</For>
               </div>
               <Show when={activityView()==="Timeline"}>
-                <Timeline events={projectManager.project()?.activity_log??[]} canOpen={e=>!!eventTarget(e)} open={e=>eventTarget(e)?.()} />
+                <Timeline evidenceRequest={evidenceEventRequest()} onRequestHandled={() => requestEvidenceEvents(0)} events={timelineEvents()} canOpen={e=>!!eventTarget(e)} open={e=>eventTarget(e)?.()} />
               </Show>
               <Show when={activityView() === "Running"}>
                 <RunningJobs jobs={activityProgressItems()} index={searchIndex} />
@@ -2291,6 +2374,7 @@ function App() {
               busy={fileManager.busy}
               onSelectContainer={file => { setReportsVisible(false); setOverview(false); entryNav.handleSelectEvidenceFile(file); }}
               onSelectEntry={openReviewFile}
+              onOpenFinding={(entry, context) => openReviewFile(entry, savedFocus(context))}
               typeFilter={fileManager.typeFilter}
               onToggleTypeFilter={(type) => fileManager.toggleTypeFilter(type)}
               onClearTypeFilter={() => fileManager.setTypeFilter(null)}
@@ -2512,6 +2596,12 @@ function App() {
                   
                   {/* Container entry tabs - show ContainerEntryViewer */}
                   <Show when={tab().type === "entry" && tab().entry}>
+                    <ExaminationView entry={tab().entry!} enabled={isFullEdition() && isTauri && projectManager.hasProject()}
+                      projectPath={projectManager.projectPath() ?? undefined}
+                      initialId={focusFor(tab().entry!)?.initialId} query={focusFor(tab().entry!)?.query}
+                      coverage={focusFor(tab().entry!)?.coverage}
+                      onBookmark={item => saveExamination(tab().entry!, item)}
+                      onTimeline={item => saveExamination(tab().entry!, item, true)}>
                     <ContainerEntryViewer
                       entry={tab().entry!}
                       textPositions={textPositions}
@@ -2527,6 +2617,7 @@ function App() {
                       onNoteFromSelection={handleNoteFromSelection}
                       onSearchSelection={handleSearchSelection}
                     />
+                    </ExaminationView>
                   </Show>
                   
                   {/* Processed database tabs */}

@@ -105,6 +105,7 @@ export function searchEntry(result: SearchResult, containerFile: DiscoveredFile)
     ...(itemAddr && addresses.every(Number.isSafeInteger)
       ? { itemAddr, dataAddr: dataAddr || null, metadataAddr: metadataAddr || null }
       : {}),
+    ...(result.pageNumber && mode === "ad1" ? result.pageAddress : {}),
     containerPath: containerFile.path, entryPath: result.path,
     name: result.name, size: result.size, isDir: false,
     containerType: containerFile.container_type,
@@ -173,7 +174,8 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
             score: Math.round(hit.score * 100),
             containerPath: hit.containerPath || undefined,
             containerType: hit.containerType || undefined,
-            matchType: hit.contentMatch ? "content" : hit.artifactMatch ? "artifact" : "name",
+            matchType: hit.contentMatch ? "content" : hit.artifactMatch ? "artifact"
+              : hit.snippet && query === 'coverage:' + hit.coverage ? "preview" : "name",
             coverage: hit.coverage,
           });
         }

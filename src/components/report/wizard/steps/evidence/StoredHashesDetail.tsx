@@ -30,7 +30,7 @@ export function StoredHashesDetail(props: { info: ContainerInfo | undefined }) {
           hash: sh.hash,
           verified: sh.verified,
           source: "EWF",
-          timestamp: sh.timestamp ?? ewf.acquiry_date ?? null,
+          timestamp: sh.timestamp ?? null,
         });
       }
     }
@@ -43,7 +43,7 @@ export function StoredHashesDetail(props: { info: ContainerInfo | undefined }) {
           hash: sh.hash,
           verified: sh.verified,
           source: "Log",
-          timestamp: sh.timestamp ?? ci.companion_log.verification_finished ?? ci.companion_log.acquisition_finished ?? null,
+          timestamp: sh.timestamp ?? null,
         });
       }
     }
@@ -59,7 +59,7 @@ export function StoredHashesDetail(props: { info: ContainerInfo | undefined }) {
           algorithm: sh.algorithm,
           hash: sh.hash,
           source: "UFED",
-          timestamp: ci.ufed.extraction_info?.start_time ?? null,
+          timestamp: sh.timestamp ?? null,
         });
       }
     }
@@ -72,7 +72,7 @@ export function StoredHashesDetail(props: { info: ContainerInfo | undefined }) {
       <div class="space-y-1.5 p-2.5 bg-bg/50 rounded-lg border border-border/20">
         <div class="flex items-center gap-1.5 text-xs font-medium text-accent/80 mb-1.5">
           <HiOutlineFingerPrint class="w-3.5 h-3.5" />
-          <span>Stored Hashes</span>
+          <span>Stored Hashes (as recorded)</span>
           <span class="text-txt/40">({storedHashes().length})</span>
         </div>
         <div class="space-y-1">
@@ -83,7 +83,7 @@ export function StoredHashesDetail(props: { info: ContainerInfo | undefined }) {
                   h.verified === true ? 'text-success' :
                   h.verified === false ? 'text-error' : 'text-txt/60'
                 }`}>
-                  <Show when={h.verified != null}>
+                  <Show when={h.verified === true}>
                     <HiOutlineShieldCheck class="w-3 h-3" />
                   </Show>
                   <span class="min-w-[50px] text-txt/50">{h.algorithm}</span>

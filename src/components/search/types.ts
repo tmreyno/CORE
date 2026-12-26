@@ -40,6 +40,8 @@ export interface SearchResult {
   name: string;
   /** Matched text context */
   matchContext?: string;
+  pageNumber?: number;
+  pageAddress?: {itemAddr?: number | null; dataAddr?: number | null};
   /** Line number if content search */
   lineNumber?: number;
   /** File size */
@@ -107,6 +109,7 @@ export interface SearchPanelProps {
   placeholder?: string;
   /** Pre-fill search with this query when panel opens (e.g., from text selection) */
   initialQuery?: string;
+  initialSource?: string;
   /** Called after initialQuery is consumed, so parent can clear it */
   onInitialQueryConsumed?: () => void;
 }

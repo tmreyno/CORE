@@ -10,6 +10,8 @@
  * This module provides TypeScript interfaces for the Rust report commands
  */
 
+import type { FileHashInfo } from "../types/hash";
+import { sourceHashes, storedReferences, verifiedComparison } from "./generator";
 import { invoke } from "@tauri-apps/api/core";
 import type { ContainerInfo, DiscoveredFile } from "../types";
 import type {
@@ -94,6 +96,7 @@ export interface EvidenceItem {
   received_date?: string;
   submitted_by?: string;
   acquisition_hashes: HashRecord[];
+  verification_hashes?: HashRecord[];
   image_info?: ImageInfo;
   notes?: string;
 }
@@ -229,36 +232,19 @@ export function containerToInput(
   file: DiscoveredFile,
   info: ContainerInfo | undefined,
   hashInfo:
-    { algorithm: string; hash: string; verified?: boolean | null } | undefined,
+    FileHashInfo | undefined,
 ): ContainerInfoInput {
   // Extract data from various container types
   const ewfInfo = info?.e01 || info?.l01;
   const ad1Info = info?.ad1;
   const ufedInfo = info?.ufed;
 
-  // Get stored hashes from container
-  const storedHashes: StoredHashInput[] = [];
-
-  if (ewfInfo?.stored_hashes) {
-    for (const h of ewfInfo.stored_hashes) {
-      storedHashes.push({
-        algorithm: h.algorithm,
-        hash: h.hash,
-        verified: h.verified ?? undefined,
-      });
-    }
-  }
-
-  if (ad1Info?.companion_log) {
-    const log = ad1Info.companion_log;
-    if (log.md5_hash) {
-      storedHashes.push({ algorithm: "MD5", hash: log.md5_hash });
-    }
-    if (log.sha1_hash) {
-      storedHashes.push({ algorithm: "SHA1", hash: log.sha1_hash });
-    }
-  }
-
+  // The lightweight native schema accepts only container-level references.
+  // Preserve the original reference separately from the current comparison.
+  const storedHashes: StoredHashInput[] = storedReferences(info)
+    .filter(hash => !hash.filename)
+    .map(({ algorithm, hash }) => ({ algorithm, hash }));
+  const computed = sourceHashes(file, info, hashInfo).find(hash => hash.computedHash);
   return {
     container_type: file.container_type,
     path: file.path,
@@ -294,13 +280,9 @@ export function containerToInput(
     total_size:
       ewfInfo?.total_size ?? ad1Info?.total_size ?? ufedInfo?.size ?? undefined,
     stored_hashes: storedHashes.length > 0 ? storedHashes : undefined,
-    computed_hash: hashInfo
-      ? {
-          algorithm: hashInfo.algorithm,
-          hash: hashInfo.hash,
-          verified: hashInfo.verified ?? undefined,
-        }
-      : undefined,
+    computed_hash: computed && hashInfo ? {
+      algorithm: hashInfo.algorithm, hash: hashInfo.hash, verified: computed.verified ?? undefined,
+    } : undefined,
   };
 }
 
@@ -312,7 +294,7 @@ export function containersToInputs(
   fileInfoMap: Map<string, ContainerInfo>,
   fileHashMap: Map<
     string,
-    { algorithm: string; hash: string; verified?: boolean | null }
+    FileHashInfo
   >,
 ): ContainerInfoInput[] {
   return files.map((file) =>
@@ -327,6 +309,20 @@ export function containersToInputs(
 // =============================================================================
 // API Commands
 // =============================================================================
+
+// Callers can supply raw container inputs without using containerToInput.
+function checkedContainer(input: ContainerInfoInput): ContainerInfoInput {
+  const stored = input.stored_hashes?.map(({ algorithm, hash }) => ({ algorithm, hash }));
+  const computed = input.computed_hash;
+  const key = (name: string) => name.toUpperCase().replace("-", "");
+  const references = stored?.filter(h => computed && key(h.algorithm) === key(computed.algorithm)) ?? [];
+  return {
+    ...input, stored_hashes: stored,
+    computed_hash: computed && {
+      ...computed, verified: verifiedComparison(computed, references.map(h => h.hash)) ?? undefined,
+    },
+  };
+}
 
 /**
  * Extract evidence items from container info
@@ -343,7 +339,7 @@ export async function extractEvidenceFromContainers(
   }
 
   return invoke<EvidenceItem[]>("extract_evidence_from_containers", {
-    containers,
+    containers: containers.map(checkedContainer),
   });
 }
 
@@ -468,7 +464,7 @@ export async function createEvidenceFromContainer(
   }
 
   return invoke<EvidenceItem>("create_evidence_from_container", {
-    container,
+    container: checkedContainer(container),
     evidenceId,
   });
 }
@@ -1041,7 +1037,7 @@ export async function generateEvidenceFromFiles(
   fileInfoMap: Map<string, ContainerInfo>,
   fileHashMap: Map<
     string,
-    { algorithm: string; hash: string; verified?: boolean | null }
+    FileHashInfo
   >,
 ): Promise<EvidenceItem[]> {
   const containers = containersToInputs(files, fileInfoMap, fileHashMap);
@@ -1173,12 +1169,19 @@ export function buildEvidenceContext(evidenceItems: EvidenceItem[]): string {
       }
     }
 
-    if (item.acquisition_hashes.length > 0) {
-      lines.push("Hash Values:");
-      for (const hash of item.acquisition_hashes) {
-        const verified = hash.verified ? " (verified)" : "";
-        lines.push(`  ${hash.algorithm}: ${hash.value}${verified}`);
-      }
+    for (const hash of item.acquisition_hashes) {
+      lines.push(`Stored ${hash.algorithm}: ${hash.value} [${hash.source_id || hash.item}]`);
+    }
+    for (const hash of item.verification_hashes ?? []) {
+      const refs = item.acquisition_hashes.filter(stored =>
+        stored.algorithm.toUpperCase().replace("-", "") === hash.algorithm.toUpperCase().replace("-", "") &&
+        (stored.source_id && hash.source_id ? stored.source_id === hash.source_id : stored.item === hash.item)
+      );
+      const status = verifiedComparison({ algorithm: hash.algorithm, hash: hash.value, verified: hash.verified },
+        refs.map(ref => ref.value));
+      const result = status === true ? "verified" : status === false ? "mismatch" : "unverified";
+      lines.push(`Computed ${hash.algorithm}: ${hash.value} [${hash.source_id || hash.item}] (${result})`);
+      if (hash.computed_at) lines.push(`Computed at: ${hash.computed_at}`);
     }
 
     if (item.notes) lines.push(`Notes: ${item.notes}`);

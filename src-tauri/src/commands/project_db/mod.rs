@@ -261,6 +261,7 @@ fn repair_existing_project_db_paths(
                     "UPDATE source_analyses SET evidence_file_id = ?2 WHERE evidence_file_id = ?1",
                     params![legacy_id, new_id],
                 )?;
+                db.audit_coc_path_repair(&conn, legacy_id, new_id)?;
                 conn.execute(
                     "UPDATE coc_items SET evidence_file_id = ?2 WHERE evidence_file_id = ?1",
                     params![legacy_id, new_id],
@@ -418,6 +419,14 @@ mod tests {
         })
         .unwrap();
 
+        db.conn.lock().execute(
+            "INSERT INTO coc_items (id,coc_number,evidence_file_id,case_number,evidence_id,
+             description,item_type,condition,acquisition_date,entered_custody_date,
+             submitted_by,received_by,created_at,modified_at,status,locked_at,locked_by)
+             VALUES ('coc-1','COC-1',?1,'case','E1','Drive','Disk','Sealed','2026-07-05','2026-07-05',
+             'A','B','2026-07-05','2026-07-05','locked','2026-07-05','B')",
+            [legacy_generated_id],
+        ).unwrap();
         let mut raw_project = FFXProject::new(".");
         raw_project.evidence_cache = Some(EvidenceCache {
             discovered_files: vec![CachedDiscoveredFile {
@@ -459,6 +468,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stale_count, 0);
+        let custody = db.get_coc_items(None).unwrap().pop().unwrap();
+        assert_eq!(custody.evidence_file_id.as_ref(), Some(&absolute_path));
+        assert_eq!(custody.status, "locked");
+        assert_eq!(custody.locked_by.as_deref(), Some("B"));
+        let events = db.get_coc_audit_log(Some("coc-1")).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "evidence_link_repaired");
+        assert_eq!(events[0].performed_by, "CORE");
+        let details: serde_json::Value =
+            serde_json::from_str(events[0].details_json.as_ref().unwrap()).unwrap();
+        assert_eq!(details["oldEvidenceFileId"], legacy_generated_id);
+        assert_eq!(details["newEvidenceFileId"], absolute_path);
         assert!(db
             .get_evidence_file_by_path(&absolute_path)
             .unwrap()

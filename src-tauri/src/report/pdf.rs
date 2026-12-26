@@ -18,6 +18,25 @@ use super::error::{ReportError, ReportResult};
 use super::format_helpers::{appendix_label, has_text, text_blocks, TextBlock};
 use super::types::*;
 
+/// Leave space for the finding title, severity and the first description
+/// lines. The remainder can flow freely across page boundaries.
+struct FindingStart(u8);
+
+impl Element for FindingStart {
+    fn render(
+        &mut self,
+        context: &genpdf::Context,
+        area: genpdf::render::Area<'_>,
+        style: style::Style,
+    ) -> Result<genpdf::RenderResult, genpdf::error::Error> {
+        if area.size().height < genpdf::Mm::from(self.0 as u32) {
+            genpdf::elements::PageBreak::new().render(context, area, style)
+        } else {
+            Ok(genpdf::RenderResult::default())
+        }
+    }
+}
+
 /// Keep provenance and page numbers in the margin, including on continued pages.
 /// A trailing paragraph can otherwise produce a page containing only the footer.
 struct ReportPages {
@@ -201,7 +220,7 @@ impl PdfGenerator {
             self.add_evidence_collection_section(&mut doc, report)?;
         }
 
-        if !report.chain_of_custody.is_empty() {
+        if super::details::has_custody(report) {
             self.add_chain_of_custody_section(&mut doc, report)?;
         }
 
@@ -362,50 +381,33 @@ impl PdfGenerator {
         Ok(())
     }
 
+    pub(super) fn push_fact(doc: &mut Document, fact: super::details::Fact) {
+        doc.push(FindingStart(14));
+        doc.push(
+            Paragraph::new(wrap_long_tokens(&fact.title, 56))
+                .styled(style::Style::new().bold().with_font_size(9)),
+        );
+        for line in fact.lines {
+            for part in line.lines() {
+                doc.push(
+                    Paragraph::new(wrap_long_tokens(part, 68))
+                        .styled(style::Style::new().with_font_size(9)),
+                );
+            }
+        }
+        doc.push(Break::new(0.4));
+    }
+
     fn add_evidence_section(
         &self,
         doc: &mut Document,
         report: &ForensicReport,
     ) -> ReportResult<()> {
+        doc.push(FindingStart(25));
         self.add_section_header(doc, "Evidence Examined");
-
-        // Create table
-        let mut table = TableLayout::new(vec![1, 3, 2, 2]);
-        table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-        // Header row
-        table
-            .row()
-            .element(Paragraph::new("ID").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Description").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Type").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Serial").styled(style::Style::new().bold()))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-
-        // Data rows
-        for item in &report.evidence_items {
-            table
-                .row()
-                .element(Paragraph::new(&item.evidence_id))
-                .element(Paragraph::new(wrap_long_tokens(&item.description, 27)))
-                .element(Paragraph::new(item.evidence_type.as_str()))
-                .element(Paragraph::new(item.serial_number.as_deref().unwrap_or("-")))
-                .push()
-                .map_err(|e| ReportError::Pdf(e.to_string()))?;
+        for fact in super::details::evidence(report) {
+            Self::push_fact(doc, fact);
         }
-
-        doc.push(table);
-        for item in &report.evidence_items {
-            if let Some(notes) = item.notes.as_deref().filter(|notes| !notes.is_empty()) {
-                doc.push(Paragraph::new(wrap_long_tokens(
-                    &format!("{} — {}", item.evidence_id, notes),
-                    65,
-                )));
-            }
-        }
-        doc.push(Break::new(1.0));
-
         Ok(())
     }
 
@@ -487,46 +489,11 @@ impl PdfGenerator {
         doc: &mut Document,
         report: &ForensicReport,
     ) -> ReportResult<()> {
+        doc.push(FindingStart(25));
         self.add_section_header(doc, "Chain of Custody");
-
-        let mut table = TableLayout::new(vec![2, 1, 2, 2, 3]);
-        table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-        table
-            .row()
-            .element(Paragraph::new("Date/Time").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Evidence").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Released By").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Received By").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Purpose / Location").styled(style::Style::new().bold()))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-
-        for record in &report.chain_of_custody {
-            let details = match (&record.purpose, &record.location) {
-                (Some(purpose), Some(location)) if !purpose.is_empty() && !location.is_empty() => {
-                    format!("{} | {}", purpose, location)
-                }
-                (Some(purpose), _) if !purpose.is_empty() => purpose.clone(),
-                (_, Some(location)) if !location.is_empty() => location.clone(),
-                _ => "-".to_string(),
-            };
-
-            table
-                .row()
-                .element(Paragraph::new(
-                    record.timestamp.format("%Y-%m-%d %H:%M").to_string(),
-                ))
-                .element(Paragraph::new(&record.evidence_id))
-                .element(Paragraph::new(&record.released_by))
-                .element(Paragraph::new(&record.received_by))
-                .element(Paragraph::new(wrap_long_tokens(&details, 24)))
-                .push()
-                .map_err(|e| ReportError::Pdf(e.to_string()))?;
+        for fact in super::details::custody(report) {
+            Self::push_fact(doc, fact);
         }
-
-        doc.push(table);
-        doc.push(Break::new(1.0));
         Ok(())
     }
 
@@ -535,9 +502,11 @@ impl PdfGenerator {
         doc: &mut Document,
         report: &ForensicReport,
     ) -> ReportResult<()> {
+        doc.push(FindingStart(38));
         self.add_section_header(doc, "Findings");
 
         for finding in &report.findings {
+            doc.push(FindingStart(24));
             // Finding header
             let header = format!("{}: {}", finding.finding_id, finding.title);
             doc.push(
@@ -559,6 +528,12 @@ impl PdfGenerator {
             self.push_rich_text(doc, &finding.description, 10);
 
             // Related files
+            for time in &finding.timestamps {
+                doc.push(
+                    Paragraph::new(super::details::utc(time))
+                        .styled(style::Style::new().with_font_size(9)),
+                );
+            }
             if !finding.related_files.is_empty() {
                 doc.push(Break::new(0.25));
                 doc.push(
@@ -610,36 +585,11 @@ impl PdfGenerator {
         doc: &mut Document,
         report: &ForensicReport,
     ) -> ReportResult<()> {
+        doc.push(FindingStart(25));
         self.add_section_header(doc, "Timeline of Events");
-
-        let mut table = TableLayout::new(vec![2, 2, 5, 2]);
-        table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-        // Header
-        table
-            .row()
-            .element(Paragraph::new("Timestamp").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Type").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Description").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Source").styled(style::Style::new().bold()))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-
-        for event in &report.timeline {
-            let ts = event.timestamp.format("%Y-%m-%d %H:%M:%S").to_string();
-            table
-                .row()
-                .element(Paragraph::new(ts))
-                .element(Paragraph::new(&event.timestamp_type))
-                .element(Paragraph::new(wrap_long_tokens(&event.description, 28)))
-                .element(Paragraph::new(wrap_long_tokens(&event.source, 18)))
-                .push()
-                .map_err(|e| ReportError::Pdf(e.to_string()))?;
+        for fact in super::details::timeline(report) {
+            Self::push_fact(doc, fact);
         }
-
-        doc.push(table);
-        doc.push(Break::new(1.0));
-
         Ok(())
     }
 
@@ -649,44 +599,9 @@ impl PdfGenerator {
             checked: false,
         });
         self.add_section_header(doc, "Hash Verification");
-
-        let mut table = TableLayout::new(vec![2, 1, 4, 2]);
-        table.set_cell_decorator(genpdf::elements::FrameCellDecorator::new(true, true, false));
-
-        table
-            .row()
-            .element(Paragraph::new("Item").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Algorithm").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Hash Value").styled(style::Style::new().bold()))
-            .element(Paragraph::new("Status").styled(style::Style::new().bold()))
-            .push()
-            .map_err(|e| ReportError::Pdf(e.to_string()))?;
-
-        for record in &report.hash_records {
-            let status = match record.verified {
-                Some(true) => "Verified",
-                Some(false) => "Mismatch",
-                None => "Not recorded",
-            };
-
-            table
-                .row()
-                .element(Paragraph::new(&record.item))
-                .element(Paragraph::new(record.algorithm.as_str()))
-                .element(
-                    Paragraph::new(wrap_long_tokens(
-                        &record.value,
-                        if record.value.len() == 40 { 40 } else { 32 },
-                    ))
-                    .styled(style::Style::new().with_font_size(8)),
-                )
-                .element(Paragraph::new(status))
-                .push()
-                .map_err(|e| ReportError::Pdf(e.to_string()))?;
+        for fact in super::details::hashes(report) {
+            Self::push_fact(doc, fact);
         }
-
-        doc.push(table);
-        doc.push(Break::new(1.0));
         Ok(())
     }
 
@@ -753,6 +668,11 @@ impl PdfGenerator {
         self.add_section_header(doc, "Appendices");
 
         for (index, appendix) in report.appendices.iter().enumerate() {
+            // Spacing belongs between entries. A second trailing break
+            // after a full page can otherwise create a footer-only page.
+            if index > 0 {
+                doc.push(Break::new(0.75));
+            }
             doc.push(
                 Paragraph::new(format!(
                     "Appendix {}: {}",
@@ -762,10 +682,11 @@ impl PdfGenerator {
                 .styled(style::Style::new().bold().with_font_size(11)),
             );
             self.push_rich_text(doc, &appendix.content, 9);
-            doc.push(Break::new(0.75));
         }
 
-        doc.push(Break::new(0.25));
+        if !report.signatures.is_empty() {
+            doc.push(Break::new(1.0));
+        }
         Ok(())
     }
 
@@ -777,11 +698,7 @@ impl PdfGenerator {
         self.add_section_header(doc, "Approvals and Signatures");
 
         for signature in &report.signatures {
-            let status = match (signature.certified, signature.signature.is_some()) {
-                (Some(true), _) => "Digitally certified",
-                (_, true) => "Signature captured",
-                _ => "Pending signature",
-            };
+            let status = super::details::signature_status(signature);
 
             doc.push(
                 Paragraph::new(&signature.role)
@@ -864,7 +781,7 @@ fn evidence_path_lines(mut path: &str) -> Vec<&str> {
 
 // genpdf wraps at spaces. Give uninterrupted identifiers and paths in
 // narrow columns a break point, without modifying the underlying report.
-fn wrap_long_tokens(text: &str, limit: usize) -> String {
+pub(super) fn wrap_long_tokens(text: &str, limit: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut run = 0;
     for ch in text.chars() {
@@ -944,6 +861,30 @@ mod tests {
         let data = std::fs::read(&out_path).unwrap();
         assert!(data.len() >= 5);
         assert_eq!(&data[0..5], b"%PDF-", "Expected PDF magic header");
+    }
+
+    #[test]
+    fn finding_titles_stay_with_the_start_of_the_description() {
+        let mut report = sample_report();
+        for n in 0..36 {
+            report.findings.push(Finding::new(
+                format!("F{n:03}"),
+                format!("Heading{n:03}"),
+                format!("Lead{n:03} followed by text from a saved finding."),
+            ));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("findings.pdf");
+        PdfGenerator::new().generate(&report, &path).unwrap();
+        let pages = pdf_extract::extract_text_by_pages(&path).unwrap();
+        assert!(pages.len() > 1);
+        for n in 0..36 {
+            let page = pages
+                .iter()
+                .find(|s| s.contains(&format!("Heading{n:03}")))
+                .unwrap();
+            assert!(page.contains(&format!("Lead{n:03}")));
+        }
     }
 
     #[test]

@@ -322,7 +322,7 @@ fn bounded(path: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn check(base: &str, expected: Option<&str>) -> Result<Receipt, String> {
+pub(crate) fn check(base: &str, expected: Option<&str>) -> Result<Receipt, String> {
     check_member(base, expected, None)
 }
 

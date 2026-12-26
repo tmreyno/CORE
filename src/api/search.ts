@@ -100,7 +100,15 @@ export interface Coverage {
   sourceLimitBytes?: number;
 }
 
+export interface SourceCoverage {
+  files: number;
+  searchable: number;
+  counts: Record<string, number>;
+}
+
 export interface IndexStats {
+  bySource?: Record<string, SourceCoverage>;
+  checkpointFiles?: number;
   coverage?: Coverage;
   /** Saved extraction mode, independent of how many files yielded text. */
   contentRequested?: boolean;
@@ -116,6 +124,8 @@ export interface IndexStats {
 
 /** Indexing progress event payload. */
 export interface IndexProgress {
+  resumed?: number;
+  checkpointError?: boolean;
   containerPath: string;
   phase: IndexPhase;
   filesIndexed: number;

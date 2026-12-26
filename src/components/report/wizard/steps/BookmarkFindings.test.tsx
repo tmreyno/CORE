@@ -11,6 +11,20 @@ import type { Finding } from "../../types";
 const { wizard } = vi.hoisted(() => ({ wizard: vi.fn() }));
 vi.mock("../WizardContext", () => ({ useWizard: wizard }));
 
+it("preserves search provenance without claiming that a coverage filter matched content", () => {
+  const bookmark: ProjectBookmark = {
+    id: "scan", target_type: "file", target_path: "test.ad1::scan.pdf", name: "scan.pdf",
+    created_at: "2026-01-03", created_by: "Examiner", notes: "  Page 2. ",
+  };
+  const context = { searchQuery: "Pipelining", coverage: "ocr", matchType: "content" };
+  expect(bookmarkFinding({ ...bookmark, context }).description).toContain("Page 2. Saved from the search “Pipelining”. OCR text matched.");
+  expect(bookmarkFinding({ ...bookmark, context: { ...context, matchType: "preview", searchQuery: "coverage:ocr" } }).description)
+    .toBe("Page 2. Saved from the search “coverage:ocr”.");
+  expect(bookmarkFinding(bookmark).description).toBe("Page 2.");
+  expect(bookmarkFinding({ ...bookmark, notes: "", context: { searchQuery: "Pipelining" } }).description)
+    .toBe("Saved from the search “Pipelining”.");
+});
+
 it("carries the exact file from review into a plain bookmark and an editable report finding", () => {
   const entry = { containerPath:"/case/image.E01",entryPath:"/Records/note.txt",isDir:false,size:90,name:"note.txt" };
   const path = entry.containerPath + "::" + entry.entryPath;

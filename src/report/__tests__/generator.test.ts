@@ -513,7 +513,8 @@ describe("Report Generator", () => {
 
     it("should include hash verification section with status indicators", () => {
       const hashMap = new Map([
-        ["/evidence/test.ad1", { algorithm: "SHA-256", hash: "abc", verified: true }],
+        ["/evidence/test.ad1", { algorithm: "SHA-256", hash: "a".repeat(64), verified: true,
+          comparisonSource: "stored" as const, verifiedAgainst: "a".repeat(64) }],
       ]);
       const report = generateReport(makeInput({ fileHashMap: hashMap }));
       const md = exportAsMarkdown(report);

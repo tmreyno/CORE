@@ -7,9 +7,42 @@
 //! Forensic workflow operations: exports, chain of custody, COC items
 //! (immutability model), amendments, audit log, and transfers.
 
+use super::activity::EventTime;
 use super::database::ProjectDatabase;
 use super::types::*;
-use rusqlite::{params, Result as SqlResult};
+use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
+use std::collections::HashSet;
+
+fn invalid_custody(reason: &str) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, reason.to_owned()).into(),
+    )
+}
+
+fn require_text(value: &str, reason: &str) -> SqlResult<()> {
+    if value.trim().is_empty() {
+        return Err(invalid_custody(reason));
+    }
+    Ok(())
+}
+
+fn intake(value: Option<&str>) -> SqlResult<serde_json::Value> {
+    match value {
+        None => Ok(serde_json::json!([])),
+        Some(v) => serde_json::from_str::<serde_json::Value>(v)
+            .ok()
+            .filter(|x| x.is_array())
+            .ok_or_else(|| invalid_custody("Expected an array of intake hashes")),
+    }
+}
+
+fn validate_transfer_parties(transfer: &DbCocTransfer) -> SqlResult<()> {
+    chrono::DateTime::parse_from_rfc3339(&transfer.timestamp).map_err(|_| {
+        invalid_custody("Transfer timestamp requires a valid date, time and UTC offset")
+    })?;
+    require_text(&transfer.released_by, "Missing transfer releaser")?;
+    require_text(&transfer.received_by, "Missing transfer recipient")
+}
 
 impl ProjectDatabase {
     // ========================================================================
@@ -56,6 +89,11 @@ impl ProjectDatabase {
 
     /// Insert a new export record.
     pub fn insert_export(&self, record: &DbExportRecord) -> SqlResult<()> {
+        if record.status == "completed" && matches!(record.export_type.as_str(), "raw" | "e01") {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Complete acquisitions through the recorded job".into(),
+            ));
+        }
         let mut options = record.options_json.clone();
         if record.status == "in_progress"
             && matches!(record.export_type.as_str(), "e01" | "raw" | "l01" | "aff4")
@@ -86,42 +124,76 @@ impl ProjectDatabase {
     pub fn update_export(&self, record: &DbExportRecord) -> SqlResult<()> {
         let mut guard = self.conn.lock();
         let conn = guard.transaction()?;
-        conn.execute(
-            "UPDATE export_history SET completed_at = ?1, status = ?2, total_files = ?3, total_bytes = ?4, manifest_hash = ?5, error = ?6, options_json = COALESCE(?8, options_json) WHERE id = ?7",
+        // Bind both the update and any receipt to the job that actually started.
+        // An arbitrary caller must not relabel its examiner, origin or output.
+        let changed = conn.execute(
+            "UPDATE export_history SET completed_at = ?1, status = ?2, total_files = ?3, total_bytes = ?4,
+             manifest_hash = ?5, error = ?6, options_json = COALESCE(?8, options_json)
+             WHERE id = ?7 AND export_type = ?9 AND initiated_by = ?10 AND started_at = ?11
+             AND source_paths_json = ?12 AND destination = ?13",
             params![
                 record.completed_at, record.status, record.total_files, record.total_bytes,
-                record.manifest_hash, record.error, record.id, record.options_json,
+                record.manifest_hash, record.error, record.id, record.options_json,record.export_type,
+                record.initiated_by, record.started_at,record.source_paths_json,record.destination,
             ],
         )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
         if record.status == "completed" && matches!(record.export_type.as_str(), "raw" | "e01") {
-            if let Some(receipt) = record
+            let receipt = record
                 .options_json
                 .as_deref()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
                 .and_then(|v| v.get("manifest").cloned())
-            {
-                let digest = receipt["sha256"]
-                    .as_str()
-                    .ok_or(rusqlite::Error::InvalidQuery)?;
-                if Some(digest) != record.manifest_hash.as_deref()
-                    || digest.len() != 64
-                    || !digest.bytes().all(|c| c.is_ascii_hexdigit())
-                    || conn.changes() != 1
-                {
-                    return Err(rusqlite::Error::InvalidQuery);
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            let path = format!("{}.core-manifest.json", record.destination);
+            let digest = Self::receipt_digest(&path, &receipt)?;
+            if record.manifest_hash.as_deref() != Some(digest) {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            let previous = Self::load_manifest_pins(&conn)?;
+            if let Some(pin) = previous.get(&path) {
+                if !pin.eq_ignore_ascii_case(digest) {
+                    return Err(rusqlite::Error::InvalidParameterName(
+                        "Conflicting acquisition manifest receipts".into(),
+                    ));
                 }
-                conn.execute("INSERT INTO activity_log (id,timestamp,user,category,action,description,file_path,details) VALUES (?1,?2,?3,'export','acquisition_manifest',?4,?5,?6)",
+            } else {
+                conn.execute(
+                    "INSERT INTO activity_log (id,timestamp,user,category,action,description,file_path,details)
+                     VALUES (?1,?2,?3,'export','acquisition_manifest',?4,?5,?6)",
                     params![uuid::Uuid::new_v4().to_string(),chrono::Utc::now().to_rfc3339(),record.initiated_by,
-                    format!("Acquisition {} recorded with manifest SHA-256 {digest}",record.id),receipt["path"].as_str().ok_or(rusqlite::Error::InvalidQuery)?,receipt.to_string()])?;
+                    format!("Acquisition {} recorded with manifest SHA-256 {digest}",record.id),path,receipt.to_string()]
+                )?;
             }
         }
         conn.commit()
     }
 
+    fn receipt_digest<'a>(path: &str, receipt: &'a serde_json::Value) -> SqlResult<&'a str> {
+        if receipt["path"].as_str() != Some(path) {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Manifest path mismatch".into(),
+            ));
+        }
+        receipt["sha256"]
+            .as_str()
+            .filter(|value| value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit()))
+            .ok_or(rusqlite::Error::InvalidQuery)
+    }
+
     /// Activity history retains the independently stored digest across reopen.
     pub fn manifest_pins(&self) -> SqlResult<std::collections::HashMap<String, String>> {
-        let conn = self.conn.lock();
-        let mut stmt=conn.prepare("SELECT file_path,details FROM activity_log WHERE action='acquisition_manifest' ORDER BY timestamp ASC")?;
+        Self::load_manifest_pins(&self.conn.lock())
+    }
+
+    fn load_manifest_pins(
+        conn: &Connection,
+    ) -> SqlResult<std::collections::HashMap<String, String>> {
+        let mut stmt=conn.prepare(
+            "SELECT file_path,details FROM activity_log WHERE action='acquisition_manifest' AND category='export'"
+        )?;
         let mut pins = std::collections::HashMap::new();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -129,10 +201,15 @@ impl ProjectDatabase {
             let json: String = row.get(1)?;
             let receipt: serde_json::Value =
                 serde_json::from_str(&json).map_err(|_| rusqlite::Error::InvalidQuery)?;
-            let digest = receipt["sha256"]
-                .as_str()
-                .ok_or(rusqlite::Error::InvalidQuery)?;
-            pins.insert(path, digest.to_owned());
+            let digest = Self::receipt_digest(&path, &receipt)?.to_ascii_lowercase();
+            if pins
+                .insert(path, digest.clone())
+                .is_some_and(|old| old != digest)
+            {
+                return Err(rusqlite::Error::InvalidParameterName(
+                    "Conflicting acquisition manifest receipts".into(),
+                ));
+            }
         }
         Ok(pins)
     }
@@ -188,79 +265,140 @@ impl ProjectDatabase {
     //  - All mutations are recorded in the coc_audit_log.
     // ========================================================================
 
-    /// Insert a new COC item (draft status). Fails if ID already exists.
-    pub fn insert_coc_item(&self, item: &DbCocItem) -> SqlResult<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "INSERT INTO coc_items (
-                id, coc_number, evidence_file_id, case_number, evidence_id, description, item_type,
-                case_title, office, owner_name, owner_address, owner_phone, source,
-                other_contact_name, other_contact_relation, other_contact_phone,
-                collection_method, collection_method_other,
-                make, model, serial_number, capacity, condition,
-                acquisition_date, entered_custody_date, submitted_by, collected_date, received_by,
-                received_location, storage_location, reason_submitted, intake_hashes_json, notes,
-                disposition, disposition_by, returned_to, destruction_date, disposition_date, disposition_notes,
-                created_at, modified_at, status, locked_at, locked_by
-             ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-                ?8, ?9, ?10, ?11, ?12, ?13,
-                ?14, ?15, ?16,
-                ?17, ?18,
-                ?19, ?20, ?21, ?22, ?23,
-                ?24, ?25, ?26, ?27, ?28,
-                ?29, ?30, ?31, ?32, ?33,
-                ?34, ?35, ?36, ?37, ?38, ?39,
-                ?40, ?41, ?42, ?43, ?44
-             )",
-            params![
-                item.id, item.coc_number, item.evidence_file_id, item.case_number,
-                item.evidence_id, item.description, item.item_type,
-                item.case_title, item.office, item.owner_name, item.owner_address, item.owner_phone, item.source,
-                item.other_contact_name, item.other_contact_relation, item.other_contact_phone,
-                item.collection_method, item.collection_method_other,
-                item.make, item.model, item.serial_number, item.capacity,
-                item.condition, item.acquisition_date, item.entered_custody_date,
-                item.submitted_by, item.collected_date, item.received_by,
-                item.received_location, item.storage_location, item.reason_submitted,
-                item.intake_hashes_json, item.notes,
-                item.disposition, item.disposition_by, item.returned_to, item.destruction_date,
-                item.disposition_date, item.disposition_notes,
-                item.created_at, item.modified_at,
-                item.status, item.locked_at, item.locked_by,
-            ],
-        )?;
-        // Audit: created
-        self.insert_coc_audit_internal(
-            &conn,
-            &item.id,
-            "created",
-            &item.submitted_by,
-            &format!(
-                "COC item {} created ({})",
-                item.coc_number, item.description
-            ),
-            None,
-        )?;
-        Ok(())
+    const COC_COLUMNS: &'static str = "id, coc_number, evidence_file_id, case_number, evidence_id, description, item_type,
+            case_title, office, owner_name, owner_address, owner_phone, source,
+            other_contact_name, other_contact_relation, other_contact_phone,
+            collection_method, collection_method_other,
+            make, model, serial_number, capacity, condition,
+            acquisition_date, entered_custody_date, submitted_by, collected_date, received_by,
+            received_location, storage_location, storage_class, storage_location_detail,
+            reason_submitted, intake_hashes_json, notes,
+            disposition, disposition_by, returned_to, destruction_date, disposition_date, disposition_notes,
+            created_at, modified_at, status, locked_at, locked_by";
+
+    fn read_item(row: &rusqlite::Row<'_>) -> SqlResult<DbCocItem> {
+        Ok(DbCocItem {
+            id: row.get(0)?,
+            coc_number: row.get(1)?,
+            evidence_file_id: row.get(2)?,
+            case_number: row.get(3)?,
+            evidence_id: row.get(4)?,
+            description: row.get(5)?,
+            item_type: row.get(6)?,
+            case_title: row.get(7)?,
+            office: row.get(8)?,
+            owner_name: row.get(9)?,
+            owner_address: row.get(10)?,
+            owner_phone: row.get(11)?,
+            source: row.get(12)?,
+            other_contact_name: row.get(13)?,
+            other_contact_relation: row.get(14)?,
+            other_contact_phone: row.get(15)?,
+            collection_method: row.get(16)?,
+            collection_method_other: row.get(17)?,
+            make: row.get(18)?,
+            model: row.get(19)?,
+            serial_number: row.get(20)?,
+            capacity: row.get(21)?,
+            condition: row.get(22)?,
+            acquisition_date: row.get(23)?,
+            entered_custody_date: row.get(24)?,
+            submitted_by: row.get(25)?,
+            collected_date: row.get(26)?,
+            received_by: row.get(27)?,
+            received_location: row.get(28)?,
+            storage_location: row.get(29)?,
+            storage_class: row.get(30)?,
+            storage_location_detail: row.get(31)?,
+            reason_submitted: row.get(32)?,
+            intake_hashes_json: row.get(33)?,
+            notes: row.get(34)?,
+            disposition: row.get(35)?,
+            disposition_by: row.get(36)?,
+            returned_to: row.get(37)?,
+            destruction_date: row.get(38)?,
+            disposition_date: row.get(39)?,
+            disposition_notes: row.get(40)?,
+            created_at: row.get(41)?,
+            modified_at: row.get(42)?,
+            status: row.get(43)?,
+            locked_at: row.get(44)?,
+            locked_by: row.get(45)?,
+        })
     }
 
-    /// Upsert a COC item — allowed ONLY if the item is in 'draft' status.
-    /// Locked/voided items will cause an error.
-    pub fn upsert_coc_item(&self, item: &DbCocItem) -> SqlResult<()> {
+    fn item_by_id(conn: &Connection, id: &str) -> SqlResult<Option<DbCocItem>> {
+        conn.query_row(
+            &format!("SELECT {} FROM coc_items WHERE id=?1", Self::COC_COLUMNS),
+            [id],
+            Self::read_item,
+        )
+        .optional()
+    }
+
+    pub fn get_coc_items(&self, case_number: Option<&str>) -> SqlResult<Vec<DbCocItem>> {
         let conn = self.conn.lock();
-        // Check if item exists and is locked/voided
-        let existing_status: Option<String> = conn
-            .query_row(
-                "SELECT status FROM coc_items WHERE id = ?1",
-                params![item.id],
-                |row| row.get(0),
-            )
-            .ok();
-        if let Some(ref status) = existing_status {
-            if status != "draft" {
-                return Err(rusqlite::Error::QueryReturnedNoRows); // Reject mutation on non-draft item
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM coc_items WHERE status!='voided' AND (?1 IS NULL OR case_number=?1)
+             ORDER BY coc_number,id",
+            Self::COC_COLUMNS
+        ))?;
+        let rows = stmt.query_map([case_number], Self::read_item)?;
+        rows.collect()
+    }
+
+    pub fn insert_coc_item(&self, item: &DbCocItem) -> SqlResult<()> {
+        let mut lock = self.conn.lock();
+        let tx = lock.transaction()?;
+        if Self::item_by_id(&tx, &item.id)?.is_some() {
+            return Err(invalid_custody("Custody ID already exists"));
+        }
+        self.write_item(&tx, item, "Unattributed", false)?;
+        tx.commit()
+    }
+
+    pub fn upsert_coc_item(&self, item: &DbCocItem) -> SqlResult<()> {
+        let mut lock = self.conn.lock();
+        let tx = lock.transaction()?;
+        self.write_item(&tx, item, "Unattributed", false)?;
+        tx.commit()
+    }
+
+    /// Compare the actual stored record before accepting a snapshot. Timestamps
+    /// maintained by the DB cannot be used to change the identity of a draft.
+    fn write_item(
+        &self,
+        conn: &Connection,
+        item: &DbCocItem,
+        actor: &str,
+        allow_locked_replay: bool,
+    ) -> SqlResult<()> {
+        require_text(&item.id, "Missing custody ID")?;
+        let submitted_hashes = intake(item.intake_hashes_json.as_deref())?;
+        let previous = Self::item_by_id(conn, &item.id)?;
+        if let Some(stored) = &previous {
+            let mut normalized = item.clone();
+            normalized.created_at.clone_from(&stored.created_at);
+            normalized.modified_at.clone_from(&stored.modified_at);
+            if intake(stored.intake_hashes_json.as_deref())? == submitted_hashes {
+                normalized
+                    .intake_hashes_json
+                    .clone_from(&stored.intake_hashes_json);
             }
+            if stored.status == "voided" || (stored.status == "locked" && !allow_locked_replay) {
+                return Err(invalid_custody("Custody item is immutable"));
+            }
+            if &normalized == stored {
+                return Ok(());
+            }
+            if stored.status != "draft" {
+                return Err(invalid_custody("Change locked fields by amendment"));
+            }
+        }
+        if item.status != "draft" || item.locked_by.is_some() || item.locked_at.is_some() {
+            return Err(invalid_custody(
+                "Save a draft before locking the custody record",
+            ));
         }
         conn.execute(
             "INSERT INTO coc_items (
@@ -328,94 +466,71 @@ impl ProjectDatabase {
                 item.status, item.locked_at, item.locked_by,
             ],
         )?;
-        Ok(())
+
+        let after =
+            Self::item_by_id(conn, &item.id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let action = if previous.is_some() {
+            "draft_updated"
+        } else {
+            "created"
+        };
+        self.insert_coc_audit_internal(
+            conn,
+            &item.id,
+            action,
+            actor,
+            &format!("Custody item {} {}", item.coc_number, action),
+            Some(&serde_json::json!({"before":previous,"after":after}).to_string()),
+        )
     }
 
-    /// Get all COC items for a case (excludes voided unless explicitly requested)
-    pub fn get_coc_items(&self, case_number: Option<&str>) -> SqlResult<Vec<DbCocItem>> {
-        let conn = self.conn.lock();
-        let columns = "id, coc_number, evidence_file_id, case_number, evidence_id, description, item_type,
-            case_title, office, owner_name, owner_address, owner_phone, source,
-            other_contact_name, other_contact_relation, other_contact_phone,
-            collection_method, collection_method_other,
-            make, model, serial_number, capacity, condition,
-            acquisition_date, entered_custody_date, submitted_by, collected_date, received_by,
-            received_location, storage_location, storage_class, storage_location_detail,
-            reason_submitted, intake_hashes_json, notes,
-            disposition, disposition_by, returned_to, destruction_date, disposition_date, disposition_notes,
-            created_at, modified_at, status, locked_at, locked_by";
-        let sql = if case_number.is_some() {
-            format!("SELECT {} FROM coc_items WHERE case_number = ?1 AND status != 'voided' ORDER BY coc_number ASC", columns)
-        } else {
-            format!(
-                "SELECT {} FROM coc_items WHERE status != 'voided' ORDER BY coc_number ASC",
-                columns
-            )
-        };
-        let mut stmt = conn.prepare(&sql)?;
-        let params_slice: Vec<Box<dyn rusqlite::types::ToSql>> = if let Some(cn) = case_number {
-            vec![Box::new(cn.to_string())]
-        } else {
-            vec![]
-        };
-        let refs: Vec<&dyn rusqlite::types::ToSql> =
-            params_slice.iter().map(|p| p.as_ref()).collect();
-        let rows = stmt.query_map(refs.as_slice(), |row| {
-            Ok(DbCocItem {
-                id: row.get(0)?,
-                coc_number: row.get(1)?,
-                evidence_file_id: row.get(2)?,
-                case_number: row.get(3)?,
-                evidence_id: row.get(4)?,
-                description: row.get(5)?,
-                item_type: row.get(6)?,
-                case_title: row.get(7)?,
-                office: row.get(8)?,
-                owner_name: row.get(9)?,
-                owner_address: row.get(10)?,
-                owner_phone: row.get(11)?,
-                source: row.get(12)?,
-                other_contact_name: row.get(13)?,
-                other_contact_relation: row.get(14)?,
-                other_contact_phone: row.get(15)?,
-                collection_method: row.get(16)?,
-                collection_method_other: row.get(17)?,
-                make: row.get(18)?,
-                model: row.get(19)?,
-                serial_number: row.get(20)?,
-                capacity: row.get(21)?,
-                condition: row.get(22)?,
-                acquisition_date: row.get(23)?,
-                entered_custody_date: row.get(24)?,
-                submitted_by: row.get(25)?,
-                collected_date: row.get(26)?,
-                received_by: row.get(27)?,
-                received_location: row.get(28)?,
-                storage_location: row.get(29)?,
-                storage_class: row.get(30)?,
-                storage_location_detail: row.get(31)?,
-                reason_submitted: row.get(32)?,
-                intake_hashes_json: row.get(33)?,
-                notes: row.get(34)?,
-                disposition: row.get(35)?,
-                disposition_by: row.get(36)?,
-                returned_to: row.get(37)?,
-                destruction_date: row.get(38)?,
-                disposition_date: row.get(39)?,
-                disposition_notes: row.get(40)?,
-                created_at: row.get(41)?,
-                modified_at: row.get(42)?,
-                status: row.get(43)?,
-                locked_at: row.get(44)?,
-                locked_by: row.get(45)?,
-            })
-        })?;
-        rows.collect()
+    /// All item changes, transfer changes and audit events commit together.
+    pub fn sync_coc_items(
+        &self,
+        snapshots: &[DbCocSnapshot],
+        performed_by: Option<&str>,
+    ) -> SqlResult<()> {
+        let actor = performed_by
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or("Unattributed");
+        let mut lock = self.conn.lock();
+        let tx = lock.transaction()?;
+        let mut ids = HashSet::new();
+        let mut transfer_ids = HashSet::new();
+        // Validate the entire set before deleting any existing transfers, so a
+        // transfer ID cannot migrate between items by ordering a batch.
+        for snapshot in snapshots {
+            if !ids.insert(&snapshot.item.id) {
+                return Err(invalid_custody("Duplicate custody item in save"));
+            }
+            self.write_item(&tx, &snapshot.item, actor, true)?;
+            for tr in &snapshot.transfers {
+                if tr.coc_item_id != snapshot.item.id || !transfer_ids.insert(&tr.id) {
+                    return Err(invalid_custody(
+                        "Duplicate or misattributed custody transfer",
+                    ));
+                }
+                self.write_transfer(&tx, tr, actor)?;
+            }
+        }
+        for snapshot in snapshots {
+            for tr in Self::transfers_for(&tx, Some(&snapshot.item.id))? {
+                if !transfer_ids.contains(&tr.id) {
+                    self.remove_transfer(&tx, &tr, actor)?;
+                }
+            }
+        }
+        tx.commit()
     }
 
-    /// Lock a COC item — makes it immutable (only amendments allowed after this).
-    pub fn lock_coc_item(&self, id: &str, locked_by: &str) -> SqlResult<()> {
-        let conn = self.conn.lock();
+    /// Return the timestamp actually committed, so the wizard can replay it exactly.
+    pub fn lock_coc_item(&self, id: &str, locked_by: &str) -> SqlResult<String> {
+        require_text(locked_by, "Missing examiner on custody lock")?;
+        let mut lock = self.conn.lock();
+        let conn = lock.transaction()?;
+        for transfer in Self::transfers_for(&conn, Some(id))? {
+            validate_transfer_parties(&transfer)?;
+        }
         let now = chrono::Utc::now().to_rfc3339();
         let affected = conn.execute(
             "UPDATE coc_items SET status = 'locked', locked_at = ?1, locked_by = ?2, modified_at = ?1
@@ -433,7 +548,8 @@ impl ProjectDatabase {
             &format!("COC item locked by {}", locked_by),
             None,
         )?;
-        Ok(())
+        conn.commit()?;
+        Ok(now)
     }
 
     /// Amend a specific field on a locked COC item. Requires initials and date.
@@ -447,14 +563,16 @@ impl ProjectDatabase {
         amended_by_initials: &str,
         reason: Option<&str>,
     ) -> SqlResult<DbCocAmendment> {
-        let conn = self.conn.lock();
+        require_text(amended_by_initials, "Missing amendment initials")?;
+        let mut lock = self.conn.lock();
+        let conn = lock.transaction()?;
         // Verify item exists and is locked
         let status: String = conn.query_row(
             "SELECT status FROM coc_items WHERE id = ?1",
             params![coc_item_id],
             |row| row.get(0),
         )?;
-        if status == "voided" {
+        if status != "locked" {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
 
@@ -511,6 +629,17 @@ impl ProjectDatabase {
             )));
         }
 
+        let stored: Option<String> = conn.query_row(
+            &format!("SELECT {field_name} FROM coc_items WHERE id=?1"),
+            [coc_item_id],
+            |row| row.get(0),
+        )?;
+        if stored.as_deref().unwrap_or_default() != old_value {
+            return Err(invalid_custody("Stale amendment. Reload the custody item"));
+        }
+        if field_name == "intake_hashes_json" {
+            intake(Some(new_value))?;
+        }
         // Insert amendment record
         conn.execute(
             "INSERT INTO coc_amendments (id, coc_item_id, field_name, old_value, new_value, amended_by_initials, amended_at, reason)
@@ -532,7 +661,8 @@ impl ProjectDatabase {
         // Audit
         let details = serde_json::json!({
             "field": field_name,
-            "old_value": old_value,
+            "old_value": stored,
+            "amendmentId":amendment_id,
             "new_value": new_value,
             "reason": reason,
         });
@@ -545,6 +675,7 @@ impl ProjectDatabase {
             Some(&details.to_string()),
         )?;
 
+        conn.commit()?;
         Ok(DbCocAmendment {
             id: amendment_id,
             coc_item_id: coc_item_id.to_string(),
@@ -560,12 +691,16 @@ impl ProjectDatabase {
     /// Soft-delete (void) a COC item — sets status to 'voided'.
     /// The record remains in the database for audit purposes.
     pub fn delete_coc_item(&self, id: &str, voided_by: &str, reason: &str) -> SqlResult<()> {
-        let conn = self.conn.lock();
+        require_text(voided_by, "Missing examiner on void")?;
+        let mut lock = self.conn.lock();
+        let conn = lock.transaction()?;
         let now = chrono::Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE coc_items SET status = 'voided', modified_at = ?1 WHERE id = ?2",
+        if conn.execute(
+            "UPDATE coc_items SET status = 'voided', modified_at = ?1 WHERE id = ?2 AND status!='voided'",
             params![now, id],
-        )?;
+        )? != 1 {
+            return Err(invalid_custody("Missing or already voided custody item"));
+        }
         let details = serde_json::json!({ "reason": reason });
         self.insert_coc_audit_internal(
             &conn,
@@ -575,7 +710,7 @@ impl ProjectDatabase {
             &format!("COC item voided by {} — {}", voided_by, reason),
             Some(&details.to_string()),
         )?;
-        Ok(())
+        conn.commit()
     }
 
     /// Get amendments for a COC item
@@ -583,7 +718,7 @@ impl ProjectDatabase {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id, coc_item_id, field_name, old_value, new_value, amended_by_initials, amended_at, reason
-             FROM coc_amendments WHERE coc_item_id = ?1 ORDER BY amended_at ASC",
+             FROM coc_amendments WHERE coc_item_id = ?1 ORDER BY rowid",
         )?;
         let rows = stmt.query_map(params![coc_item_id], |row| {
             Ok(DbCocAmendment {
@@ -597,18 +732,20 @@ impl ProjectDatabase {
                 reason: row.get(7)?,
             })
         })?;
-        rows.collect()
+        let mut amendments = rows.collect::<SqlResult<Vec<_>>>()?;
+        amendments.sort_by_cached_key(|entry| EventTime::parse(&entry.amended_at));
+        Ok(amendments)
     }
 
-    /// Get audit log entries for a COC item (or all items if None)
+    /// Get audit log entries for a COC item (or all items if None).
     pub fn get_coc_audit_log(&self, coc_item_id: Option<&str>) -> SqlResult<Vec<DbCocAuditEntry>> {
         let conn = self.conn.lock();
-        if let Some(item_id) = coc_item_id {
-            let mut stmt = conn.prepare(
-                "SELECT id, coc_item_id, action, performed_by, performed_at, summary, details_json
-                 FROM coc_audit_log WHERE coc_item_id = ?1 ORDER BY performed_at ASC",
-            )?;
-            let rows = stmt.query_map(params![item_id], |row| {
+        let mut stmt = conn.prepare(
+            "SELECT id, coc_item_id, action, performed_by, performed_at, summary, details_json
+             FROM coc_audit_log WHERE (?1 IS NULL OR coc_item_id=?1) ORDER BY rowid",
+        )?;
+        let mut entries = stmt
+            .query_map([coc_item_id], |row| {
                 Ok(DbCocAuditEntry {
                     id: row.get(0)?,
                     coc_item_id: row.get(1)?,
@@ -618,26 +755,10 @@ impl ProjectDatabase {
                     summary: row.get(5)?,
                     details_json: row.get(6)?,
                 })
-            })?;
-            rows.collect()
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, coc_item_id, action, performed_by, performed_at, summary, details_json
-                 FROM coc_audit_log ORDER BY performed_at ASC",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok(DbCocAuditEntry {
-                    id: row.get(0)?,
-                    coc_item_id: row.get(1)?,
-                    action: row.get(2)?,
-                    performed_by: row.get(3)?,
-                    performed_at: row.get(4)?,
-                    summary: row.get(5)?,
-                    details_json: row.get(6)?,
-                })
-            })?;
-            rows.collect()
-        }
+            })?
+            .collect::<SqlResult<Vec<_>>>()?;
+        entries.sort_by_cached_key(|entry| EventTime::parse(&entry.performed_at));
+        Ok(entries)
     }
 
     /// Insert a COC audit log entry (internal helper — uses existing connection lock)
@@ -650,6 +771,15 @@ impl ProjectDatabase {
         summary: &str,
         details_json: Option<&str>,
     ) -> SqlResult<()> {
+        // Never commit a generated audit event that cannot be read back.
+        if summary.chars().nth(MAX_COC_AUDIT_CHARS).is_some()
+            || details_json
+                .is_some_and(|details| details.chars().nth(MAX_COC_AUDIT_CHARS).is_some())
+        {
+            return Err(invalid_custody(
+                "Complete audit details exceed the custody history limit",
+            ));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
@@ -660,8 +790,55 @@ impl ProjectDatabase {
         Ok(())
     }
 
+    /// Record each affected parent inside the existing legacy path repair transaction.
+    pub(crate) fn audit_coc_path_repair(
+        &self,
+        conn: &Connection,
+        old: &str,
+        new: &str,
+    ) -> SqlResult<()> {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM coc_items WHERE evidence_file_id=?1 AND evidence_file_id<>?2",
+        )?;
+        let ids = stmt.query_map(params![old, new], |row| row.get::<_, String>(0))?;
+        let details =
+            serde_json::json!({"oldEvidenceFileId": old, "newEvidenceFileId": new}).to_string();
+        for id in ids {
+            self.insert_coc_audit_internal(
+                conn,
+                &id?,
+                "evidence_link_repaired",
+                "CORE",
+                "Resolved legacy project evidence path",
+                Some(&details),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Insert a COC audit log entry (public — acquires its own lock)
     pub fn insert_coc_audit_entry(&self, entry: &DbCocAuditEntry) -> SqlResult<()> {
+        require_text(&entry.id, "Missing audit ID")?;
+        require_text(&entry.performed_by, "Missing audit actor")?;
+        require_text(&entry.performed_at, "Missing audit time")?;
+        require_text(&entry.action, "Missing audit action")?;
+        if matches!(
+            entry.action.trim().to_ascii_lowercase().as_str(),
+            "created"
+                | "draft_updated"
+                | "locked"
+                | "amended"
+                | "voided"
+                | "transfer_added"
+                | "transfer_updated"
+                | "transfer_removed"
+                | "evidence_link_repaired"
+                | "imported"
+        ) {
+            return Err(invalid_custody(
+                "Custody changes generate their own audit events",
+            ));
+        }
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO coc_audit_log (id, coc_item_id, action, performed_by, performed_at, summary, details_json)
@@ -678,9 +855,101 @@ impl ProjectDatabase {
     // COC Transfer Operations
     // ========================================================================
 
-    /// Upsert a COC transfer record (also inserts audit log entry)
+    const TRANSFER_COLUMNS: &'static str =
+        "id,coc_item_id,timestamp,released_by,received_by,purpose,location,
+           storage_location,storage_class,storage_location_detail,storage_date,method,notes";
+
+    fn read_transfer(row: &rusqlite::Row<'_>) -> SqlResult<DbCocTransfer> {
+        Ok(DbCocTransfer {
+            id: row.get(0)?,
+            coc_item_id: row.get(1)?,
+            timestamp: row.get(2)?,
+            released_by: row.get(3)?,
+            received_by: row.get(4)?,
+            purpose: row.get(5)?,
+            location: row.get(6)?,
+            storage_location: row.get(7)?,
+            storage_class: row.get(8)?,
+            storage_location_detail: row.get(9)?,
+            storage_date: row.get(10)?,
+            method: row.get(11)?,
+            notes: row.get(12)?,
+        })
+    }
+
+    fn transfer_by_id(conn: &Connection, id: &str) -> SqlResult<Option<DbCocTransfer>> {
+        conn.query_row(
+            &format!(
+                "SELECT {} FROM coc_transfers WHERE id=?1",
+                Self::TRANSFER_COLUMNS
+            ),
+            [id],
+            Self::read_transfer,
+        )
+        .optional()
+    }
+
+    fn transfers_for(conn: &Connection, id: Option<&str>) -> SqlResult<Vec<DbCocTransfer>> {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM coc_transfers WHERE (?1 IS NULL OR coc_item_id=?1) ORDER BY rowid",
+            Self::TRANSFER_COLUMNS
+        ))?;
+        let mut transfers = stmt
+            .query_map([id], Self::read_transfer)?
+            .collect::<SqlResult<Vec<_>>>()?;
+        // Keep the recorded timestamp exactly. Explicit offsets sort by instant,
+        // while unzoned wall times remain in a separate, unconverted group.
+        transfers.sort_by_cached_key(|tr| EventTime::parse(&tr.timestamp));
+        Ok(transfers)
+    }
+
+    pub fn get_coc_transfers(&self, coc_item_id: &str) -> SqlResult<Vec<DbCocTransfer>> {
+        Self::transfers_for(&self.conn.lock(), Some(coc_item_id))
+    }
+
+    pub fn get_all_coc_transfers(&self) -> SqlResult<Vec<DbCocTransfer>> {
+        Self::transfers_for(&self.conn.lock(), None)
+    }
+
     pub fn upsert_coc_transfer(&self, transfer: &DbCocTransfer) -> SqlResult<()> {
-        let conn = self.conn.lock();
+        let mut lock = self.conn.lock();
+        let tx = lock.transaction()?;
+        self.write_transfer(&tx, transfer, "Unattributed")?;
+        tx.commit()
+    }
+
+    fn write_transfer(
+        &self,
+        conn: &Connection,
+        transfer: &DbCocTransfer,
+        actor: &str,
+    ) -> SqlResult<()> {
+        require_text(&transfer.id, "Missing transfer ID")?;
+        let status: String = conn.query_row(
+            "SELECT status FROM coc_items WHERE id=?1",
+            [&transfer.coc_item_id],
+            |r| r.get(0),
+        )?;
+        if !matches!(status.as_str(), "draft" | "locked") {
+            return Err(invalid_custody("Cannot transfer a voided item"));
+        }
+        let previous = Self::transfer_by_id(conn, &transfer.id)?;
+        if let Some(prior) = &previous {
+            if prior.coc_item_id != transfer.coc_item_id {
+                return Err(invalid_custody(
+                    "Transfer ID belongs to another custody item",
+                ));
+            }
+            if prior == transfer {
+                return Ok(());
+            }
+            if status != "draft" {
+                return Err(invalid_custody("Cannot edit a locked transfer"));
+            }
+        }
+        if status == "locked" {
+            validate_transfer_parties(transfer)?;
+        }
         conn.execute(
             "INSERT INTO coc_transfers (
                 id, coc_item_id, timestamp, released_by, received_by, purpose, location,
@@ -702,80 +971,55 @@ impl ProjectDatabase {
                 transfer.notes,
             ],
         )?;
+
+        let action = if previous.is_some() {
+            "transfer_updated"
+        } else {
+            "transfer_added"
+        };
         self.insert_coc_audit_internal(
-            &conn,
+            conn,
             &transfer.coc_item_id,
-            "transfer_added",
-            &transfer.released_by,
+            action,
+            actor,
             &format!(
-                "Transfer: {} → {} ({})",
+                "Transfer {} to {} ({})",
                 transfer.released_by, transfer.received_by, transfer.purpose
             ),
-            None,
-        )?;
-        Ok(())
+            Some(&serde_json::json!({"before":previous,"after":transfer}).to_string()),
+        )
     }
 
-    /// Get all transfers for a COC item
-    pub fn get_coc_transfers(&self, coc_item_id: &str) -> SqlResult<Vec<DbCocTransfer>> {
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
-            "SELECT id, coc_item_id, timestamp, released_by, received_by, purpose, location,
-                    storage_location, storage_class, storage_location_detail, storage_date, method, notes
-             FROM coc_transfers WHERE coc_item_id = ?1 ORDER BY timestamp ASC",
-        )?;
-        let rows = stmt.query_map(params![coc_item_id], |row| {
-            Ok(DbCocTransfer {
-                id: row.get(0)?,
-                coc_item_id: row.get(1)?,
-                timestamp: row.get(2)?,
-                released_by: row.get(3)?,
-                received_by: row.get(4)?,
-                purpose: row.get(5)?,
-                location: row.get(6)?,
-                storage_location: row.get(7)?,
-                storage_class: row.get(8)?,
-                storage_location_detail: row.get(9)?,
-                storage_date: row.get(10)?,
-                method: row.get(11)?,
-                notes: row.get(12)?,
-            })
-        })?;
-        rows.collect()
+    fn remove_transfer(
+        &self,
+        conn: &Connection,
+        transfer: &DbCocTransfer,
+        actor: &str,
+    ) -> SqlResult<()> {
+        if conn.execute(
+            "DELETE FROM coc_transfers WHERE id=?1 AND coc_item_id IN
+             (SELECT id FROM coc_items WHERE status='draft')",
+            [&transfer.id],
+        )? != 1
+        {
+            return Err(invalid_custody("Cannot delete a locked or voided transfer"));
+        }
+        self.insert_coc_audit_internal(
+            conn,
+            &transfer.coc_item_id,
+            "transfer_removed",
+            actor,
+            "Removed draft transfer",
+            Some(&serde_json::json!({"before":transfer}).to_string()),
+        )
     }
 
-    /// Get all transfers across all COC items
-    pub fn get_all_coc_transfers(&self) -> SqlResult<Vec<DbCocTransfer>> {
-        let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
-            "SELECT id, coc_item_id, timestamp, released_by, received_by, purpose, location,
-                    storage_location, storage_class, storage_location_detail, storage_date, method, notes
-             FROM coc_transfers ORDER BY timestamp ASC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(DbCocTransfer {
-                id: row.get(0)?,
-                coc_item_id: row.get(1)?,
-                timestamp: row.get(2)?,
-                released_by: row.get(3)?,
-                received_by: row.get(4)?,
-                purpose: row.get(5)?,
-                location: row.get(6)?,
-                storage_location: row.get(7)?,
-                storage_class: row.get(8)?,
-                storage_location_detail: row.get(9)?,
-                storage_date: row.get(10)?,
-                method: row.get(11)?,
-                notes: row.get(12)?,
-            })
-        })?;
-        rows.collect()
-    }
-
-    /// Delete a COC transfer
     pub fn delete_coc_transfer(&self, id: &str) -> SqlResult<()> {
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM coc_transfers WHERE id = ?1", params![id])?;
-        Ok(())
+        let mut lock = self.conn.lock();
+        let tx = lock.transaction()?;
+        let transfer =
+            Self::transfer_by_id(&tx, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        self.remove_transfer(&tx, &transfer, "Unattributed")?;
+        tx.commit()
     }
 }

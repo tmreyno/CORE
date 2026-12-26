@@ -256,9 +256,9 @@ describe("dbToCocItem", () => {
     expect(item.intake_hashes).toEqual([]);
   });
 
-  it("defaults item_type to HardDrive", () => {
+  it("does not infer the physical medium for an unspecified draft", () => {
     const item = dbToCocItem(makeDbCocItem({ itemType: "" }));
-    expect(item.item_type).toBe("HardDrive");
+    expect(item.item_type).toBe("Other");
   });
 
   it("restores structured storage fields", () => {
@@ -657,5 +657,27 @@ describe("dbToCollectedItem", () => {
     });
     expect(item.packaging_type).toBe("tamper_evident_bag");
     expect(item.packaging_detail).toBe("Evidence bag #123");
+  });
+});
+
+describe("custody immutability across reopen", () => {
+  it("retains lock, evidence linkage, original timestamps and unstructured legacy storage", () => {
+    const row = makeDbCocItem({
+      status: "locked", lockedAt: "2024-01-02T15:00:00Z", lockedBy: "AA",
+      createdAt: "2024-01-01T15:00:00Z", modifiedAt: "2024-01-02T15:00:00Z",
+      evidenceFileId: "db-file-7", storageClass: undefined, storageLocationDetail: undefined,
+      storageLocation: "unmapped text",
+    });
+    expect(cocItemToDb(dbToCocItem(row))).toMatchObject(row);
+    const tx = makeDbCocTransfer({
+      storageClass: undefined, storageLocationDetail: undefined, storageLocation: "unmapped text",
+    });
+    expect(cocTransferToDb(dbToCocTransfer(tx), tx.cocItemId)).toMatchObject(tx);
+    const structured = makeDbCocTransfer({ storageLocation: undefined });
+    expect(cocTransferToDb(dbToCocTransfer(structured), structured.cocItemId)).toMatchObject(structured);
+  });
+
+  it("rejects corrupt custody status rather than reopening it as editable", () => {
+    expect(() => dbToCocItem(makeDbCocItem({ status: "invalid" }))).toThrow(/status/);
   });
 });

@@ -10,6 +10,28 @@ use super::database::ProjectDatabase;
 use super::types::*;
 use rusqlite::{params, Result as SqlResult};
 
+/// Preserve recorded timestamps. Compare explicit offsets by instant, without
+/// assigning a timezone to legacy or local wall times.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum EventTime {
+    Instant(chrono::DateTime<chrono::FixedOffset>),
+    Local(String),
+}
+
+impl EventTime {
+    pub(super) fn parse(value: &str) -> Self {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .map(Self::Instant)
+            .unwrap_or_else(|_| Self::Local(value.to_owned()))
+    }
+
+    fn within(&self, since: Option<&Self>, until: Option<&Self>) -> bool {
+        let same_kind = |x: &Self| std::mem::discriminant(self) == std::mem::discriminant(x);
+        since.is_none_or(|start| same_kind(start) && self >= start)
+            && until.is_none_or(|end| same_kind(end) && self <= end)
+    }
+}
+
 impl ProjectDatabase {
     // ========================================================================
     // Activity Log Operations
@@ -17,6 +39,12 @@ impl ProjectDatabase {
 
     /// Insert a new activity log entry
     pub fn insert_activity(&self, entry: &DbActivityEntry) -> SqlResult<()> {
+        // Receipt pins are generated only by an atomic acquisition update.
+        if entry.action == "acquisition_manifest" {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Reserved acquisition activity".into(),
+            ));
+        }
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO activity_log (id, timestamp, user, category, action, description, file_path, details)
@@ -37,64 +65,63 @@ impl ProjectDatabase {
 
     /// Query activity log with filters
     pub fn query_activities(&self, query: &ActivityQuery) -> SqlResult<Vec<DbActivityEntry>> {
-        let conn = self.conn.lock();
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let since = query.since.as_deref().map(EventTime::parse);
+        let until = query.until.as_deref().map(EventTime::parse);
 
-        let mut sql = String::from(
+        // Order only keys, keeping large details out of memory until paginated.
+        // SQLite date functions lose sub-millisecond precision. Both reads use
+        // the same snapshot, including when an external writer is active.
+        let mut stmt = tx.prepare(
+            "SELECT rowid, timestamp FROM activity_log
+             WHERE (?1 IS NULL OR category=?1) AND (?2 IS NULL OR user=?2)
+               AND (?3 IS NULL OR file_path=?3)
+               AND (?4 IS NULL OR instr(lower(description),lower(?4))>0)",
+        )?;
+        let mut rows = stmt.query(params![
+            query.category,
+            query.user,
+            query.file_path,
+            query.search
+        ])?;
+        let mut keys = Vec::new();
+        while let Some(row) = rows.next()? {
+            let time = EventTime::parse(&row.get::<_, String>(1)?);
+            if time.within(since.as_ref(), until.as_ref()) {
+                keys.push((time, row.get::<_, i64>(0)?));
+            }
+        }
+        keys.sort_unstable_by(|(a, left), (b, right)| match (a, b) {
+            (EventTime::Instant(_), EventTime::Local(_)) => std::cmp::Ordering::Less,
+            (EventTime::Local(_), EventTime::Instant(_)) => std::cmp::Ordering::Greater,
+            _ => b.cmp(a).then_with(|| right.cmp(left)),
+        });
+
+        let mut select = tx.prepare(
             "SELECT id, timestamp, user, category, action, description, file_path, details
-             FROM activity_log WHERE 1=1",
-        );
-        let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-
-        if let Some(ref cat) = query.category {
-            param_values.push(Box::new(cat.clone()));
-            sql.push_str(&format!(" AND category = ?{}", param_values.len()));
-        }
-        if let Some(ref user) = query.user {
-            param_values.push(Box::new(user.clone()));
-            sql.push_str(&format!(" AND user = ?{}", param_values.len()));
-        }
-        if let Some(ref since) = query.since {
-            param_values.push(Box::new(since.clone()));
-            sql.push_str(&format!(" AND timestamp >= ?{}", param_values.len()));
-        }
-        if let Some(ref until) = query.until {
-            param_values.push(Box::new(until.clone()));
-            sql.push_str(&format!(" AND timestamp <= ?{}", param_values.len()));
-        }
-        if let Some(ref search) = query.search {
-            param_values.push(Box::new(format!("%{}%", search)));
-            sql.push_str(&format!(" AND description LIKE ?{}", param_values.len()));
-        }
-
-        sql.push_str(" ORDER BY timestamp DESC");
-
-        if let Some(limit) = query.limit {
-            param_values.push(Box::new(limit));
-            sql.push_str(&format!(" LIMIT ?{}", param_values.len()));
-        }
-        if let Some(offset) = query.offset {
-            param_values.push(Box::new(offset));
-            sql.push_str(&format!(" OFFSET ?{}", param_values.len()));
-        }
-
-        let params_refs: Vec<&dyn rusqlite::types::ToSql> =
-            param_values.iter().map(|p| p.as_ref()).collect();
-
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_refs.as_slice(), |row| {
-            Ok(DbActivityEntry {
-                id: row.get(0)?,
-                timestamp: row.get(1)?,
-                user: row.get(2)?,
-                category: row.get(3)?,
-                action: row.get(4)?,
-                description: row.get(5)?,
-                file_path: row.get(6)?,
-                details: row.get(7)?,
+             FROM activity_log WHERE rowid=?1",
+        )?;
+        let offset = query.offset.unwrap_or_default().max(0) as usize;
+        let limit = query.limit.unwrap_or(i64::MAX).max(0) as usize;
+        keys.into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(_, id)| {
+                select.query_row([id], |row| {
+                    Ok(DbActivityEntry {
+                        id: row.get(0)?,
+                        timestamp: row.get(1)?,
+                        user: row.get(2)?,
+                        category: row.get(3)?,
+                        action: row.get(4)?,
+                        description: row.get(5)?,
+                        file_path: row.get(6)?,
+                        details: row.get(7)?,
+                    })
+                })
             })
-        })?;
-
-        rows.collect()
+            .collect()
     }
 
     /// Get total activity count (for pagination)

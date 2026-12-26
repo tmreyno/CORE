@@ -80,8 +80,8 @@ export function RunningJobs(props: {
                     <IndexControls index={props.index} />
                   </Show>
                   <p class="text-txt-muted">
-                    Pause takes effect between entries. Stopping leaves partial
-                    results until you retry.
+                    Pause takes effect between entries. If you stop, check
+                    coverage before relying on results.
                   </p>
                 </Show>
               </section>

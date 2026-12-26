@@ -39,6 +39,7 @@ export interface AmendmentModalProps {
   reason: string;
   onReasonChange: (value: string) => void;
   onApply: () => void;
+  error?: string;
   onClose: () => void;
 }
 
@@ -101,6 +102,7 @@ export function AmendmentModal(props: AmendmentModalProps) {
                 />
               </div>
             </div>
+            <Show when={props.error}><p role="alert" class="px-4 text-error text-xs">{props.error}</p></Show>
             <div class="modal-footer justify-end">
               <button
                 class="btn btn-secondary"
@@ -110,7 +112,7 @@ export function AmendmentModal(props: AmendmentModalProps) {
               </button>
               <button
                 class="btn btn-primary"
-                disabled={!props.initials.trim()}
+                disabled={!props.initials.trim() || !props.reason.trim() || props.newValue === info().oldValue}
                 onClick={props.onApply}
               >
                 <HiOutlinePencilSquare class="w-4 h-4" />
@@ -131,6 +133,7 @@ export interface LockConfirmationModalProps {
   initials: string;
   onInitialsChange: (value: string) => void;
   onConfirm: () => void;
+  error?: string;
   onClose: () => void;
 }
 
@@ -160,6 +163,7 @@ export function LockConfirmationModal(props: LockConfirmationModalProps) {
               />
             </div>
           </div>
+          <Show when={props.error}><p role="alert" class="px-4 text-error text-xs">{props.error}</p></Show>
           <div class="modal-footer justify-end">
             <button
               class="btn btn-secondary"
@@ -191,6 +195,7 @@ export interface VoidConfirmationModalProps {
   reason: string;
   onReasonChange: (value: string) => void;
   onConfirm: () => void;
+  error?: string;
   onClose: () => void;
 }
 
@@ -229,6 +234,7 @@ export function VoidConfirmationModal(props: VoidConfirmationModalProps) {
               />
             </div>
           </div>
+          <Show when={props.error}><p role="alert" class="px-4 text-error text-xs">{props.error}</p></Show>
           <div class="modal-footer justify-end">
             <button
               class="btn btn-secondary"

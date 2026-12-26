@@ -72,7 +72,7 @@ fn checksums(buf: &mut [u8]) {
 // Write a minimal event with inline BinXML names, a high record number, and
 // distinct creation and write times. No external or case data is needed.
 const ID: u64 = 9_007_199_254_740_993;
-fn fixture() -> Vec<u8> {
+pub(crate) fn fixture() -> Vec<u8> {
     let mut b = vec![0; HEADER];
     b[..8].copy_from_slice(b"ElfFile\0");
     b[24..32].copy_from_slice(&(ID + 1).to_le_bytes());
@@ -127,6 +127,15 @@ fn inspect(b: &[u8]) -> Result<Metadata, String> {
         |off, n| Ok(b[off as usize..off as usize + n].to_vec()),
         |_| {},
     )
+}
+
+#[test]
+fn refuses_to_round_inline_timecreated_into_a_false_tie() {
+    assert!(created_time("2024-11-03T01:30:00.1234567001-08:00", 4608).is_err());
+    assert_eq!(
+        created_time("2024-11-03T01:30:00.1234567000-08:00", 4608).unwrap(),
+        created_time("2024-11-03T09:30:00.1234567Z", 4608).unwrap()
+    );
 }
 
 #[test]

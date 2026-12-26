@@ -17,7 +17,7 @@
 
 import { createSignal, For, Show } from "solid-js";
 import { HiOutlineCircleStack } from "../../../../icons";
-import type { EvidenceType } from "../../../types";
+import type { EvidenceAnnotation } from "../../hooks/useEvidenceState";
 import { useWizard } from "../../WizardContext";
 import { EvidenceCard } from "./EvidenceCard";
 import { ChainOfCustodySection } from "./ChainOfCustodySection";
@@ -26,9 +26,6 @@ export function EvidenceStep() {
   const ctx = useWizard();
 
   const [expandedCards, setExpandedCards] = createSignal<Set<string>>(new Set());
-  const [evidenceNotes, setEvidenceNotes] = createSignal<Map<string, string>>(new Map());
-  const [evidenceTypes, setEvidenceTypes] = createSignal<Map<string, EvidenceType>>(new Map());
-
   const toggleExpanded = (path: string, e?: MouseEvent) => {
     e?.stopPropagation();
     setExpandedCards((prev) => {
@@ -39,21 +36,8 @@ export function EvidenceStep() {
     });
   };
 
-  const setNoteForEvidence = (path: string, note: string) => {
-    setEvidenceNotes((prev) => {
-      const next = new Map(prev);
-      if (note) next.set(path, note);
-      else next.delete(path);
-      return next;
-    });
-  };
-
-  const setTypeForEvidence = (path: string, type: EvidenceType) => {
-    setEvidenceTypes((prev) => {
-      const next = new Map(prev);
-      next.set(path, type);
-      return next;
-    });
+  const annotate = (path: string, patch: EvidenceAnnotation) => {
+    ctx.setEvidenceAnnotations(previous => new Map(previous).set(path, { ...previous.get(path), ...patch }));
   };
 
   return (
@@ -101,10 +85,10 @@ export function EvidenceStep() {
               group={group}
               isExpanded={expandedCards().has(group.primaryFile.path)}
               onToggleExpand={(e) => toggleExpanded(group.primaryFile.path, e)}
-              notes={evidenceNotes().get(group.primaryFile.path) || ""}
-              onNotesChange={(n) => setNoteForEvidence(group.primaryFile.path, n)}
-              evidenceType={evidenceTypes().get(group.primaryFile.path)}
-              onTypeChange={(t) => setTypeForEvidence(group.primaryFile.path, t)}
+              notes={ctx.evidenceAnnotations().get(group.primaryFile.path)?.notes || ""}
+              onNotesChange={notes => annotate(group.primaryFile.path, { notes })}
+              evidenceType={ctx.evidenceAnnotations().get(group.primaryFile.path)?.type}
+              onTypeChange={type => annotate(group.primaryFile.path, { type })}
             />
           )}
         </For>

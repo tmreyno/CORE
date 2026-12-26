@@ -33,6 +33,17 @@ const makeProject = (overrides: Partial<FFXProject> = {}): FFXProject =>
     ...overrides,
   }) as unknown as FFXProject;
 
+const withTimes = (...times: string[]) => makeProject({
+  activity_log: times.map((timestamp, i) => ({
+    id: String(i),
+    category: "file",
+    timestamp,
+    user: "examiner",
+    action: "file_opened",
+    description: String(i),
+  })),
+});
+
 // ---------------------------------------------------------------------------
 // buildFullTimeline
 // ---------------------------------------------------------------------------
@@ -231,6 +242,33 @@ describe("buildFullTimeline", () => {
     const result = buildFullTimeline(makeProject(), "Special Agent");
     expect(result.metadata.exported_by).toBe("Special Agent");
   });
+
+  it("orders exact fractions across a DST fold, retaining equally timed records and their raw offsets", () => {
+    const times = [
+      "2025-11-02T01:01:00.100000101-05:00",
+      "2025-11-02T06:01:00.10000010Z",
+      "2025-11-02T01:59:59.999999999-04:00",
+      "2025-11-02T11:46:00.1000001+05:45",
+      "2025-11-02T06:01:00.1000000Z",
+    ];
+    const result = buildFullTimeline(withTimes(...times));
+    expect(result.events.map(e => e.description)).toEqual(["2", "4", "1", "3", "0"]);
+    expect(result.metadata.date_range).toEqual([times[2], times[0]]);
+    expect(JSON.parse(timelineToJson(result)).events).toEqual(result.events);
+    expect(timelineToCsv(result)).toContain(times[0]);
+  });
+
+  it("preserves unresolved rows after valid events without assigning them an instant", () => {
+    const invalid = ["bad", "2025-02-29T00:00:00Z", "2024-11-03T01:30:00",
+      "2025-01-01T24:00:00Z", "2025-01-01T02:00:00+24:00", "2025-01-01T02:00:00+01:60"];
+    const later = "2024-02-29T00:00:00Z";
+    const earlier = "1969-12-31T23:59:59.999999999Z";
+    const result = buildFullTimeline(withTimes(later, ...invalid, earlier));
+    expect(result.events.map(e => e.timestamp)).toEqual([earlier, later, ...invalid]);
+    expect(result.metadata.invalid_timestamps).toBe(invalid.length);
+    expect(result.metadata.date_range).toEqual([earlier, later]);
+    expect(buildFullTimeline(withTimes(...invalid)).metadata.date_range).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -238,6 +276,13 @@ describe("buildFullTimeline", () => {
 // ---------------------------------------------------------------------------
 
 describe("timelineToCsv", () => {
+  it("quotes invalid timestamps and bare carriage returns without introducing extra records", () => {
+    const timeline = buildFullTimeline(withTimes('unknown,"zone"\r'));
+    timeline.events[0].description = "open\rfile";
+    expect(timelineToCsv(timeline).split("\n")[1])
+      .toBe('"unknown,""zone""\r",activity,file_opened,"open\rfile",examiner,,');
+  });
+
   it("produces valid CSV with header", () => {
     const timeline: FullTimelineExport = {
       metadata: {

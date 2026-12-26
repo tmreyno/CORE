@@ -13,6 +13,9 @@ CORE-FFX provides the following major subsystems. Each is fully implemented and 
 | **Evidence Containers** | Read-only browsing of AD1, E01/Ex01, L01, UFED, raw/DD, and 15+ archive formats | [Container ARCHITECTURE](../src-tauri/src/containers/ARCHITECTURE.md), [AD1 Structure](AD1_FILE_STRUCTURE_COMPLETE.md) |
 | **Full-Text Search** | Tantivy 0.22 engine indexes filenames, paths, and file content across all containers | [SEARCH_ARCHITECTURE.md](SEARCH_ARCHITECTURE.md) |
 | **Hash Verification** | Storage-aware parallel hashing with per-drive concurrency, 3-arm container routing, LRU cache | [HASH_VERIFICATION_MODEL.md](HASH_VERIFICATION_MODEL.md) |
+| **Evidence reporting** | Report attribution, source-bound verification and chain-of-custody records | [EVIDENCE_REPORTING.md](EVIDENCE_REPORTING.md) |
+| **NTFS evidence recovery** | Inactive records, deleted streams, file slack, directory remnants and unallocated search with PNG carving | [EVIDENCE_RECOVERY.md](EVIDENCE_RECOVERY.md) |
+| **Evidence timeline** | Read-only E01 reconstruction, event correlation and CSV or JSON export from a separate index | [EVIDENCE_TIMELINE.md](EVIDENCE_TIMELINE.md) |
 | **Case Data Model** | Dual-file architecture (.cffx + .ffxdb), 35+ SQLite tables, COC immutability, FTS5 | [CASE_DATA_MODEL.md](CASE_DATA_MODEL.md) |
 | **Evidence Collection** | Schema-driven forms (JSON templates), auto-enrichment from container metadata | [FORM_TEMPLATE_SYSTEM.md](FORM_TEMPLATE_SYSTEM.md) |
 | **File Viewers** | PDF, Office, email, spreadsheet, plist, binary, hex, registry, database, image (EXIF) | [Viewer README](../src-tauri/src/viewer/README.md) |

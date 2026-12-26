@@ -137,7 +137,7 @@ impl MarkdownGenerator {
         }
 
         // Chain of custody
-        if !report.chain_of_custody.is_empty() {
+        if super::details::has_custody(report) {
             md.push_str(&self.render_chain_of_custody(report));
         }
 
@@ -242,7 +242,7 @@ impl MarkdownGenerator {
         if report.evidence_collection.is_some() {
             toc.push_str("- [Evidence Collection](#evidence-collection)\n");
         }
-        if !report.chain_of_custody.is_empty() {
+        if super::details::has_custody(report) {
             toc.push_str("- [Chain of Custody](#chain-of-custody)\n");
         }
         if !report.findings.is_empty() {
@@ -340,116 +340,36 @@ impl MarkdownGenerator {
         md
     }
 
+    fn render_records(&self, heading: &str, records: Vec<super::details::Fact>) -> String {
+        let mut md = format!("## {heading}\n\n");
+        if self.gfm_tables {
+            md.push_str("| Record | Details |\n| --- | --- |\n");
+        }
+        for fact in records {
+            let title = Self::escape_md_table_cell(&fact.title);
+            if self.gfm_tables {
+                let details = Self::escape_md_table_cell(&fact.lines.join("\n"));
+                md.push_str(&format!("| {title} | {details} |\n"));
+            } else {
+                md.push_str(&format!("### {title}\n\n"));
+                for line in fact.lines {
+                    md.push_str(&format!("- {}\n", Self::escape_md_table_cell(&line)));
+                }
+                md.push('\n');
+            }
+        }
+        md.push('\n');
+        md
+    }
+
     /// Render evidence section
     fn render_evidence_section(&self, report: &ForensicReport) -> String {
-        let mut md = String::from("## Evidence Examined\n\n");
-
-        for item in &report.evidence_items {
-            md.push_str(&format!(
-                "### {} - {}\n\n",
-                Self::escape_md(&item.evidence_id),
-                Self::escape_md(&item.description)
-            ));
-
-            md.push_str(&format!("- **Type:** {}\n", item.evidence_type.as_str()));
-
-            if let Some(ref make) = item.make {
-                md.push_str(&format!("- **Make:** {}\n", Self::escape_md(make)));
-            }
-            if let Some(ref model) = item.model {
-                md.push_str(&format!("- **Model:** {}\n", Self::escape_md(model)));
-            }
-            if let Some(ref serial) = item.serial_number {
-                md.push_str(&format!(
-                    "- **Serial Number:** {}\n",
-                    Self::escape_md(serial)
-                ));
-            }
-            if let Some(ref capacity) = item.capacity {
-                md.push_str(&format!("- **Capacity:** {}\n", Self::escape_md(capacity)));
-            }
-
-            // Hash values
-            if !item.acquisition_hashes.is_empty() {
-                md.push_str("\n**Hash Values:**\n\n");
-                if self.gfm_tables {
-                    md.push_str("| Algorithm | Value |\n");
-                    md.push_str("|-----------|-------|\n");
-                    for hash in &item.acquisition_hashes {
-                        md.push_str(&format!(
-                            "| {} | `{}` |\n",
-                            hash.algorithm.as_str(),
-                            Self::escape_md_table_cell(&hash.value)
-                        ));
-                    }
-                } else {
-                    for hash in &item.acquisition_hashes {
-                        md.push_str(&format!(
-                            "- **{}:** `{}`\n",
-                            hash.algorithm.as_str(),
-                            Self::escape_md(&hash.value)
-                        ));
-                    }
-                }
-            }
-
-            md.push('\n');
-        }
-
-        md
+        self.render_records("Evidence Examined", super::details::evidence(report))
     }
 
     /// Render chain of custody
     fn render_chain_of_custody(&self, report: &ForensicReport) -> String {
-        let mut md = String::from("## Chain of Custody\n\n");
-
-        if self.gfm_tables {
-            md.push_str("| Date/Time | Evidence ID | Released By | Received By | Purpose | Location | Notes |\n");
-            md.push_str("|-----------|-------------|-------------|-------------|---------|----------|-------|\n");
-
-            for record in &report.chain_of_custody {
-                md.push_str(&format!(
-                    "| {} | {} | {} | {} | {} | {} | {} |\n",
-                    record.timestamp.format("%Y-%m-%d %H:%M"),
-                    Self::escape_md_table_cell(&record.evidence_id),
-                    Self::escape_md_table_cell(&record.released_by),
-                    Self::escape_md_table_cell(&record.received_by),
-                    record
-                        .purpose
-                        .as_deref()
-                        .map(Self::escape_md_table_cell)
-                        .unwrap_or_default(),
-                    record
-                        .location
-                        .as_deref()
-                        .map(Self::escape_md_table_cell)
-                        .unwrap_or_default(),
-                    record
-                        .notes
-                        .as_deref()
-                        .map(Self::escape_md_table_cell)
-                        .unwrap_or_default()
-                ));
-            }
-        } else {
-            for record in &report.chain_of_custody {
-                md.push_str(&format!(
-                    "- **{}** - {} transferred from {} to {} {}\n",
-                    record.timestamp.format("%Y-%m-%d %H:%M"),
-                    Self::escape_md(&record.evidence_id),
-                    Self::escape_md(&record.released_by),
-                    Self::escape_md(&record.received_by),
-                    record
-                        .location
-                        .as_deref()
-                        .map(|l| format!("at {}", Self::escape_md(l)))
-                        .unwrap_or_default()
-                ));
-            }
-        }
-
-        md.push('\n');
-        md
+        self.render_records("Chain of Custody", super::details::custody(report))
     }
 
     /// Render evidence collection section
@@ -637,6 +557,9 @@ impl MarkdownGenerator {
 
             md.push_str(&self.render_rich_text_md(&finding.description));
 
+            for time in &finding.timestamps {
+                md.push_str(&format!("- {}\n", super::details::utc(time)));
+            }
             if !finding.related_files.is_empty() {
                 md.push_str("**Related Files:**\n");
                 for file in &finding.related_files {
@@ -664,107 +587,12 @@ impl MarkdownGenerator {
 
     /// Render timeline section
     fn render_timeline_section(&self, report: &ForensicReport) -> String {
-        let mut md = String::from("## Timeline\n\n");
-
-        if self.gfm_tables {
-            md.push_str("| Timestamp | Type | Description | Source |\n");
-            md.push_str("|-----------|------|-------------|--------|\n");
-
-            for event in &report.timeline {
-                md.push_str(&format!(
-                    "| {} | {} | {} | {} |\n",
-                    event.timestamp.format("%Y-%m-%d %H:%M:%S"),
-                    Self::escape_md_table_cell(&event.timestamp_type),
-                    Self::escape_md_table_cell(&event.description),
-                    Self::escape_md_table_cell(&event.source)
-                ));
-            }
-        } else {
-            for event in &report.timeline {
-                md.push_str(&format!(
-                    "- **{}** [{}] - {} *(Source: {})*\n",
-                    event.timestamp.format("%Y-%m-%d %H:%M:%S"),
-                    Self::escape_md(&event.timestamp_type),
-                    Self::escape_md(&event.description),
-                    Self::escape_md(&event.source)
-                ));
-            }
-        }
-
-        md.push('\n');
-        md
+        self.render_records("Timeline of Events", super::details::timeline(report))
     }
 
     /// Render hash verification section
     fn render_hash_section(&self, report: &ForensicReport) -> String {
-        let mut md = String::from("## Hash Verification\n\n");
-        let include_source = report.hash_records.iter().any(|record| {
-            record
-                .source_id
-                .as_deref()
-                .is_some_and(|source| !source.is_empty())
-        });
-
-        if self.gfm_tables {
-            if include_source {
-                md.push_str("| Item | Source | Algorithm | Hash Value | Verified |\n");
-                md.push_str("|------|--------|-----------|------------|----------|\n");
-            } else {
-                md.push_str("| Item | Algorithm | Hash Value | Verified |\n");
-                md.push_str("|------|-----------|------------|----------|\n");
-            }
-
-            for record in &report.hash_records {
-                let verified = match record.verified {
-                    Some(true) => "Verified",
-                    Some(false) => "Mismatch",
-                    None => "Not recorded",
-                };
-                if include_source {
-                    md.push_str(&format!(
-                        "| {} | {} | {} | `{}` | {} |\n",
-                        Self::escape_md_table_cell(&record.item),
-                        Self::escape_md_table_cell(record.source_id.as_deref().unwrap_or("-")),
-                        record.algorithm.as_str(),
-                        Self::escape_md_table_cell(&record.value),
-                        verified
-                    ));
-                } else {
-                    md.push_str(&format!(
-                        "| {} | {} | `{}` | {} |\n",
-                        Self::escape_md_table_cell(&record.item),
-                        record.algorithm.as_str(),
-                        Self::escape_md_table_cell(&record.value),
-                        verified
-                    ));
-                }
-            }
-        } else {
-            for record in &report.hash_records {
-                let verified = match record.verified {
-                    Some(true) => "Verified",
-                    Some(false) => "Mismatch",
-                    None => "Not recorded",
-                };
-                let source = record
-                    .source_id
-                    .as_deref()
-                    .filter(|source| !source.is_empty())
-                    .map(|source| format!(" [{}]", Self::escape_md(source)))
-                    .unwrap_or_default();
-                md.push_str(&format!(
-                    "- **{}**{} ({}): `{}` - {}\n",
-                    Self::escape_md(&record.item),
-                    source,
-                    record.algorithm.as_str(),
-                    Self::escape_md(&record.value),
-                    verified
-                ));
-            }
-        }
-
-        md.push('\n');
-        md
+        self.render_records("Hash Verification", super::details::hashes(report))
     }
 
     /// Render tools section
@@ -840,11 +668,7 @@ impl MarkdownGenerator {
         let mut md = String::from("## Approvals and Signatures\n\n");
 
         for signature in &report.signatures {
-            let status = match (signature.certified, signature.signature.is_some()) {
-                (Some(true), _) => "Digitally certified",
-                (_, true) => "Signature captured",
-                _ => "Pending signature",
-            };
+            let status = super::details::signature_status(signature);
 
             md.push_str(&format!(
                 "### {}\n\n**Name:** {}  \n**Status:** {}  \n",
@@ -890,6 +714,8 @@ impl MarkdownGenerator {
     /// Escape Markdown special characters
     fn escape_md(s: &str) -> String {
         s.replace('\\', "\\\\")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
             .replace('*', "\\*")
             .replace('_', "\\_")
             .replace('`', "\\`")
@@ -901,14 +727,13 @@ impl MarkdownGenerator {
 
     fn escape_md_table_cell(s: &str) -> String {
         let normalized = s.replace("\r\n", "\n").replace('\r', "\n");
-        let cell_text = normalized
+        normalized
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
+            .map(Self::escape_md)
             .collect::<Vec<_>>()
-            .join("<br>");
-
-        Self::escape_md(&cell_text)
+            .join("<br>")
     }
 
     fn collection_item_source_summary(item: &CollectedItem) -> String {

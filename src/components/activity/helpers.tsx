@@ -5,6 +5,7 @@
 // =============================================================================
 
 import type { JSX } from "solid-js";
+import { timelineInstant } from "../../utils/timelineOrder";
 import {
   HiOutlineClock,
   HiOutlineDocumentText,
@@ -50,10 +51,17 @@ export const formatDuration = (seconds: number | null | undefined): string => {
 
 /** Format timestamp to relative or absolute */
 export const formatTimestamp = (timestamp: string, relative = true): string => {
-  const date = new Date(timestamp);
+  const instant = timelineInstant(timestamp);
+  if (!instant) return "Unresolved time";
+  // The compact label may use millisecond precision. The item tooltip always
+  // carries the original offset and all fractional digits.
+  const ms = Number(instant.fraction.slice(0, 3).padEnd(3, "0"));
+  const date = new Date(instant.second * 1000 + ms);
   if (relative) {
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
+    const diffMs = Date.now() - date.getTime();
+    if (diffMs < 0 || (diffMs === 0 && instant.fraction.length > 3)) {
+      return `Future · ${timestamp}`;
+    }
     const diffMins = Math.floor(diffMs / 60000);
     const diffHours = Math.floor(diffMs / 3600000);
     const diffDays = Math.floor(diffMs / 86400000);

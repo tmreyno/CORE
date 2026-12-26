@@ -1,6 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import { useWizard } from "../WizardContext";
-import { currentReportHash, hasFullEvidenceSelection } from "../utils/evidenceUtils";
+import { currentReportHash, hasFullEvidenceSelection, groupEvidenceFiles, reportGroupStatus } from "../utils/evidenceUtils";
 import type { ReportWizardProps } from "../types";
 import type { Finding } from "../../types";
 
@@ -12,10 +12,16 @@ export function readiness(
 ) {
   const warnings: string[] = [];
   const offline = new Set(props.unavailable);
+  const groups = new Map(groupEvidenceFiles(props.files ?? []).map(group => [group.primaryFile.path, group]));
+  const selectedPaths = new Set(selected);
+  for (const [path, group] of groups) {
+    if (selected.has(path)) for (const segment of group.segments) selectedPaths.add(segment.path);
+  }
   if (props.pathCheck) warnings.push(props.pathCheck);
   for (const path of selected) {
     const info = props.fileInfoMap.get(path);
-    const status = props.fileStatusMap?.get(path);
+    const group = groups.get(path);
+    const status = group ? reportGroupStatus(group, props.fileStatusMap, offline) : props.fileStatusMap?.get(path);
     const hash = currentReportHash(props.fileHashMap.get(path), info, status);
     const missing = info?.ad1?.missing_segments;
     if (!sources.has(path) || offline.has(path))
@@ -25,7 +31,7 @@ export function readiness(
     else if (hash?.verified === false) warnings.push("Hash mismatch — " + path);
     else if (status?.status === "error")
       warnings.push((status.error || "Evidence error") + " — " + path);
-    else if (hash?.verified !== true)
+    else if (hash?.verified !== true || hash.comparisonSource === "history")
       warnings.push(
         (hash
           ? "Hash calculated without a verified match"
@@ -39,7 +45,7 @@ export function readiness(
       warnings.push("Finding " + (i + 1) + " needs a title and description.");
     for (const path of f.artifact_paths ?? []) {
       const source = path.split("::")[0];
-      if ((path.includes("::") || sources.has(source)) && !selected.has(source))
+      if ((path.includes("::") || sources.has(source)) && !selectedPaths.has(source))
         warnings.push(
           (f.title || "Finding " + (i + 1)) +
             " references evidence outside the report — " +
@@ -83,7 +89,7 @@ export function ReportReadiness() {
             <For each={issues()}>{(message) => <li>{message}</li>}</For>
           </ul>
           <p>
-            Review these items before issuing the report. You can still export.
+            Review these items before issuing the report. Findings tied to excluded evidence are omitted.
           </p>
           <div class="flex gap-3">
             <Show when={has("evidence")}>
