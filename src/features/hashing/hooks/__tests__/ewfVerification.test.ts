@@ -11,7 +11,7 @@ import { determineVerification } from "../hashUtils";
 vi.mock("@/utils/platform", () => ({ isTauri: true }));
 vi.mock("@/features/settings/components/preferences", () => ({ getPreference: () => false }));
 vi.mock("@/utils/telemetry", () => ({ logAuditAction: vi.fn() }));
-vi.mock("@/features/projects/state/useProjectDbSync", () => ({ dbSync: { upsertEvidenceFile: vi.fn() } }));
+vi.mock("@/features/projects/api/useProjectDbSync", () => ({ dbSync: { upsertEvidenceFile: vi.fn() } }));
 
 const path = "/evidence/case.E01";
 const file: DiscoveredFile = { path, filename: "case.E01", size: 8192, container_type: "E01" };

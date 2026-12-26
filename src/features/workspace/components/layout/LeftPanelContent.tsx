@@ -12,7 +12,9 @@
  */
 
 import { Show, lazy, type Component, type Accessor, type Setter } from "solid-js";
-import { EvidenceTree, CaseDocumentsPanel, CollapsiblePanelContent } from "@/components/index";
+import { EvidenceTree } from "@/features/evidence/components/EvidenceTree";
+import { CaseDocumentsPanel } from "@/features/documents/components/CaseDocumentsPanel";
+import { CollapsiblePanelContent } from "./CollapsiblePanelContent";
 import { ActivityPanel } from "@/features/activity/components/ActivityPanel";
 import { BookmarksPanel } from "@/features/bookmarks/components/BookmarksPanel";
 import { NotesPanel } from "@/features/notes/components/notes";
@@ -23,7 +25,7 @@ import type { LeftPanelTab, LeftPanelMode } from "./Sidebar";
 const DriveSourcePanel = lazy(() => import("@/features/acquisition/components/drives/DriveSourcePanel"));
 import { Findings } from "@/features/bookmarks/components/bookmarks/Findings";
 import { resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
-import type { SelectedEntry, TreeExpansionState } from "@/components/index";
+import type { SelectedEntry, TreeExpansionState } from "@/features/evidence/components/EvidenceTree/types";
 import type {
   DiscoveredFile,
   CaseDocument,

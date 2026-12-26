@@ -42,7 +42,7 @@ import { ViewerSwitch } from "./ViewerSwitch";
 import { ViewerHeader } from "./ViewerHeader";
 import { useTextSelectionMenu } from "@/shared/hooks/useTextSelectionMenu";
 import { commands } from "@/api/commands";
-import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
+import { buildEvidenceSourceInput } from "@/features/evidence/model/evidenceSourceInput";
 import {
   buildSystemIdentitySourceInput,
   isLikelyBinaryArtifactEntry,

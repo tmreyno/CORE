@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { scanForAcquisitions } from "../api/importAcquisitions";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import { useImportAcquisitions } from "./useImportAcquisitions";
 import type { DiscoveredAcquisition } from "../api/importAcquisitions";
 
@@ -9,7 +9,7 @@ vi.mock("../api/importAcquisitions", () => ({
   scanForAcquisitions: vi.fn(),
 }));
 
-vi.mock("@/features/projects/state/useProjectDbSync", () => ({
+vi.mock("@/features/projects/api/useProjectDbSync", () => ({
   dbSync: {
     upsertEvidenceFileAsync: vi.fn(),
     insertHashAsync: vi.fn(),

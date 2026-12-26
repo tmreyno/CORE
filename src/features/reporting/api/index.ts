@@ -52,4 +52,4 @@ export {
   type ImageInfo,
   type ProjectDbReportEvidence,
   type ProjectDbReportAppendix,
-} from "./api";
+} from "./report";

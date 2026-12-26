@@ -16,8 +16,8 @@
 import type { FFXProject, ProjectTag } from "@/types/project";
 import { generateId, nowISO } from "@/types/project";
 import { logger } from "@/utils/logger";
-import type { ProjectStateSignals, ProjectStateSetters, ActivityLogger } from "./types";
-import { dbSync } from "./useProjectDbSync";
+import type { ProjectStateSignals, ProjectStateSetters, ActivityLogger } from "../projects/state/types";
+import { dbSync } from "../projects/api/useProjectDbSync";
 
 const log = logger.scope("TagManager");
 

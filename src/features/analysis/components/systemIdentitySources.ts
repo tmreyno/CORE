@@ -8,7 +8,7 @@ import type { HashSourceInput } from "@/api/commands";
 import { commands } from "@/api/commands";
 import type { TreeEntry, VfsEntry } from "@/types";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree/types";
-import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
+import { buildEvidenceSourceInput } from "@/features/evidence/model/evidenceSourceInput";
 import { notifyArtifactsUpdated } from "@/utils/artifactEvents";
 
 const SYSTEM_IDENTITY_COLLECTION_CHUNK_SIZE = 128;

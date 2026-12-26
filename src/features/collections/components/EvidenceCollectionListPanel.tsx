@@ -35,9 +35,9 @@ import {
   loadAllEvidenceCollections,
   deleteEvidenceCollection,
   importEvidenceCollectionPackage,
-} from "@/features/reporting/components/report/wizard/cocDbSync";
+} from "@/features/chain-of-custody/index";
 import { printDocument } from "@/features/viewers/components/document/documentHelpers";
-import type { EvidenceExportFormat } from "@/features/reporting/components/report/wizard/cocDbSync";
+import type { EvidenceExportFormat } from "@/features/chain-of-custody/index";
 import type { DbEvidenceCollection, DbCollectedItem } from "@/types/projectDb";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";

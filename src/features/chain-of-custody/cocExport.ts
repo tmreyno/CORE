@@ -11,11 +11,12 @@
  * plus canonical JSON package import/export.
  */
 
-import * as native from "@/features/reporting/api/native";
+import { generateReport } from "@/features/reporting/api/native";
+import * as native from "./api/native";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
-import type { ForensicReport } from "../types";
+import type { ForensicReport } from "../reporting/components/report/types";
 import { loadEvidenceCollectionById } from "./cocPersistence";
 import type { EvidenceCollectionPackageImportSummary } from "@/types/projectDb";
 
@@ -95,7 +96,7 @@ export async function exportEvidenceCollectionPdf(
     if (!path) return null;
 
     // Generate PDF
-    const outputPath = await native.generateReport({
+    const outputPath = await generateReport({
       report,
       format: "Pdf",
       outputPath: path,

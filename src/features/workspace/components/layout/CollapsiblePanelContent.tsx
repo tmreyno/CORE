@@ -12,7 +12,8 @@
  */
 
 import { Show, For, createEffect, lazy, createSignal, createMemo, type Component, type Accessor, type Setter } from "solid-js";
-import { EvidenceTree, CaseDocumentsPanel } from "@/components/index";
+import { EvidenceTree } from "@/features/evidence/components/EvidenceTree";
+import { CaseDocumentsPanel } from "@/features/documents/components/CaseDocumentsPanel";
 import { logger } from "@/utils/logger";
 import { ActivityPanel } from "@/features/activity/components/ActivityPanel";
 import {
@@ -23,7 +24,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineChevronRight,
 } from "@/shared/components/icons";
-import type { SelectedEntry, TreeExpansionState } from "@/components/index";
+import type { SelectedEntry, TreeExpansionState } from "@/features/evidence/components/EvidenceTree/types";
 import type { DiscoveredFile, CaseDocument, ContainerInfo, HashHistoryEntry, ProcessedDatabase } from "@/types";
 import type { useProcessedDatabases, FileStatus, FileHashInfo } from "@/hooks";
 

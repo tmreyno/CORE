@@ -33,7 +33,7 @@ import {
   loadEvidenceCollectionFromDb,
   loadEvidenceCollectionById,
   updateEvidenceCollectionStatus,
-} from "@/features/reporting/components/report/wizard/cocDbSync";
+} from "@/features/chain-of-custody/index";
 import { generateEvidenceItemNumber } from "@/features/reporting/components/report/wizard/utils/reportNumbering";
 
 import { logger } from "@/utils/logger";
@@ -54,7 +54,7 @@ import {
   type MatchingResult,
 } from "./evidenceMatching";
 import { EvidenceConflictResolver } from "./EvidenceConflictResolver";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import type { DbCollectedItem, DbEvidenceDataAlternative } from "@/types/projectDb";
 
 const log = logger.scope("EvidenceCollectionPanel");

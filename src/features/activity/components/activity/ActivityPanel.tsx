@@ -33,7 +33,7 @@ import {
 import { save } from "@tauri-apps/plugin-dialog";
 import * as native from "@/api/native";
 import { useToast } from "@/shared/components/Toast";
-import { buildFullTimeline, timelineToCsv, timelineToJson } from "@/utils/timelineExport";
+import { buildFullTimeline, timelineToCsv, timelineToJson } from "@/features/timeline/timelineExport";
 import type { ActivityPanelProps, ActivityFilter, SortDirection } from "./types";
 import { activitiesToCsv, activitiesToJson } from "./activityExport";
 import { SessionItem } from "./SessionItem";

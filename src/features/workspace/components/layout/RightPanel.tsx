@@ -5,15 +5,17 @@
 // =============================================================================
 
 import { Show, type Component, type Accessor, type Setter } from "solid-js";
-import { MetadataPanel, TreePanel } from "@/components/index";
+import { MetadataPanel } from "@/features/viewers/components/metadata/MetadataPanel";
+import { TreePanel } from "@/features/evidence/components/TreePanel";
 import { SimpleActivityPanel } from "@/features/activity/components/SimpleActivityPanel";
 import { ViewerMetadataPanel } from "@/features/viewers/components/ViewerMetadataPanel";
 import { LinkedDataPanel } from "@/features/collections/components/LinkedDataPanel";
 import { EvidenceCollectionSummaryPanel } from "@/features/collections/components/EvidenceCollectionSummaryPanel";
 import { SystemIdentitySummaryPanel } from "@/features/analysis/components/SystemIdentitySummaryPanel";
 import type { LinkedDataNode } from "@/features/collections/components/LinkedDataTree";
-import type { ParsedMetadata, TabViewMode, SelectedEntry } from "@/components/index";
-import type { ContainerInfo, DiscoveredFile } from "@/types";
+import type { TabViewMode } from "../tab-bar/types";
+import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree/types";
+import type { ContainerInfo, DiscoveredFile, ParsedMetadata } from "@/types";
 import type { ViewerMetadata } from "@/types/viewerMetadata";
 import type { Activity } from "@/types/activity";
 import type { CenterTabType } from "./CenterPane";

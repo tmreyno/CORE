@@ -9,7 +9,7 @@ import { batch } from "solid-js";
 import * as native from "@/features/projects/api/native";
 import { logger as appLogger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 import { createEmptyProject, generateId, nowISO, type FFXProject, type ProjectSession } from "@/types/project";
 import { createProjectOpener } from "./projectOpen";
 import { createProjectSaves } from "./projectSave";

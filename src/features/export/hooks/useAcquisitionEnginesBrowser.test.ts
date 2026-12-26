@@ -47,7 +47,7 @@ vi.mock("@/features/triage/api/triage", () => ({
   listenTriageProgress: vi.fn(),
 }));
 
-vi.mock("@/features/projects/state/useProjectDbSync", () => ({
+vi.mock("@/features/projects/api/useProjectDbSync", () => ({
   dbSync: {
     insertExport: vi.fn(),
     updateExport: vi.fn(),

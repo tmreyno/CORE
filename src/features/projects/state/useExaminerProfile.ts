@@ -16,7 +16,7 @@
 
 import { createSignal } from "solid-js";
 import * as native from "@/features/projects/api/native";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 import type { FormValue } from "@/templates/types";
 import { isTauri } from "@/utils/platform";
 

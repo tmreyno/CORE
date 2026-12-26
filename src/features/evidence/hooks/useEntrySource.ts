@@ -20,7 +20,7 @@
 import type { DiscoveredFile } from "@/types";
 import type { SelectedEntry } from "../components/EvidenceTree/types";
 import { commands } from "@/api/commands";
-import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
+import { buildEvidenceSourceInput } from "@/features/evidence/model/evidenceSourceInput";
 import { isTauri } from "@/utils/platform";
 
 /**

@@ -14,7 +14,7 @@ import type { FFXProject, ActivityCategory, ActivityLogEntry } from "@/types/pro
 import { createActivityEntry } from "@/types/project";
 import { logger } from "@/utils/logger";
 import type { ProjectStateSignals, ProjectStateSetters, ActivityLogger } from "./types";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 
 const log = logger.scope("ActivityLog");
 

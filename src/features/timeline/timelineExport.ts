@@ -11,7 +11,7 @@
  * unified chronological timeline exportable as CSV or JSON.
  */
 
-import type { FFXProject, ActivityLogEntry, ProjectSession, ProjectBookmark, ProjectNote } from "../types/project";
+import type { FFXProject, ActivityLogEntry, ProjectSession, ProjectBookmark, ProjectNote } from "@/types/project";
 
 // =============================================================================
 // Types

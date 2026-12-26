@@ -12,7 +12,7 @@ import type { FFXProject, ProjectNote } from "@/types/project";
 import { generateId, nowISO } from "@/types/project";
 import { logger } from "@/utils/logger";
 import type { ProjectStateSignals, ProjectStateSetters, NoteManager, ActivityLogger } from "./types";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 
 const log = logger.scope("Notes");
 

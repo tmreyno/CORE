@@ -1,12 +1,12 @@
-import type { TimelineProject as FFXProject } from "@/types/timelineProject";
-export type { FFXProject };
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import * as native from "@/features/activity/api/native";
+import type { TimelineProject as FFXProject } from "@/types/timelineProject";
+export type { FFXProject };
+import * as native from "../api/native";
 import { createSignal } from "solid-js";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";

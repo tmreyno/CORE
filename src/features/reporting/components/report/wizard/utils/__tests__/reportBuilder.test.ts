@@ -9,7 +9,7 @@ import { buildForensicReport } from "../reportBuilder";
 import { groupEvidenceFiles, reportErrors } from "../evidenceUtils";
 import type { ReportBuilderParams } from "../reportBuilder";
 import type { TimelineEvent } from "../../../types";
-import type { ProjectDbReportEvidence } from "../../../../../report/api";
+import type { ProjectDbReportEvidence } from "../../../../../api/report";
 
 // Mock preferences
 vi.mock("@/features/settings/components/preferences", () => ({

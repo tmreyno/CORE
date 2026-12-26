@@ -25,7 +25,7 @@ import { getPreference } from "@/features/settings/components/preferences";
 import {
   buildProjectDbEvidenceAppendices,
   type ProjectDbReportEvidence,
-} from "../../../../report/api";
+} from "../../../../api/report";
 import { currentReportHash, hasFullEvidenceSelection, hasOnlyStoredSize, detectEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
 
 export interface ReportBuilderParams {

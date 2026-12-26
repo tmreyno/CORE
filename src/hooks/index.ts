@@ -424,7 +424,7 @@ export type {
  * Hook for activity timeline visualization
  * @see {@link useActivityTimeline}
  */
-export { useActivityTimeline } from "../features/activity/hooks/useActivityTimeline";
+export { useActivityTimeline } from "../features/timeline/hooks/useActivityTimeline";
 export type {
   TimelineVisualization,
   TimelineSummary,
@@ -437,7 +437,7 @@ export type {
   ExportMetadata,
   ActivityExportEntry,
   FFXProject
-} from "../features/activity/hooks/useActivityTimeline";
+} from "../features/timeline/hooks/useActivityTimeline";
 
 /**
  * Hook for project comparison and merging

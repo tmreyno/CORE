@@ -22,7 +22,7 @@ import type {
   COCTransfer,
   EvidenceCollectionData,
   CollectedItem,
-} from "../types";
+} from "../reporting/components/report/types";
 import type {
   DbCocItem,
   DbCocTransfer,

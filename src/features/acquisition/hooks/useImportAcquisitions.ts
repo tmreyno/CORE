@@ -18,7 +18,7 @@ import type {
   DbEvidenceCollection,
   DbCollectedItem,
 } from "@/types/projectDb";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import { logger } from "@/utils/logger";
 import { buildLocalFileHashSourceFields } from "@/utils/hashSourceIdentity";
 

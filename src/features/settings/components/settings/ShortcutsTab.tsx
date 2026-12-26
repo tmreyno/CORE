@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, For } from "solid-js";
-import { SettingGroup } from "./";
+import { SettingGroup } from "./SettingGroup";
 import type { AppPreferences } from "../preferences";
 
 interface ShortcutsSettingsProps {

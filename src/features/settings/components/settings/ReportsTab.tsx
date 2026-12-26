@@ -7,7 +7,9 @@
 import { Component, Show, createSignal } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Toggle } from "@/shared/components/ui";
-import { SettingGroup, SettingRow, SettingsSelect } from "./";
+import { SettingGroup } from "./SettingGroup";
+import { SettingRow } from "./SettingRow";
+import { SettingsSelect } from "./SettingsSelect";
 import type { AppPreferences, ReportPreset } from "../preferences";
 import { getActiveUserProfile } from "../preferences";
 import { REPORT_PRESETS } from "@/features/reporting/components/report/constants";

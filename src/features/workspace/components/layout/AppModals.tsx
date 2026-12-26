@@ -5,8 +5,18 @@
 // =============================================================================
 
 import { lazy, Show, Suspense, type Component, type Accessor, type Setter } from "solid-js";
-import { CommandPalette, KeyboardShortcutsModal, DEFAULT_SHORTCUT_GROUPS, ContextMenu, WelcomeModal, TourOverlay, DEFAULT_TOUR_STEPS, ProjectSetupWizard, SearchPanel, type RecentProjectInfo } from "@/components/index";
-import type { CommandAction, ContextMenuItem, SearchPanelProps, SearchResult, ProjectLocations } from "@/components/index";
+import { CommandPalette } from "../command-palette/CommandPaletteComponent";
+import type { CommandAction } from "../command-palette/types";
+import { KeyboardShortcutsModal, DEFAULT_SHORTCUT_GROUPS } from "@/features/onboarding/components/KeyboardShortcutsModal";
+import { WelcomeModal } from "@/features/onboarding/components/onboarding/WelcomeModal";
+import { TourOverlay } from "@/features/onboarding/components/onboarding/TourOverlay";
+import { DEFAULT_TOUR_STEPS } from "@/features/onboarding/components/onboarding/defaultTourSteps";
+import type { RecentProjectInfo } from "@/features/onboarding/components/onboarding/welcomeTypes";
+import { ProjectSetupWizard } from "@/features/projects/components/project-wizard/ProjectSetupWizard";
+import type { ProjectLocations } from "@/features/projects/components/project-wizard/types";
+import { SearchPanel } from "@/features/search/components/SearchPanelComponent";
+import type { SearchPanelProps, SearchResult } from "@/features/search/types";
+import { ContextMenu, type ContextMenuItem } from "@/shared/components/ContextMenu";
 import { CompactErrorBoundary } from "@/shared/components/ErrorBoundary";
 import { isFullEdition } from "@/utils/edition";
 

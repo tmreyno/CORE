@@ -15,7 +15,7 @@ import { HexViewer } from "../HexViewer";
 import { TextViewer } from "../TextViewer";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 import type { ViewerMetadataSection } from "@/types/viewerMetadata";
-import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
+import { buildEvidenceSourceInput } from "@/features/evidence/model/evidenceSourceInput";
 import type { ContentDetectResult } from "./types";
 import {
   DocumentViewer,

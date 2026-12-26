@@ -31,7 +31,7 @@ import {
 } from "@/api/commands";
 import { logger } from "@/utils/logger";
 import { readBytesFromSource, getSourceKey } from "@/hooks";
-import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
+import { buildEvidenceSourceInput } from "@/features/evidence/model/evidenceSourceInput";
 import {
   BYTES_PER_LINE,
   INITIAL_LOAD_SIZE,

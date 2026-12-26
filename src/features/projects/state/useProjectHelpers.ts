@@ -20,7 +20,7 @@ import type {
   UIStateManager,
   ProcessedDbManager,
 } from "./types";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 
 const log = logger.scope("ProjectHelpers");
 

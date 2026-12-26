@@ -1,6 +1,7 @@
+import type { WorkspaceProfile } from "../hooks/useWorkspaceProfiles";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
-export function profileAdd({ profile }: { profile: unknown }) {
+export function profileAdd({ profile }: { profile: WorkspaceProfile }) {
   return invoke<void>("profile_add", { profile });
 }
 
@@ -36,7 +37,7 @@ export function profileSetActive({ id }: { id: string }) {
   return invoke<void>("profile_set_active", { id });
 }
 
-export function profileUpdate({ profile }: { profile: unknown }) {
+export function profileUpdate({ profile }: { profile: WorkspaceProfile }) {
   return invoke<void>("profile_update", { profile });
 }
 

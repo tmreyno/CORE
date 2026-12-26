@@ -7,7 +7,8 @@
 import { Component, Show, createSignal } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Slider } from "@/shared/components/ui";
-import { SettingGroup, SettingRow } from "./";
+import { SettingGroup } from "./SettingGroup";
+import { SettingRow } from "./SettingRow";
 import type { AppPreferences } from "../preferences";
 import { isTauri } from "@/utils/platform";
 import { logger } from "@/utils/logger";

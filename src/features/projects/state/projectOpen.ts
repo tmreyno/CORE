@@ -11,7 +11,7 @@ import { logAuditAction } from "@/utils/telemetry";
 import { logger as appLogger } from "@/utils/logger";
 import { addRecentProject } from "@/features/settings/components/preferences";
 import { isTauri } from "@/utils/platform";
-import { seedDatabaseFromProject } from "./useProjectDbRead";
+import { seedDatabaseFromProject } from "../api/useProjectDbRead";
 import type { FFXProject, ProjectLoadResult } from "@/types/project";
 import { pickBrowserProjectFile } from "./browserProjectFile";
 import type {

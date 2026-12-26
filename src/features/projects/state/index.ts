@@ -65,7 +65,7 @@ import { createProjectState, createMarkModified } from "./useProjectState";
 import { createActivityLogger } from "./useActivityLog";
 import { createBookmarkManager } from "./useBookmarks";
 import { createNoteManager } from "./useNotes";
-import { createTagManager } from "./useTagManager";
+import { createTagManager } from "@/features/tags/useTagManager";
 import { createAutoSaveManager } from "./useAutoSave";
 import { createProjectIO } from "./useProjectIO";
 import {

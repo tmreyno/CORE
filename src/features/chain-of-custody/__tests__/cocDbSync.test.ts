@@ -31,8 +31,8 @@ import {
   collectedItemToDb,
   dbToEvidenceCollectionData,
   dbToCollectedItem,
-} from "../cocDbSync";
-import type { COCItem, COCTransfer, EvidenceCollectionData, CollectedItem } from "../../types";
+} from "../index";
+import type { COCItem, COCTransfer, EvidenceCollectionData, CollectedItem } from "@/features/reporting/components/report/types";
 import type {
   DbCocItem,
   DbCocTransfer,

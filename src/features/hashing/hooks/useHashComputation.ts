@@ -32,7 +32,7 @@ import { createHashBatch } from "./hashBatch";
 import { createHashResults } from "./hashResults";
 import type { HashAlgorithmName, HashHistoryEntry, FileHashInfo } from "@/types/hash";
 import { logger } from "@/utils/logger";
-import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
+import { buildEvidenceSourceInput } from "@/features/evidence/model/evidenceSourceInput";
 import { isTauri } from "@/utils/platform";
 
 const log = logger.scope("HashComputation");

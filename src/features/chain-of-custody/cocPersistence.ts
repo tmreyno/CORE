@@ -7,16 +7,16 @@
 /**
  * DB persistence functions for COC and Evidence Collection records.
  *
- * Uses awaited command calls (awaitable) instead of fire-and-forget dbSync,
+ * Awaits command results instead of fire-and-forget dbSync,
  * because forensic chain-of-custody data must confirm the save succeeded
  * before callers proceed to status transitions.
  */
 
 import * as commonNative from "@/api/native";
-import * as native from "@/features/reporting/api/native";
+import * as native from "./api/native";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
-import type { COCItem, EvidenceCollectionData } from "../types";
+import type { COCItem, EvidenceCollectionData } from "../reporting/components/report/types";
 import type {
   DbCocItem,
   DbCocTransfer,

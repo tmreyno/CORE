@@ -28,7 +28,7 @@ import type {
   UserActivityData,
   TimelineReportData,
 } from "../types";
-import type { ProjectDbReportEvidence } from "../../../report/api";
+import type { ProjectDbReportEvidence } from "../../../api/report";
 import { REPORT_PRESETS, REPORT_TYPE_DEFAULTS, type ReportPreset, type ReportPresetConfig } from "../constants";
 import { getPreference } from "@/features/settings/components/preferences";
 import { reportTimeline } from "./utils/reportTimeline";

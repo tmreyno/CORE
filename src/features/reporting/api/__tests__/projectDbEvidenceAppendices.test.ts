@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildProjectDbEvidenceAppendices,
   type ProjectDbReportEvidence,
-} from "../api";
+} from "../report";
 
 function makeEvidence(): ProjectDbReportEvidence {
   return {

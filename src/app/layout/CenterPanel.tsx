@@ -264,7 +264,7 @@ export function CenterPanel(props: { shell: AppShellState }) {
                         onOpenCollection={(id, ro) => centerPaneTabs.openEvidenceCollection(id, ro)}
                         onNewCollection={actions.evidence_collection.run}
                         onExport={async (id, format) => {
-                          const { exportEvidenceCollection } = await import("@/features/reporting/components/report/wizard/cocDbSync");
+                          const { exportEvidenceCollection } = await import("@/features/chain-of-custody/index");
                           const path = await exportEvidenceCollection(id, format, projectManager.caseNumber() || undefined);
                           if (path) {
                             toast.success(`${format.toUpperCase()} Exported`, `Saved to ${getBasename(path)}`);

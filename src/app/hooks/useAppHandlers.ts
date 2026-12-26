@@ -24,7 +24,7 @@ import type { useProcessedDatabases } from "@/features/processed/hooks/useProces
 import type { CenterPaneTabsState } from "@/features/workspace/hooks/useCenterPaneTabs";
 import type { LeftPanelTab } from "@/components";
 import type { QuickAction } from "@/features/workspace/hooks/useWorkspaceProfiles";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 

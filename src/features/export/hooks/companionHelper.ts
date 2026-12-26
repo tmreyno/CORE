@@ -22,7 +22,7 @@ import { APP_NAME, isAcquireEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
 import { getBasename } from "@/utils/pathUtils";
 import { buildLocalFileHashSourceFields } from "@/utils/hashSourceIdentity";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 
 const log = logger.scope("Companion");
 const APP_VERSION =

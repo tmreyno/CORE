@@ -12,7 +12,7 @@ import { logger as appLogger } from "@/utils/logger";
 import { addRecentProject } from "@/features/settings/components/preferences";
 import { getBasename } from "@/utils/pathUtils";
 import { isTauri } from "@/utils/platform";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 import { generateId, PROJECT_FILE_VERSION, type ProjectSaveResult } from "@/types/project";
 import { buildProjectFromState } from "./projectSerialization";
 import type {

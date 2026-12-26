@@ -15,7 +15,7 @@
  */
 
 import { Component, For, Show, createMemo } from "solid-js";
-import { SettingGroup } from "./";
+import { SettingGroup } from "./SettingGroup";
 import type { AppPreferences, FeatureModule } from "../preferences";
 import {
   WORKSPACE_PRESETS,

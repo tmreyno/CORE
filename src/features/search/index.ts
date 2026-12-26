@@ -22,3 +22,5 @@ export { SearchFilters } from "./components/SearchFilters";
 export { SearchHistory } from "./components/SearchHistory";
 export { SearchResultItem } from "./components/SearchResultItem";
 export { SearchEmptyStates } from "./components/SearchEmptyStates";
+export { useSearchIndex } from "./hooks/useSearchIndex";
+export { searchQuery } from "./api/search";

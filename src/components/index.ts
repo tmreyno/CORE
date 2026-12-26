@@ -137,8 +137,8 @@ export type { AppPreferences, Theme, TreeDensity, HashAlgorithm, RecentProject }
 export type { SettingsPanelProps } from "../features/settings/components/SettingsPanel";
 
 // Search/Filter Panel
-export { SearchPanel, useSearch } from "../features/search/SearchPanel";
-export type { SearchFilter, SearchResult, SavedSearch, SearchPanelProps } from "../features/search/SearchPanel";
+export { SearchPanel, useSearch } from "../features/search";
+export type { SearchFilter, SearchResult, SavedSearch, SearchPanelProps } from "../features/search";
 
 // Bookmarks Panel
 export { BookmarksPanel } from "../features/bookmarks/components/BookmarksPanel";

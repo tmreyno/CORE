@@ -14,7 +14,7 @@ import { normalizeError, formatBytes } from "@/utils";
 import { getBasename } from "@/utils/pathUtils";
 import { getPreference } from "@/features/settings/components/preferences";
 import { logger } from "@/utils/logger";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import { isTauri } from "@/utils/platform";
 import type { createHashResults } from "./hashResults";
 import type { HashBatchProgress, UseHashComputationDeps } from "./useHashComputation";

@@ -17,7 +17,7 @@ import {
   buildEvidenceContext,
   type AiProviderInfo,
   type NarrativeType,
-} from "../../../../report/api";
+} from "../../../../api/report";
 import type { CaseInfo, Finding, EvidenceItem, HashValue } from "../../types";
 import { getPreference, usePreferences } from "@/features/settings/components/preferences";
 import { logger } from "@/utils/logger";

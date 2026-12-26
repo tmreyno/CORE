@@ -12,7 +12,7 @@ import type { FFXProject, ProjectBookmark } from "@/types/project";
 import { generateId, nowISO } from "@/types/project";
 import { logger } from "@/utils/logger";
 import type { ProjectStateSignals, ProjectStateSetters, BookmarkManager, ActivityLogger } from "./types";
-import { dbSync } from "./useProjectDbSync";
+import { dbSync } from "../api/useProjectDbSync";
 
 const log = logger.scope("Bookmarks");
 

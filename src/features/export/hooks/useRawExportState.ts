@@ -26,7 +26,7 @@ import {
 import type { ExportToast, ExportActivityCallbacks } from "./types";
 import type { ExportCommonState } from "./useExportCommon";
 import { handleAcquisitionComplete, startAcquisitionRecord } from "./companionHelper";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import type { DbExportRecord } from "@/types/projectDb";
 import { canUseDesktopExportEngine } from "./desktopRuntimeGuard";
 

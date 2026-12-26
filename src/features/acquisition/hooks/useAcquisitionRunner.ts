@@ -79,7 +79,7 @@ import {
 } from "@/features/export/hooks/companionHelper";
 
 // DB sync for export tracking
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import type { DbExportRecord } from "@/types/projectDb";
 
 // Edition detection

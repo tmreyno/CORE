@@ -11,7 +11,7 @@ import {
   timelineToJson,
   type FullTimelineExport,
 } from "../timelineExport";
-import type { FFXProject } from "../../types/project";
+import type { FFXProject } from "@/types/project";
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -14,7 +14,7 @@
  */
 
 import { type Component, Show } from "solid-js";
-import { ThemeSwitcher } from "@/components";
+import { ThemeSwitcher } from "@/features/settings/components/ThemeSwitcher";
 import { ContextMenu, createContextMenu } from "@/shared/components/ContextMenu";
 import {
   HiOutlineArchiveBox,

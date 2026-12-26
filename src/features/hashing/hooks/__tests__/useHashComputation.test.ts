@@ -26,7 +26,7 @@ vi.mock("@/utils/telemetry", () => ({
   logAuditAction: vi.fn(),
 }));
 
-vi.mock("@/features/projects/state/useProjectDbSync", () => ({
+vi.mock("@/features/projects/api/useProjectDbSync", () => ({
   dbSync: {
     upsertEvidenceFile: vi.fn(),
   },

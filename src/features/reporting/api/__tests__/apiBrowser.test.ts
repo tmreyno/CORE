@@ -12,7 +12,7 @@ import {
   importReportJson,
   isAiAvailable,
   type ContainerInfoInput,
-} from "../api";
+} from "../report";
 
 vi.mock("@/utils/platform", () => ({
   isTauri: false,

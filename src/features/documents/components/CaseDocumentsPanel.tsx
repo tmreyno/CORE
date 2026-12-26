@@ -22,7 +22,7 @@ import {
   findCocForms,
   discoverCaseDocuments,
 } from "@/features/discovery/discovery";
-import { dbSync } from "@/features/projects/state/useProjectDbSync";
+import { dbSync } from "@/features/projects/api/useProjectDbSync";
 import { CaseDocumentsHeader } from "./casedocs/CaseDocumentsHeader";
 import { CaseDocumentsEmptyStates } from "./casedocs/CaseDocumentsEmptyStates";
 import { DocumentGroupHeader } from "./casedocs/DocumentGroupHeader";

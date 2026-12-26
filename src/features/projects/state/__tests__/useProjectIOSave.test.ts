@@ -1,7 +1,7 @@
 import { addRecentProject } from "@/features/settings/components/preferences";
 import { describe, expect, it, vi } from "vitest";
 import { mockInvoke } from "@/__tests__/setup";
-import { dbSync } from "../useProjectDbSync";
+import { dbSync } from "../../api/useProjectDbSync";
 import { save } from "@tauri-apps/plugin-dialog";
 import { createProjectIO } from "../useProjectIO";
 import type {
