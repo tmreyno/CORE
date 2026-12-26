@@ -35,13 +35,6 @@ function renderComponent(component: () => any) {
 
 // Wait for async updates
 const tick = (ms = 50) => new Promise(resolve => setTimeout(resolve, ms));
-const waitForInvoke = async (command: string, timeoutMs = 1500) => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (mockInvoke.mock.calls.some(([cmd]) => cmd === command)) return;
-    await tick(25);
-  }
-};
 const waitForButtonText = async (container: HTMLElement, text: string, timeoutMs = 1500) => {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -1159,7 +1152,10 @@ describe("ContainerEntryViewer", () => {
         <ContainerEntryViewer entry={entry} viewMode="auto" />
       );
 
-      await waitForInvoke("binary_analyze_source");
+      // Include the lazy module import in the wait on cold or busy runners.
+      await vi.waitFor(() => {
+        expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "binary_analyze_source")).toBe(true);
+      }, { timeout: 10000 });
 
       expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "container_extract_entry_to_temp")).toBe(false);
       expect(mockInvoke).toHaveBeenCalledWith("binary_analyze_source", {
@@ -1171,7 +1167,7 @@ describe("ContainerEntryViewer", () => {
         }),
       });
       dispose();
-    });
+    }, 15000);
 
     it("renders Database viewer for .sqlite files", async () => {
       setupPreview("/tmp/data.sqlite");
