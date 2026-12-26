@@ -4,6 +4,11 @@ All notable changes to CORE-FFX are documented here. Format follows Keep a Chang
 
 ## [Unreleased]
 
+## [0.1.125] - 2026-12-26
+
+### Changed
+- Nightly release build (patch bump)
+
 ### Fixed
 - E01 verification checks redundant chunk tables and stored digests even when a different output hash is requested. EWF retries read all segments again. Failed retries and historical matches no longer produce a current verified badge.
 - E01, Ex01 and raw acquisition now default to closing and reopening the output for SHA-256 verification. A failed comparison stops completion. L01 and AFF4 writers also verify decoded data before returning success.
@@ -1421,7 +1426,8 @@ Cumulative release covering all changes from v0.1.31 through v0.1.41.
 [0.1.89]: https://github.com/tmreyno/CORE/releases/tag/v0.1.89
 [0.1.88]: https://github.com/tmreyno/CORE/releases/tag/v0.1.88
 [0.1.87]: https://github.com/tmreyno/CORE/releases/tag/v0.1.87
-[Unreleased]: https://github.com/tmreyno/CORE/compare/v0.1.124...HEAD
+[Unreleased]: https://github.com/tmreyno/CORE/compare/v0.1.125...HEAD
+[0.1.125]: https://github.com/tmreyno/CORE/compare/v0.1.124...v0.1.125
 [0.1.124]: https://github.com/tmreyno/CORE/compare/v0.1.123...v0.1.124
 [0.1.123]: https://github.com/tmreyno/CORE/compare/v0.1.122...v0.1.123
 [0.1.122]: https://github.com/tmreyno/CORE/compare/v0.1.121...v0.1.122
