@@ -1,5 +1,8 @@
 # Container Module Architecture
 
+> This historical guide predates extraction into [ffx-containers](../../../../crates/ffx-containers/src/lib.rs). See the [current library map](../../../../docs/architecture/FORENSIC_LIBRARIES.md) for ownership.
+
+
 This document describes the architecture of the containers module and which components to use for different operations.
 
 ## Overview

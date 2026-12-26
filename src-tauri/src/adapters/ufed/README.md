@@ -2,14 +2,8 @@
 
 Cellebrite UFED extraction parsing.
 
-## Files
-
-- `mod.rs` - Public API
-- `types.rs` - UFED structures
-- `detection.rs` - Format detection
-- `parsing.rs` - XML parsing and metadata extraction
-- `collection.rs` - Extraction collection logic
-- `archive_scan.rs` - ZIP-based UFED detection
+The [desktop adapter](mod.rs) installs the archive operations bridge for UFED ZIP input.
+The [ffx-ufed crate](../../../../crates/ffx-ufed/src/lib.rs) owns the format implementation.
 
 ## Supported Inputs
 

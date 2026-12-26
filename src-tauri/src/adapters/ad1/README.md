@@ -2,13 +2,8 @@
 
 Parser for AccessData AD1 logical evidence containers.
 
-## Files
-
-- `mod.rs` - Public API
-- `types.rs` - AD1 structs and metadata types
-- `parser.rs` - Binary parsing and decompression
-- `operations.rs` - Verify, extract, list
-- `utils.rs` - Segment helpers and validation
+The [desktop adapter](mod.rs) supplies the shared companion-log lookup to AD1 metadata operations.
+The [ffx-ad1 crate](../../../../crates/ffx-ad1/src/lib.rs) owns the format implementation.
 
 ## Format Notes
 

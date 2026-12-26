@@ -2,14 +2,8 @@
 
 Expert Witness Format (E01/Ex01) and EnCase Logical (L01/Lx01) parsing.
 
-## Files
-
-- `mod.rs` - Public API
-- `types.rs` - EWF structs
-- `parser.rs` - Binary parsing
-- `operations.rs` - Read/seek/verify
-- `handle.rs` - File handle management
-- `cache.rs` - Chunk cache
+The [desktop adapter](mod.rs) exposes EWF reads and maps parsed values into [desktop metadata](parser/metadata.rs).
+The [ffx-ewf crate](../../../../crates/ffx-ewf/src/lib.rs) owns the format implementation.
 
 ## Capabilities
 

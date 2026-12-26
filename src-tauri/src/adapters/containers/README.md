@@ -6,19 +6,9 @@ Evidence container lifecycle and management.
 
 This module provides a unified API over format-specific parsers (ad1, ewf, raw, ufed, archive) and exposes container discovery, info, verification, and extraction.
 
-```
-containers/
-|-- mod.rs            # Public API
-|-- types.rs          # ContainerInfo, ContainerKind, errors
-|-- operations.rs     # info/verify/extract dispatch
-|-- scanning.rs       # Directory scanning (extension-based)
-|-- traits.rs         # Evidence container traits
-|-- impls.rs          # Trait implementations
-|-- segments.rs       # Multi-segment helpers
-|-- companion.rs      # Companion log detection
-|-- case_documents.rs # Case document scanning
-|-- unified.rs        # Unified container operations
-```
+[mod.rs](mod.rs) re-exports [ffx-containers](../../../../crates/ffx-containers/src/lib.rs).
+Look under that crate for operation dispatch, scanning, companion detection,
+types, traits and file-like byte sources.
 
 ## Supported Container Kinds
 
