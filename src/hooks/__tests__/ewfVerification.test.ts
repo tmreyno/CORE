@@ -92,3 +92,36 @@ describe("EWF verification status", () => {
     });
   });
 });
+
+it.each(["active", "detached"])("links a verification to its own project only (%s)", async mode => {
+  await createRoot(async dispose => {
+    const [fileHashMap, setFileHashMap] = createSignal(new Map<string, FileHashInfo>());
+    const [selectedFiles, setSelectedFiles] = createSignal(new Set([path]));
+    const computation = useHashComputation({
+      discoveredFiles: () => [file], selectedFiles, setSelectedFiles, fileHashMap, setFileHashMap,
+      fileInfoMap: () => new Map(), hashHistory: () => new Map(),
+      selectedHashAlgorithm: () => algorithm, recordHashToHistory: vi.fn(),
+      updateFileStatus: vi.fn(), updateFileStatusThrottled: vi.fn(), loadFileInfo: vi.fn(),
+      setWorking: vi.fn(), setOk: vi.fn(), setError: vi.fn(),
+    });
+    mockInvoke.mockImplementation(async (command) => {
+      if (command === "e01_v3_verify") return hash;
+      if (command === "logical_info_fast") return { e01: { stored_hashes: [{ hash, algorithm }] } };
+      if (command === "project_db_insert_hash" && mode === "detached") computation.detachProject();
+    });
+    try {
+      await expect(computation.hashSingleFile(file)).resolves.toBe(hash);
+      const insert = mockInvoke.mock.calls.find(([cmd]) => cmd === "project_db_insert_hash");
+      expect(insert?.[1].hash.id).toBeTruthy();
+      const records = mockInvoke.mock.calls.filter(([cmd]) => cmd === "project_db_insert_verification");
+      if (mode === "active") {
+        expect(records).toHaveLength(1);
+        expect(records[0][1].v).toMatchObject({ hashId: insert?.[1].hash.id, result: "match" });
+      } else {
+        expect(records).toEqual([]);
+      }
+    } finally {
+      dispose();
+    }
+  });
+});
