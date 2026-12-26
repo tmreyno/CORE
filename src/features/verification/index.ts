@@ -63,7 +63,7 @@ export function determineVerification(
 /**
  * Compare two hash values accounting for algorithm naming variations.
  * Case-insensitive comparison with algorithm normalization.
- * 
+ *
  * @param hash1 - First hash value
  * @param hash2 - Second hash value
  * @param algorithm1 - Algorithm for first hash
@@ -88,7 +88,7 @@ export function compareHashes(
 /**
  * Find matching stored hash for a computed hash.
  * Returns the first stored hash that matches both algorithm and value.
- * 
+ *
  * @param computedHash - Computed hash value
  * @param computedAlgorithm - Algorithm used for computed hash
  * @param storedHashes - Array of stored hashes to check
@@ -113,7 +113,7 @@ export function findMatchingStoredHash(
 
 /**
  * Check if stored hashes contain a specific algorithm.
- * 
+ *
  * @param storedHashes - Array of stored hashes
  * @param algorithm - Algorithm to check for
  * @returns true if algorithm is present in stored hashes
@@ -134,7 +134,7 @@ export function hasStoredHashForAlgorithm(
 /**
  * Deduplicate stored hashes by algorithm.
  * If multiple hashes exist for the same algorithm, keeps the first one.
- * 
+ *
  * @param hashes - Array of stored hash entries (may contain duplicates)
  * @returns Deduplicated array
  */
@@ -161,7 +161,7 @@ export function deduplicateStoredHashes(
 /**
  * Group stored hashes by algorithm.
  * Returns a map of normalized algorithm names to their hash entries.
- * 
+ *
  * @param hashes - Array of stored hash entries
  * @returns Record mapping algorithm names to hash entries
  */
