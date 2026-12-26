@@ -8,9 +8,9 @@ use super::{
     artifact_extension_matches, insert_joined_metadata, push_unique_limited,
     truncate_metadata_value, MAX_SYSTEM_IDENTITY_LIST_ITEMS,
 };
+use crate::artifact_readers::binary::{analyze_binary_bytes, BinaryFormat, BinaryInfo};
 use crate::commands::hash::{open_hash_source, HashSourceInput};
 use crate::common::{read_range_fully, NormalizedArtifact};
-use crate::viewer::document::binary::{analyze_binary_bytes, BinaryFormat, BinaryInfo};
 use std::collections::BTreeMap;
 
 const BINARY_ARTIFACT_SOURCE_MAX_BYTES: u64 = 512 * 1024 * 1024;

@@ -41,7 +41,24 @@ hardware before drawing performance conclusions.
 ## Native checks
 
 The reference workspace formatting check found two long assertions in
-`crates/ffx-common/src/artifacts.rs`. Only their line wrapping needs to
-change. The reference and reorganized Rust suites use a locked workspace
+`crates/ffx-common/src/artifacts.rs`. The formatting change only wraps these two assertions. The reference and reorganized Rust suites use a locked workspace
 and a single test thread per executable. The saved-case compatibility test
 uses the same synthetic file in Rust and TypeScript.
+
+The acquisition-only Rust configuration on the original tree and the first
+migration draft both failed with the same 58 compile errors at the same
+source locations. Four artifact extractors used dependencies restricted
+to the review configuration. The fix makes binary, EXIF, registry and
+SQLite readers shared while leaving document rendering and review commands
+gated. It uses the versions already in the lockfile.
+
+To reproduce the local workspace comparison with reduced code generation
+for the desktop package, use the following command for each tree. These
+options do not change repository profiles or the list of enabled features.
+
+```sh
+cargo test --locked --workspace --no-fail-fast \
+  --config 'profile.dev.package.core-ffx.opt-level=0' \
+  --config 'profile.dev.package.core-ffx.debug=0' \
+  -- --test-threads=1
+```

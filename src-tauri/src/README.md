@@ -1,132 +1,47 @@
-# CORE-FFX Rust Backend
+# CORE-FFX Rust backend
 
-Tauri v2 backend for the CORE-FFX forensic file explorer.
+The [backend map](../../docs/architecture/BACKEND.md) describes ownership,
+the lifetime of a window, service boundaries and storage. The executable
+is in [main.rs](main.rs). [lib.rs](lib.rs) selects the edition and
+preserves the public library name and module paths used by integrations.
 
-## Module structure
+## Adding a command
 
-See the [backend guide](../../docs/architecture/BACKEND.md) for feature
-selection and lifecycle details, and [forensic libraries](../../docs/architecture/FORENSIC_LIBRARIES.md)
-for processing crate ownership.
+1. Keep format logic in the [workspace crates](../../docs/architecture/FORENSIC_LIBRARIES.md).
+   Put desktop orchestration in a matching service. Keep project files,
+   SQLite sessions and recovery in [storage](storage).
+2. Accept arguments and resolve the invoking window in [commands](commands).
+   Forward progress only to the original recipients. Preserve cancellation
+   semantics and return errors to the caller.
+3. Register the command in [full.rs](app/full.rs) and, for shared commands,
+   [acquire.rs](app/acquire.rs). Builder plugins live in [app/mod.rs](app/mod.rs).
+4. Update the matching [frontend API](../../docs/architecture/FRONTEND.md)
+   and [command contract](../../docs/architecture/COMMANDS.md).
+   Check the emitted event names and the payload from both ends.
 
-```text
-main.rs               Executable entry
-lib.rs                Feature dispatch and public Rust imports
-app/                  Plugins, menus, desktop lifecycle and handler lists
-commands/             Tauri commands, arguments and event dispatch
-services/             Acquisition, hashing, verified export and cancellation
-storage/              SQLite, project persistence, window sessions and recovery
-project/              Project types and merge operations
-adapters/             Format integration, companion logs and nested archives
-infrastructure/       Logging, runtime paths and shared primitives
-viewer/               Text, hex and document viewers
-search/               Review indexing and queries
-dedup/                Deduplication
-processed/            Imported forensic databases
-report/               Reports, templates and optional AI assistance
+## Following existing features
+
+| Area | Entry points |
+| --- | --- |
+| Container routing and format detection | [Container adapters](adapters/containers), [formats](adapters/formats.rs) |
+| Evidence verification and export | [Hashing](services/hashing), [acquisition](services/acquisition), [verified copy](services/export) |
+| Load or save a case | [Project types](project), [JSON persistence](storage/project_file), [window sessions](storage/sessions), [SQLite](storage/project_db) |
+| Review | [Search](search), [processed databases](processed), [deduplication](dedup) |
+| Universal, document and database viewers | [Viewer commands](viewer/document/commands.rs), [format detection](viewer/document/universal), [shared readers](adapters/artifacts) |
+| Reports | [Report generation](report), including PDF, DOCX, HTML and Markdown |
+
+## Checks from the workspace root
+
+```sh
+npm run check:contracts
+cargo check --locked --workspace
+cargo test --locked -p core-ffx --lib viewer::document::
+cargo test --locked -p core-ffx --test project_compatibility
+cargo test --locked -p core-ffx --test ewf_roundtrip
 ```
 
-## Viewer/Document Module
-
-The `viewer/document/` module provides universal file viewing capabilities:
-
-```text
-viewer/document/
-├── mod.rs            # Document service and exports
-├── universal/        # UniversalFormat detection and ViewerType hints
-├── commands.rs       # Tauri viewer commands
-├── types.rs          # Document types (DocumentContent, metadata)
-├── error.rs          # Error handling
-├── pdf/              # PDF viewing (lopdf)
-├── docx/             # Word documents (docx-rs)
-├── html.rs           # HTML viewing
-├── markdown.rs       # Markdown viewing
-├── exif.rs           # EXIF metadata extraction (kamadak-exif)
-├── email.rs          # EML/MBOX parsing (mail-parser)
-├── binary.rs         # PE/ELF/Mach-O analysis (goblin)
-├── plist_viewer.rs   # Apple plist parsing (plist)
-└── spreadsheet.rs    # Excel/CSV/ODS (calamine)
-```
-
-## Supported Formats
-
-### Containers (Full Parsing)
-
-| Format | Extensions | Module |
-|--------|------------|--------|
-| AD1 | `.ad1`, `.ad2`... | `adapters/ad1/` |
-| E01/Ex01 | `.E01`, `.Ex01` | `adapters/ewf/` |
-| L01/Lx01 | `.L01`, `.Lx01` | `adapters/ewf/` |
-| Raw | `.dd`, `.raw`, `.img`, `.001` | `adapters/raw/` |
-| UFED | `.ufd`, `.ufdr`, `.ufdx` | `adapters/ufed/` |
-| Archives | `.zip`, `.7z`, `.rar` | `adapters/archive/` |
-
-### Container/Archive Creation
-
-| Format | Extensions | Module | Notes |
-|--------|------------|--------|-------|
-| E01/Ex01 | `.E01`, `.Ex01` | `commands/ewf_export.rs` via `libewf-ffi` | Physical disk images, Deflate/BZIP2 |
-| L01 | `.L01` | `commands/l01_export.rs` via `adapters/l01_writer/` | Logical file collections, pure-Rust |
-| 7z | `.7z` | `commands/archive_create/` via `sevenzip-ffi` | AES-256, LZMA2, multi-volume |
-
-### Universal File Viewers
-
-| Category | Formats | Crate |
-|----------|---------|-------|
-| Documents | PDF, DOCX, HTML, MD | lopdf, docx-rs |
-| Images | PNG, JPEG, GIF, WebP, HEIC | image, kamadak-exif |
-| Email | EML, MBOX | mail-parser |
-| Binaries | PE, ELF, Mach-O | goblin |
-| Data | Plist, JSON, XML | plist, serde_json |
-| Spreadsheets | XLSX, CSV, ODS | calamine |
-
-## Tauri Commands
-
-Tauri commands are declared with `#[tauri::command]` and registered in
-[app/full.rs](app/full.rs) and [app/acquire.rs](app/acquire.rs). See
-[the contract guide](../../docs/architecture/COMMANDS.md) for the registration
-inventory, payload checks and known exceptions.
-
-## Report Outputs
-
-| Format | Crate | Notes |
-|--------|-------|-------|
-| PDF | genpdf | Primary output |
-| DOCX | docx-rs | Microsoft Word |
-| HTML | native | Web viewing |
-| Markdown | native | Plain text |
-| Typst | typst | Optional feature: `typst-reports` |
-
-AI features are gated by the `ai-assistant` feature flag.
-
-## Build
-
-```bash
-cd src-tauri
-cargo build --release
-```
-
-## Test
-
-```bash
-cd src-tauri
-cargo test                              # All tests
-cargo test viewer::document::           # Document module tests
-cargo test --test project_compatibility # Existing case round-trip
-cargo test --test ewf_roundtrip        # E01 interoperability
-```
-
-## Library Name
-
-The crate is named `ffx_check_lib`. Use this for test imports:
-
-```rust
-use ffx_check_lib::viewer::document::universal::UniversalFormat;
-```
-
-## Key principles
-
-1. Preserve read-only access to source evidence.
-2. Use `crates/ffx-common/src/path_security.rs` for path validation.
-3. Maintain existing event scopes, names and payload keys.
-4. Propagate errors to the caller. Keep Tauri handles at the IPC boundary
-   when moving operations into a service.
+Use `ffx_check_lib` in integration tests. See the
+[regression matrix](../../docs/validation/REGRESSION_MATRIX.md) for edition,
+lifecycle and workspace checks. Use temporary destinations and read-only
+evidence. Use the [path safety helpers](../../crates/ffx-common/src/path_security.rs)
+for paths derived from untrusted input.

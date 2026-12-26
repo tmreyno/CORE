@@ -8,6 +8,7 @@
 
 pub mod ad1; // AccessData Logical Image (FTK)
 pub mod archive; // Archive formats (7z, ZIP, RAR, etc.) - READ ONLY
+pub mod artifacts; // Shared readers for project extraction and document previews
 pub mod containers; // Container abstraction layer
 pub mod ewf; // Expert Witness Format (E01/L01/Ex01/Lx01) parser
 pub mod formats; // Centralized format definitions and detection

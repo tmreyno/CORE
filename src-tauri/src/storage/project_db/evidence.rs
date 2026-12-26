@@ -379,6 +379,7 @@ impl ProjectDatabase {
     }
 
     /// Keep report status tied to the particular hash record that was checked.
+    #[cfg(feature = "flavor-review")]
     pub(crate) fn latest_verification_results(&self) -> SqlResult<HashMap<String, String>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(

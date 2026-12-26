@@ -55,20 +55,18 @@
 //! assert!(service.render_html(&path).unwrap().contains("Case summary"));
 //! ```
 
-pub mod binary;
+// Preserve the document API for callers of the shared artifact readers.
+pub use crate::artifact_readers::{binary, database_viewer, error, exif, registry_viewer};
+
 pub mod commands;
-pub mod database_viewer;
 pub mod docx;
 pub mod email;
-pub mod error;
-pub mod exif;
 pub mod html;
 pub mod markdown;
 pub mod office;
 pub mod pdf;
 pub mod plist_viewer;
 pub mod pst;
-pub mod registry_viewer;
 pub mod spreadsheet;
 pub mod types;
 pub mod universal;

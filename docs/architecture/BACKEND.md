@@ -18,6 +18,7 @@ Paths below are relative to [src-tauri/src](../../src-tauri/src).
 | Change byte-source hashing, job state or drive classification | `services/hashing/{source,batch,ewf,queue,scheduling}.rs` |
 | Change verified copy, report or cancellation behavior | `services/export/` |
 | Inspect pending images, manifests or read-back verification | `services/acquisition/{verify,manifest,image}.rs` |
+| Read executable, EXIF, registry or SQLite artifacts | `adapters/artifacts/`, exposed as `artifact_readers` in both editions |
 | Resolve nested archive paths and byte ranges | `adapters/archive/nested.rs` |
 | Change logging or application directories | `infrastructure/{logging,app_paths}.rs` |
 | Define a project model or merge projects | `project/` |
@@ -30,6 +31,8 @@ Paths below are relative to [src-tauri/src](../../src-tauri/src).
 The root module re-exports the desktop format adapters, runtime helpers,
 menu and databases. Existing Rust imports such as `crate::archive` and
 `ffx_check_lib::project_db::ProjectDatabase` still identify one implementation.
+The document viewer re-exports the shared artifact readers so existing
+review callers retain their original module paths.
 The [forensic library guide](FORENSIC_LIBRARIES.md) maps each format to its crate.
 
 ## Application lifetime

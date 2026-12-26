@@ -102,6 +102,12 @@ jobs:
         working-directory: src-tauri
         run: cargo fmt -- --check
 
+      - name: Check acquisition and review configurations without default features
+        if: runner.os == 'macOS'
+        run: |
+          cargo check --locked -p core-ffx --no-default-features --features acquire --tests
+          cargo check --locked -p core-ffx --no-default-features --features review --tests
+
       - name: Run clippy
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets --all-features -- -D warnings

@@ -95,6 +95,7 @@ mod workspace_profile_types; // Type definitions for workspace profiles
 pub mod workspace_profiles; // Workspace profiles for different scenarios
 
 mod adapters;
+pub use adapters::artifacts as artifact_readers;
 pub use adapters::{ad1, archive, containers, ewf, formats, l01_writer, raw, ufed};
 mod infrastructure;
 pub use infrastructure::{app_paths, common, logging};

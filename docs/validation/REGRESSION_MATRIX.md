@@ -15,8 +15,8 @@ npm run check:frontend
 bash scripts/validation/webkit-smoke.sh  # macOS with Swift and Python 3
 cargo fmt --all -- --check
 cargo check --locked --workspace
-cargo check --locked -p core-ffx --no-default-features --features acquire
-cargo check --locked -p core-ffx --no-default-features --features review
+cargo check --locked -p core-ffx --no-default-features --features acquire --tests
+cargo check --locked -p core-ffx --no-default-features --features review --tests
 cargo clippy --locked --workspace --all-targets
 cargo test --locked --workspace --no-fail-fast -- --test-threads=1
 ```
