@@ -179,13 +179,13 @@ pub(super) fn publish(
     drop(file);
     let anchor = sha(&data);
     verify(root, &anchor)?;
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(dest)?;
     }
-    builder.create(dest)?;
+    #[cfg(not(unix))]
+    fs::create_dir(dest)?;
     for entry in fs::read_dir(root)? {
         let e = entry?;
         if e.file_name() != "manifest.json" {

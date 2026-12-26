@@ -505,13 +505,13 @@ fn create(input: &Path, sources: &[Source], dir: &Path) -> ReportResult<String> 
     let generator = ReportGenerator::new()?;
     // Exclusive creation reserves the destination. A cancelled run cannot
     // be accepted without a final manifest and an externally held digest.
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(dir)?;
     }
-    builder.create(dir)?;
+    #[cfg(not(unix))]
+    fs::create_dir(dir)?;
     publish(&dir.join(FILES[0]), |p| {
         Ok(fs::write(p, serde_json::to_vec_pretty(&r)?)?)
     })?;
