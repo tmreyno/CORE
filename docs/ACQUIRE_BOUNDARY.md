@@ -6,7 +6,7 @@
 
 ## Rust Backend Boundary
 
-The Rust backend is already cleanly separated via Cargo feature flags in `src-tauri/src/lib.rs`:
+The desktop entry point in `src-tauri/src/lib.rs` selects the handler list in `src-tauri/src/app/full.rs` or `src-tauri/src/app/acquire.rs`.
 
 - **`flavor-acquire`** — marker feature for acquire commands
 - **`flavor-review`** — gates review-only modules and commands
@@ -18,8 +18,8 @@ The Rust backend is already cleanly separated via Cargo feature flags in `src-ta
 These modules compile in ALL editions:
 
 ```
-ad1, archive, aff4, commands, common, containers, database, ewf, formats,
-l01_writer, logging, menu, project, project_db, raw, ufed, viewer (hex/text only)
+ad1, archive, commands, common, containers, database, ewf, formats,
+l01_writer, logging, menu, project, project_db, raw, ufed, viewer (hex/text)
 ```
 
 ### Review-Only Modules (`#[cfg(feature = "flavor-review")]`)
@@ -91,12 +91,13 @@ These files exist ONLY for the Acquire edition:
 - `AcquireVerifyView.tsx`
 - `StartSessionDialog.tsx`
 - `SystemInfoPanel.tsx`
-- `acquire.css`
+- `SelectionPhase.tsx`, `ProcessPhase.tsx`, `TaskCard.tsx` and `dashboardModel.ts`
 
 **Hooks (`src/features/acquisition/hooks/`):**
 - `types.ts`
 - `useAcquisitionRunner.ts`
 - `useAcquisitionSession.ts`
+- `useImportAcquisitions.ts`
 
 ### Acquire-Eligible API Files
 
@@ -152,70 +153,21 @@ These hooks are used by BOTH editions (they manage acquisition workflows):
 - `useRawExportState.ts` — raw disk image export state
 - `useTriageState.ts` — triage collection state
 
-### Edition-Aware Files (22 files with `isAcquireEdition()` checks)
+### Edition checks and imports
 
-These files contain runtime edition guards:
+Find runtime guards with `rg 'isAcquireEdition|isFullEdition' src`.
+Acquisition components use shared UI from `src/shared/components`, drive
+and device APIs from `src/features/acquisition/api`, and the export workflow
+from `src/features/export`. The dashboard also uses project history and
+settings. Keep review-only imports out of the acquisition feature.
 
-```
-App.tsx, QuickActionsBar.tsx, SettingsPanel.tsx, AppHeader.tsx,
-AppModals.tsx, AppSecondaryModals.tsx, Sidebar.tsx, WelcomeModal.tsx,
-ProjectSetupWizard.tsx, useWizardState.ts, BehaviorTab.tsx, DefaultsTab.tsx,
-PerformanceTab.tsx, useAcquisitionRunner.ts, companionHelper.ts,
-projectSetup.ts, useAppLifecycle.ts, useCommandPalette.tsx,
-useKeyboardHandler.ts, useMenuActions.ts, edition.ts, vite-env.d.ts
-```
+Run `npm run check:contracts` to compare both handler lists and check direct
+acquisition dependencies. The [boundary checker](../scripts/validation/check-boundaries.mjs)
+inspects static imports, literal lazy imports and re-exports. It does not
+establish transitive isolation.
 
----
+### Verification
 
-## Cross-Boundary Imports (to resolve)
-
-Acquire components currently import from non-Acquire paths. These must be resolved before separation:
-
-### Shared UI Primitives (candidates for core-shared)
-
-| Import | Used By | Resolution |
-|--------|---------|------------|
-| `../viewerMetadata/shared` (`CollapsibleGroup`, `MetadataRow`, `OptionalMetadataRow`) | `SystemInfoPanel` | Move to `@core-suite/components` or local `shared/` |
-| `../Toast` (`useToast`) | `AcquireIdentifyView`, `AcquireTriageView` | Move to `@core-suite/components` |
-
-### Shared Components (needed by Acquire)
-
-| Import | Used By | Resolution |
-|--------|---------|------------|
-| `../export-panel/DriveTreeBrowser` | `AcquireDashboard`, `AcquireExportView`, `AcquireIdentifyView` | Keep as shared export component |
-| `../EvidenceCollectionPanel` | `AcquireCollectionView` | Keep as shared component |
-| `../EvidenceTree/containerDetection` (`getContainerType`) | `AcquireVerifyView` | Extract utility function |
-| `../RecentProjectsList` | `AcquireDashboard` | Keep as shared component |
-| `../preferences` (`getPreference`) | `AcquireDashboard` | Keep as shared utility |
-
-### Icon Imports (already resolved)
-
-| Import | Status |
-|--------|--------|
-| `@core-suite/icons` | ✅ Already in core-shared |
-| `../icons` (local barrel) | Needs redirect to `@core-suite/icons` or keep local |
-
----
-
-## CI Build Matrix
-
-The CORE repo now validates only the full CORE-FFX build. Standalone Acquire build validation lives in the CORE-ACQ repo.
-
-| Job | Cargo Features | Vite Edition | Purpose |
-|-----|----------------|--------------|---------|
-| `test-backend` | `--all-features` (default) | — | Full Rust compilation + tests |
-| `build` | default (full) | — | Full application build |
-
----
-
-## Separation Readiness Checklist
-
-- [x] Cargo feature flags cleanly separate acquire vs review commands
-- [x] `run_acquire()` has explicit, minimal command set
-- [x] Edition detection works at build time (Vite) and runtime
-- [x] Acquire components are in dedicated `src/features/acquisition/components/` directory
-- [x] Acquire hooks are in dedicated `src/features/acquisition/hooks/` directory
-- [x] Standalone Acquire build and release ownership moved to CORE-ACQ
-- [x] Import boundary lint prevents new cross-boundary imports (`scripts/lint-acquire-boundary.sh`)
-- [ ] Cross-boundary UI imports resolved (Toast, CollapsibleGroup, etc.)
-- [ ] All shared types available via `@core-suite/types`
+The [regression matrix](validation/REGRESSION_MATRIX.md) covers the full
+desktop application and the reduced Cargo configurations. CORE-ACQ owns its
+own packaging, releases and standalone UI acceptance tests.

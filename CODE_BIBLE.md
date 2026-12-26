@@ -74,14 +74,14 @@ describe which dependencies a new module should have.
 - `src/styles/variables.css` - Single source of truth for colors, spacing, sizing
 - `tailwind.config.js` - Extends Tailwind with CSS variable references
 - `src/index.css` - Base layer, components layer, utilities
-- `src/features/acquisition/components/acquire.css` - Acquire-only workflow shell, flat sections, and process callouts
+- `src/features/acquisition/components/AcquireProcessShell.tsx` - Acquire-only workflow shell, flat sections, and process callouts
 - `postcss.config.js` - PostCSS plugins (Tailwind, Autoprefixer)
 
 **Color system:** Use semantic color classes (`bg-bg`, `text-txt`, `border-border`) that reference CSS variables for theme support.
 
 **Container type colors:** `type-ad1`, `type-e01`, `type-l01`, `type-raw`, `type-ufed`, `type-archive`
 
-**Acquire workflow rule:** Acquire process views already render inside `AcquireLayout`, so they should use the flat workflow shell classes from `src/features/acquisition/components/acquire.css` instead of stacking old desktop `card`, `info-card`, and extra panel headers inside each process step. `src/features/acquisition/components/AcquireProcessShell.tsx` is the shared wrapper for consistent back navigation, titles, and header actions across collection, triage, export, verify, and identify-style flows. In the Acquire routed export flow, `ExportPanelComponent` hides its triage tab because triage is handled by the dedicated `AcquireTriageView` route.
+**Acquire workflow rule:** Acquire process views already render inside `AcquireLayout`, so they should use the flat workflow shell classes from `src/features/acquisition/components/AcquireProcessShell.tsx` instead of stacking old desktop `card`, `info-card`, and extra panel headers inside each process step. `src/features/acquisition/components/AcquireProcessShell.tsx` is the shared wrapper for consistent back navigation, titles, and header actions across collection, triage, export, verify, and identify-style flows. In the Acquire routed export flow, `ExportPanelComponent` hides its triage tab because triage is handled by the dedicated `AcquireTriageView` route.
 
 ## Backend (`src-tauri/src/`)
 

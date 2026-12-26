@@ -1490,7 +1490,7 @@ pub async fn verify_container(
 
 ## Native Menu Bar (`menu.rs`)
 
-The native menu bar is built in `src-tauri/src/app/menu.rs` and registered via `.menu(|app| menu::build_menu(app))` in `app/mod.rs`. Event handling is wired via `.on_menu_event(|app, event| menu::handle_menu_event(app, event))`.
+The native menu bar is built in `src-tauri/src/app/menu.rs` and registered via `.menu(menu::build_menu)` in `app/full.rs` and `app/acquire.rs`. Event handling is wired via `.on_menu_event(|app, event| menu::handle_menu_event(app, event))`.
 
 **Submenus (6 on macOS, 5 on Windows/Linux):**
 
@@ -1510,7 +1510,7 @@ The native menu bar is built in `src-tauri/src/app/menu.rs` and registered via `
 
 **Multi-window:** `new_window` command creates additional windows with `WebviewWindowBuilder`. `get_window_labels` lists open windows. `create_new_window_from_app()` is a public function used by the `app/bootstrap.rs` Reopen handler to create windows from `&AppHandle` (unlike `new_window` which takes `tauri::Window`).
 
-**macOS keep-alive:** `app/bootstrap.rs` uses `.build().run()` (not `.run()`) to install a `RunEvent` handler:
+**macOS keep-alive:** Each edition uses `.build().run()` with the callback from `app/bootstrap.rs` (not `.run()`) to install a `RunEvent` handler:
 - `ExitRequested` → `api.prevent_exit()` keeps the app running when all windows are closed (standard macOS behavior)
 - `Reopen` (macOS only, `#[cfg(target_os = "macos")]`) → creates a fresh window via `menu::create_new_window_from_app()` when the dock icon is clicked with no visible windows
 - The `_app_handle` parameter is prefixed with underscore because it's only used in the macOS-specific `Reopen` arm — without this, Linux/Windows builds fail with unused-variable warnings under `-D warnings`
@@ -1520,7 +1520,7 @@ The native menu bar is built in `src-tauri/src/app/menu.rs` and registered via `
 | File | Purpose |
 |------|---------|
 | `src-tauri/src/app/menu.rs` | `build_menu()`, `handle_menu_event()`, `set_project_menu_state`, `new_window`, `get_window_labels`, `create_new_window_from_app()` |
-| `src-tauri/src/app/{mod,bootstrap}.rs` | `.menu()` + `.on_menu_event()` + `.build().run()` (macOS keep-alive: `ExitRequested` + `Reopen`) |
+| `src-tauri/src/app/{full,acquire,bootstrap}.rs` | `.menu()` + `.on_menu_event()` + `.build().run()` (macOS keep-alive: `ExitRequested` + `Reopen`) |
 | `src/app/hooks/useMenuActions.ts` | Frontend listener — `UseMenuActionsDeps` interface (30+ handlers) |
 | `src/app/AppShell.tsx` | Wires `useMenuActions` with concrete handlers, syncs project menu state |
 
@@ -3360,7 +3360,7 @@ The Acquire edition (`VITE_EDITION=acquire`) replaces the full CORE-FFX three-pa
 | `src/features/acquisition/components/AcquireVerifyView.tsx` | Hash verification with batch_hash, per-file progress bars, `initialFiles` prop for quick-hash pre-population, and reduced header chrome |
 | `src/features/acquisition/components/AcquireTriageView.tsx` | Standalone quick triage workflow with flat sections and result summary |
 | `src/features/acquisition/components/AcquireProcessShell.tsx` | Shared process-shell wrapper (back button, title bar, `headerActions` slot) used by all non-dashboard Acquire views |
-| `src/features/acquisition/components/acquire.css` | Acquire-only shell/layout styles including flat process sections and minimal workflow headers |
+| `src/features/acquisition/components/AcquireProcessShell.tsx` | Acquire-only shell/layout styles including flat process sections and minimal workflow headers |
 | `src/utils/edition.ts` | `isAcquireEdition()`, `isFullEdition()` |
 
 **Do NOT:**
