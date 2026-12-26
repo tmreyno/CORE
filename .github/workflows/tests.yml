@@ -148,6 +148,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify desktop command contracts and feature boundaries
+        run: npm run check:contracts
+
       - name: Run TypeScript type check
         run: npx tsc --noEmit
 
@@ -331,6 +334,10 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Exercise the production UI in an ephemeral WebKit profile
+        if: runner.os == 'macOS'
+        run: bash scripts/validation/webkit-smoke.sh
 
       - name: Verify AppImage startup on Ubuntu 24.04
         if: runner.os == 'Linux'
