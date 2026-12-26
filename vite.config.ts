@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 import solid from "vite-plugin-solid";
 import { readFileSync } from "fs";
@@ -15,7 +16,10 @@ export default defineConfig(async ({ mode }) => {
   return {
     // Linked core-shared packages have their own node_modules. In a packaged
     // build, providers and dynamically mounted views must share Solid's owner.
-    resolve: { dedupe: ["solid-js"] },
+    resolve: {
+      alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+      dedupe: ["solid-js"],
+    },
     plugins: [
       solid({
         // Process solid-icons JSX files with Solid's transform
