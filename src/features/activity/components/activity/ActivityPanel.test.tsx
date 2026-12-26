@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { save } from "@tauri-apps/plugin-dialog";
 import { ActivityPanel } from "./ActivityPanel";
 import { createEmptyProject } from "@/types/project";
-import { ToastProvider } from "@/components/Toast";
+import { ToastProvider } from "@/shared/components/Toast";
 
 function renderComponent(component: () => any) {
   const container = document.createElement("div");

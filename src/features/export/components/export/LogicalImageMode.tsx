@@ -14,7 +14,7 @@ import {
   HiOutlineCog6Tooth,
   HiOutlineInformationCircle,
   HiOutlineFunnel,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { CaseMetadataSection } from "./CaseMetadataSection";
 import { SplitSizeSelector } from "./SplitSizeSelector";
 

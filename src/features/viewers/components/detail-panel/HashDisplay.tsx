@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show, For, Component, Accessor, createMemo } from "solid-js";
-import { HiOutlineLockClosed, HiOutlineDocumentDuplicate, HiOutlineCheck, HiOutlineExclamationTriangle } from "@/components/icons";
+import { HiOutlineLockClosed, HiOutlineDocumentDuplicate, HiOutlineCheck, HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import { CoreProgressBar } from "@core-suite/icons";
 import { algorithmsMatch, type FileHashInfo } from "@/types/hash";
 import type { StoredHash, HashAlgorithm } from "@/types";

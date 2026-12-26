@@ -9,7 +9,7 @@ import {
   HiOutlineUser,
   HiOutlineCalendar,
   HiOutlineClock,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { ProjectSession } from "@/types/project";
 import { formatDuration, formatTimestamp } from "./helpers";
 

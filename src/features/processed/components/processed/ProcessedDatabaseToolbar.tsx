@@ -14,7 +14,7 @@ import {
   HiOutlineMagnifyingGlass,
   HiOutlinePlus,
   HiOutlineTrash,
-} from '@/components/icons';
+} from '@/shared/components/icons';
 
 interface ProcessedDatabaseToolbarProps {
   databaseCount: number;

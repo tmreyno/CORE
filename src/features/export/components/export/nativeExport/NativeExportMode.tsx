@@ -7,7 +7,7 @@
 // NativeExportMode - Combined file export + 7z archive creation with sub-tabs
 
 import { Component, Show } from "solid-js";
-import { HiOutlineArchiveBox, HiOutlineArrowUpTray } from "@/components/icons";
+import { HiOutlineArchiveBox, HiOutlineArrowUpTray } from "@/shared/components/icons";
 import { FileExportTab } from "./FileExportTab";
 import { ArchiveTab } from "./ArchiveTab";
 import type { NativeExportModeProps } from "./types";

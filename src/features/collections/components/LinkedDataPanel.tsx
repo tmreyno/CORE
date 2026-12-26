@@ -31,7 +31,7 @@ import {
   HiOutlineXCircle,
   HiOutlineShieldCheck,
   HiOutlineXMark,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { CollapsibleGroup, OptionalMetadataRow, SectionHeader, SummaryRow } from "@/features/viewers/components/viewerMetadata/shared";
 import { printDocument } from "@/features/viewers/components/document/documentHelpers";
 import { logger } from "@/utils/logger";

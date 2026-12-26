@@ -11,7 +11,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineCheck,
   HiOutlineXMark,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { FilterPresetsDropdownProps, QuickFilter } from "./types";
 import { DEFAULT_QUICK_FILTERS } from "./constants";
 import { getQuickFilterIcon } from "./helpers";

@@ -40,9 +40,9 @@ import {
   HiOutlineBookmark,
   HiOutlineRectangleGroup,
   HiOutlineCommandLine,
-} from "@/components/icons";
-import { Kbd } from "@/components/ui/Kbd";
-import { ContextMenu, createContextMenu, type ContextMenuItem } from "@/components/ContextMenu";
+} from "@/shared/components/icons";
+import { Kbd } from "@/shared/components/ui/Kbd";
+import { ContextMenu, createContextMenu, type ContextMenuItem } from "@/shared/components/ContextMenu";
 
 // =============================================================================
 // Types

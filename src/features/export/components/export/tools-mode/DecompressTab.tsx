@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { HiOutlineInformationCircle } from "@/components/icons";
+import { HiOutlineInformationCircle } from "@/shared/components/icons";
 import type { Accessor } from "solid-js";
 import { ToolsBrowserDialogMessage, createToolsBrowserDialogGuard } from "./browserDialogGuard";
 

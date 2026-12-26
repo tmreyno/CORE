@@ -17,8 +17,8 @@
 
 import { Show } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { ChipIcon } from "@/components/icons";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
+import { ChipIcon } from "@/shared/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { BinaryViewerProps } from "./types";
 import { useBinaryData } from "./useBinaryData";

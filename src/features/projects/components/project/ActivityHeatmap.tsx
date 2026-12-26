@@ -6,7 +6,7 @@ import {
   HiOutlineClock,
   HiOutlineChartBar,
   HiOutlineX,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 interface ActivityHeatmapProps {
   isOpen: boolean;

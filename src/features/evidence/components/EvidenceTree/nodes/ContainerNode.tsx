@@ -17,14 +17,14 @@ import {
   HiOutlineArchiveBox,
   HiOutlineCircleStack,
   HiOutlineDevicePhoneMobile,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { 
   ExpandIcon,
   TREE_ROW_BASE_CLASSES,
   TREE_ROW_SELECTED_CLASSES,
   TREE_ROW_NORMAL_CLASSES,
   getTreeIndent,
-} from "@/components/tree";
+} from "@/shared/components/tree";
 import { formatBytes } from "@/utils";
 
 /** Container info passed to ContainerNode */

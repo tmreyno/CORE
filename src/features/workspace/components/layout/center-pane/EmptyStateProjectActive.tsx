@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { For, Show, createMemo, createSignal, type Accessor } from "solid-js";
-import { HiOutlineArchiveBox, HiOutlineBookmark, HiOutlineClock, HiOutlineFolderOpen } from "@/components/icons";
+import { HiOutlineArchiveBox, HiOutlineBookmark, HiOutlineClock, HiOutlineFolderOpen } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { ProjectActions } from "./types";
 

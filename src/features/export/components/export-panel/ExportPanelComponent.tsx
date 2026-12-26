@@ -5,8 +5,8 @@
 // =============================================================================
 
 import { Show, createEffect, untrack } from "solid-js";
-import { HiOutlineFolderOpen } from "@/components/icons";
-import { useToast } from "@/components/Toast";
+import { HiOutlineFolderOpen } from "@/shared/components/icons";
+import { useToast } from "@/shared/components/Toast";
 import { useExportState } from "../../hooks/useExportState";
 import { PhysicalImageMode } from "../export/PhysicalImageMode";
 import { LogicalImageMode } from "../export/LogicalImageMode";

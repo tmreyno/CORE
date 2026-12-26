@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show, For, Component, Accessor } from "solid-js";
-import { HiOutlineFolder, HiOutlineDocument } from "@/components/icons";
+import { HiOutlineFolder, HiOutlineDocument } from "@/shared/components/icons";
 import type { TreeEntry } from "@/types";
 import { formatBytes } from "@/utils";
 

@@ -8,7 +8,7 @@ import {
   HiOutlineArrowsRightLeft,
   HiOutlineCheckCircle,
   HiOutlineExclamationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { ComparisonSummaryBar } from "./ComparisonSummaryBar";
 import { ComparisonTabs } from "./ComparisonTabs";
 import { ComparisonColumn } from "./ComparisonColumn";

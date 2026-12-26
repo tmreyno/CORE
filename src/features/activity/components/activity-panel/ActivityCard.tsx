@@ -19,13 +19,13 @@ import {
   HiOutlineFolderOpen,
   HiOutlinePause,
   HiOutlinePlay,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import {
   getDuration,
   formatDuration,
 } from "../../../../types/activity";
 import { formatBytes } from "@/utils";
-import { createProgressTracker } from "@/hooks/useProgressTracker";
+import { createProgressTracker } from "@/shared/hooks/useProgressTracker";
 import type { ActivityCardProps } from "./types";
 
 /**

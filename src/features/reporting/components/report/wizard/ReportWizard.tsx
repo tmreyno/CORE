@@ -23,7 +23,7 @@
 
 import { onMount } from "solid-js";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { ReportWizardProps } from "./types";
 import { WizardProvider } from "./WizardContext";
 import { WizardLayout } from "./WizardLayout";

@@ -14,7 +14,7 @@ import {
   HiOutlineArchiveBox,
   HiOutlineArrowRightOnRectangle,
   HiOutlineUserGroup,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 import { formatBytes, formatOffsetLabel, getBasename } from "@/utils";
 

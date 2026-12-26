@@ -14,7 +14,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineChevronRight,
   HiOutlineUserGroup,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { GlobalExaminer } from "./types";
 
 export interface GlobalExaminersPanelProps {

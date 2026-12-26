@@ -35,7 +35,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineArchiveBox,
   HiOutlineDocumentText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import {
   analyzeDuplicates,
   exportDedupCsv,

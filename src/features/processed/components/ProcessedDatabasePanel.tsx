@@ -11,7 +11,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import {
   HiOutlineExclamationTriangle,
   HiOutlineXMark,
-} from '@/components/icons';
+} from '@/shared/components/icons';
 import type { 
   ProcessedDatabase, ArtifactInfo,
   ArtifactCategorySummary, AxiomCaseInfo

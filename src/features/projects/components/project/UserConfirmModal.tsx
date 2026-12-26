@@ -6,14 +6,14 @@
 
 import { Component, Show, For, createSignal, onMount } from "solid-js";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import {
   HiOutlineUserCircle,
   HiOutlineXMark,
   HiOutlineCheckCircle,
   HiOutlineChevronDown,
   HiOutlineChevronRight,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { UserProfile, AppPreferences } from "@/features/settings/components/preferences";
 import { applyProfileToPreferences } from "@/features/settings/components/preferences";
 

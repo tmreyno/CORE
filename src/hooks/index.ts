@@ -89,8 +89,8 @@ export type { ProjectActions, UseProjectActionsDeps } from "../features/projects
  * Reactive loading state for wrapping async operations with progress indicators.
  * @see {@link useLoadingState}
  */
-export { useLoadingState } from "./useLoadingState";
-export type { LoadingStateReturn } from "./useLoadingState";
+export { useLoadingState } from "../shared/hooks/useLoadingState";
+export type { LoadingStateReturn } from "../shared/hooks/useLoadingState";
 
 /**
  * Hook for unified lazy loading across all container types.
@@ -192,7 +192,7 @@ export type { Theme, ResolvedTheme, ThemeActions } from "../features/settings/ho
  * const trapRef = useFocusTrap(() => containerRef(), () => isOpen());
  * ```
  */
-export { useFocusTrap, createFocusTrap } from "./useFocusTrap";
+export { useFocusTrap, createFocusTrap } from "../shared/hooks/useFocusTrap";
 
 // ============================================================================
 // Undo/Redo History
@@ -228,8 +228,8 @@ export {
   HistoryProvider,
   createStateCommand,
   createBatchCommand
-} from "./useHistory";
-export type { Command, HistoryState, HistoryActions, UseHistoryOptions } from "./useHistory";
+} from "../shared/hooks/useHistory";
+export type { Command, HistoryState, HistoryActions, UseHistoryOptions } from "../shared/hooks/useHistory";
 
 /**
  * Hook for managing resizable panels.
@@ -252,8 +252,8 @@ export type { Command, HistoryState, HistoryActions, UseHistoryOptions } from ".
  * <div onMouseDown={panel.startDrag}>Resize</div>
  * ```
  */
-export { usePanelResize, useDualPanelResize } from "./usePanelResize";
-export type { PanelResizeOptions, UsePanelResizeReturn, DualPanelResizeOptions, UseDualPanelResizeReturn } from "./usePanelResize";
+export { usePanelResize, useDualPanelResize } from "../shared/hooks/usePanelResize";
+export type { PanelResizeOptions, UsePanelResizeReturn, DualPanelResizeOptions, UseDualPanelResizeReturn } from "../shared/hooks/usePanelResize";
 
 // ============================================================================
 // Application-Level Hooks
@@ -270,7 +270,7 @@ export { usePreferenceEffects } from "../features/settings/hooks/usePreferenceEf
  * Hook to manage application UI state (modals, views, panels, etc.).
  * @see {@link useAppState}
  */
-export { useAppState } from "./useAppState";
+export { useAppState } from "../app/hooks/useAppState";
 export type { 
   ModalState, 
   ViewState, 
@@ -278,7 +278,7 @@ export type {
   LeftPanelState, 
   LeftPanelMode,
   AppState 
-} from "./useAppState";
+} from "../app/hooks/useAppState";
 
 /**
  * Hook to manage unified center pane tabs.
@@ -296,30 +296,30 @@ export type {
  * Hook to manage global keyboard shortcuts.
  * @see {@link useKeyboardHandler}
  */
-export { useKeyboardHandler } from "./useKeyboardHandler";
-export type { KeyboardHandlerDeps } from "./useKeyboardHandler";
+export { useKeyboardHandler } from "../app/hooks/useKeyboardHandler";
+export type { KeyboardHandlerDeps } from "../app/hooks/useKeyboardHandler";
 
 /**
  * Hook to manage window title with project name and unsaved indicator.
  * @see {@link useWindowTitle}
  */
-export { useWindowTitle, setWindowTitle } from "./useWindowTitle";
-export type { UseWindowTitleOptions } from "./useWindowTitle";
+export { useWindowTitle, setWindowTitle } from "../app/hooks/useWindowTitle";
+export type { UseWindowTitleOptions } from "../app/hooks/useWindowTitle";
 
 /**
  * Hook to confirm before closing window with unsaved changes.
  * @see {@link useCloseConfirmation}
  */
-export { useCloseConfirmation, confirmUnsavedChanges } from "./useCloseConfirmation";
-export type { UseCloseConfirmationOptions } from "./useCloseConfirmation";
+export { useCloseConfirmation, confirmUnsavedChanges } from "../app/hooks/useCloseConfirmation";
+export type { UseCloseConfirmationOptions } from "../app/hooks/useCloseConfirmation";
 
 /**
  * Helper functions for search and context menus.
  * @see {@link createSearchHandlers}
  * @see {@link createContextMenuBuilders}
  */
-export { createSearchHandlers, createContextMenuBuilders } from "./useAppActions";
-export type { AppActionsDeps } from "./useAppActions";
+export { createSearchHandlers, createContextMenuBuilders } from "../app/hooks/useAppActions";
+export type { AppActionsDeps } from "../app/hooks/useAppActions";
 
 /**
  * Search index lifecycle (Tantivy full-text search).
@@ -457,8 +457,8 @@ export type {
   MergeStrategy
 } from "../features/projects/hooks/useProjectComparison";
 
-export { useMenuActions } from "./useMenuActions";
-export type { UseMenuActionsDeps } from "./useMenuActions";
+export { useMenuActions } from "../app/hooks/useMenuActions";
+export type { UseMenuActionsDeps } from "../app/hooks/useMenuActions";
 
 /**
  * Hook for workspace mode management (feature module show/hide)

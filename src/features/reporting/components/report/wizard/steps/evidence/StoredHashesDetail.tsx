@@ -10,7 +10,7 @@
 
 import { additionalAd1References } from "@/utils/ad1References";
 import { Show, For } from "solid-js";
-import { HiOutlineFingerPrint, HiOutlineShieldCheck } from "@/components/icons";
+import { HiOutlineFingerPrint, HiOutlineShieldCheck } from "@/shared/components/icons";
 import type { ContainerInfo } from "@/types/containerInfo";
 import { formatHashDate } from "@/utils";
 

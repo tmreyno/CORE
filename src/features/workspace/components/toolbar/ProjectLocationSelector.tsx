@@ -16,7 +16,7 @@
 
 import { Component, For, Show } from "solid-js";
 import { splitPath } from "@/utils/pathUtils";
-import { HiOutlineFolderOpen, HiOutlineChevronDown } from "@/components/icons";
+import { HiOutlineFolderOpen, HiOutlineChevronDown } from "@/shared/components/icons";
 
 export interface ProjectLocation {
   id: string;

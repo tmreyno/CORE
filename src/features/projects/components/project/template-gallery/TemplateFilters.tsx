@@ -11,7 +11,7 @@ import {
   HiOutlineViewList,
   HiOutlineArrowUpTray,
   HiOutlineDocumentText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { TemplateCategory } from "../../../hooks/useProjectTemplates";
 
 type ViewMode = "grid" | "list";

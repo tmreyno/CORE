@@ -8,7 +8,7 @@ import type { Component } from "solid-js";
 import {
   HiOutlineBookmark,
   HiOutlineDocumentText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 export const BookmarksNotesContent: Component = () => (
   <div class="space-y-4">

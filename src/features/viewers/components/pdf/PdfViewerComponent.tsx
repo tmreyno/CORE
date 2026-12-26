@@ -6,7 +6,7 @@
 
 import { Show } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import { PdfToolbar } from "./PdfToolbar";
 import { PdfThumbnails } from "./PdfThumbnails";
 import { usePdfViewer } from "./usePdfViewer";

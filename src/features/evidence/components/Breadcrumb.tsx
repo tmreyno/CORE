@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { For, Show, JSX } from "solid-js";
-import { HiOutlineFolder, HiOutlineDocument } from "@/components/icons";
+import { HiOutlineFolder, HiOutlineDocument } from "@/shared/components/icons";
 import { splitPath } from "@/utils/pathUtils";
 
 export interface BreadcrumbItem {

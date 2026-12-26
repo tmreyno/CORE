@@ -9,8 +9,8 @@
  */
 
 import { Show, For, type Component, type Accessor } from "solid-js";
-import { HiOutlineEnvelope, HiOutlinePaperClip } from "@/components/icons";
-import { TimeIcon } from "@/components/icons";
+import { HiOutlineEnvelope, HiOutlinePaperClip } from "@/shared/components/icons";
+import { TimeIcon } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import { formatEmailDate } from "./helpers";
 import type { PstFolderInfo, PstMessageDetail as PstMessageDetailType } from "@/types/pst";

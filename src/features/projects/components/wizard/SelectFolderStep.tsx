@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, createSignal } from 'solid-js';
-import { HiOutlineFolder, HiOutlineDocumentDuplicate, HiOutlineArrowLeft } from '@/components/icons';
+import { HiOutlineFolder, HiOutlineDocumentDuplicate, HiOutlineArrowLeft } from '@/shared/components/icons';
 import { isTauri } from '@/utils/platform';
 
 interface SelectFolderStepProps {

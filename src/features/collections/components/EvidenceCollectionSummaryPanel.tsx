@@ -39,10 +39,10 @@ import {
   HiOutlineChevronDown,
   HiOutlineChevronRight,
   HiOutlineTableCells,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { OptionalMetadataRow, StatusBadge } from "@/features/viewers/components/viewerMetadata/shared";
 import { printDocument } from "@/features/viewers/components/document/documentHelpers";
-import { useToast } from "@/components/Toast";
+import { useToast } from "@/shared/components/Toast";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 import type { DbEvidenceCollection, DbCollectedItem } from "@/types/projectDb";

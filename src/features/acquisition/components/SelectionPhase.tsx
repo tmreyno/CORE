@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, For, createSignal, createMemo, type Accessor } from "solid-js";
-import { HiOutlineCircleStack, HiOutlineFolderOpen, HiOutlineCpuChip, HiOutlineShieldExclamation, HiOutlinePlayCircle, HiOutlineTrash, ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { HiOutlineCircleStack, HiOutlineFolderOpen, HiOutlineCpuChip, HiOutlineShieldExclamation, HiOutlinePlayCircle, HiOutlineTrash, ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 import type { DriveInfo } from "../api/drives";
 import { PhysicalDevicePicker, SectorRecovery, isPhysicalDevice } from "@/features/export/components/export/PhysicalDevicePicker";
 import { DriveTreeBrowser } from "@/features/export/components/export-panel/DriveTreeBrowser";

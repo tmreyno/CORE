@@ -11,7 +11,7 @@ import {
   HiOutlineChevronDown, 
   HiOutlinePlus, 
   HiOutlineArrowUpTray,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { ProfileListItem } from "./ProfileListItem";
 import { ProfileFormDialog } from "./ProfileFormDialog";
 import { ImportProfileDialog } from "./ImportProfileDialog";

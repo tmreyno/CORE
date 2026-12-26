@@ -6,7 +6,7 @@
 
 import { Component, createSignal, Show, For } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Toggle } from "@/components/ui";
+import { Toggle } from "@/shared/components/ui";
 import { SettingGroup, SettingRow } from "./";
 import {
   HiOutlineUserPlus,
@@ -17,7 +17,7 @@ import {
   HiOutlineUserCircle,
   HiOutlineChevronDown,
   HiOutlineChevronRight,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { AppPreferences, UserProfile } from "../preferences";
 import {
   createEmptyProfile,

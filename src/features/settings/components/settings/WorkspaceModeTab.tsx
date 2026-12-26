@@ -30,7 +30,7 @@ import {
   HiOutlineArrowUpTray,
   HiOutlineChartBar,
   HiOutlineCheckCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 // Map module IDs to icon components for the settings UI
 const MODULE_ICONS: Record<string, Component<{ class?: string }>> = {

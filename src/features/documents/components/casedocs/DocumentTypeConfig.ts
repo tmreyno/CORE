@@ -28,7 +28,7 @@ import {
   HiOutlineCircleStack,
   HiOutlineFilm,
   HiOutlineMusicalNote,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { CaseDocumentType } from "@/types";
 import type { Component } from "solid-js";
 

@@ -19,7 +19,7 @@ import {
   HiOutlineKey,
   HiOutlineDocument,
   HiOutlineMagnifyingGlass,
-} from '@/components/icons';
+} from '@/shared/components/icons';
 import { getDbTypeName, getDbTypeIcon, ellipsePath } from '../../../../utils/processed';
 import { formatBytes } from '@/utils';
 import { getDatabaseDisplayName, getTotalKeywords, getKeywordFiles } from './processedDatabaseHelpers';

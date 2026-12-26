@@ -10,7 +10,7 @@ import { Component, For, Accessor, Setter, createSignal } from "solid-js";
 import {
   HiOutlineFingerPrint,
   HiOutlineInformationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { CaseMetadataSection } from "./CaseMetadataSection";
 
 // --- Props ---

@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, For, Show, Accessor } from 'solid-js';
-import { HiOutlineKey, HiOutlineDocument, HiOutlinePencil, HiOutlineScale } from '@/components/icons';
+import { HiOutlineKey, HiOutlineDocument, HiOutlinePencil, HiOutlineScale } from '@/shared/components/icons';
 import type { AxiomCaseInfo } from '../../../../types/processed';
 
 interface KeywordsViewProps {

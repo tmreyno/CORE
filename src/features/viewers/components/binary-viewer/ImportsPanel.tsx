@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show, For, type Accessor } from "solid-js";
-import { SearchIcon } from "@/components/icons";
+import { SearchIcon } from "@/shared/components/icons";
 import type { ImportInfo } from "./types";
 import { SectionHeader } from "./SectionHeader";
 

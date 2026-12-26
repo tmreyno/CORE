@@ -5,8 +5,8 @@
 // =============================================================================
 
 import { Show, For, onMount } from "solid-js";
-import { HiOutlinePaperClip } from "@/components/icons";
-import { TimeIcon } from "@/components/icons";
+import { HiOutlinePaperClip } from "@/shared/components/icons";
+import { TimeIcon } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { EmailInfo } from "./types";
 import { formatAddressList, formatEmailDate } from "./helpers";

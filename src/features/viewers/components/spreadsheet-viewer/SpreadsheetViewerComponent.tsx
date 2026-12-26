@@ -26,7 +26,7 @@ import {
   HiOutlinePrinter,
   HiOutlineArrowUp,
   HiOutlineArrowDown,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { logger } from "@/utils/logger";
 import {
   formatCell,

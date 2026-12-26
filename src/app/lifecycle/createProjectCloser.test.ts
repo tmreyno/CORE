@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { confirmUnsavedChanges } from "@/hooks/useCloseConfirmation";
+import { confirmUnsavedChanges } from "@/app/hooks/useCloseConfirmation";
 import { createProjectCloser } from "./createProjectCloser";
 import { useProjectCloseModal } from "./useProjectCloseModal";
 
-vi.mock("@/hooks/useCloseConfirmation", () => ({ confirmUnsavedChanges: vi.fn() }));
+vi.mock("@/app/hooks/useCloseConfirmation", () => ({ confirmUnsavedChanges: vi.fn() }));
 
 function setup() {
   const closeUi = useProjectCloseModal();

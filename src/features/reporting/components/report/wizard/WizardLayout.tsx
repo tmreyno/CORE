@@ -9,7 +9,7 @@
  */
 
 import { For, Show } from "solid-js";
-import { HiOutlineClipboardDocumentList, HiOutlineXMark } from "@/components/icons";
+import { HiOutlineClipboardDocumentList, HiOutlineXMark } from "@/shared/components/icons";
 import { useWizard } from "./WizardContext";
 import {
   CaseInfoSchemaStep,

@@ -6,8 +6,8 @@
 
 import { Show } from "solid-js";
 import { formatBytes, typeClass } from "@/utils";
-import { getContainerTypeIcon } from "@/components/tree";
-import { HiOutlineFolderOpen } from "@/components/icons";
+import { getContainerTypeIcon } from "@/shared/components/tree";
+import { HiOutlineFolderOpen } from "@/shared/components/icons";
 import { HashIndicators } from "./HashIndicators";
 import { FileTooltip } from "./FileTooltip";
 import { getTotalContainerSize, buildSizeLabel } from "./hashHelpers";

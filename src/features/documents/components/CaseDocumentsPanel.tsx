@@ -12,7 +12,7 @@
  */
 
 import { createSignal, Show, For, onMount, createMemo } from "solid-js";
-import { HiOutlineXMark, HiOutlineMagnifyingGlass, HiOutlineFolderOpen } from "@/components/icons";
+import { HiOutlineXMark, HiOutlineMagnifyingGlass, HiOutlineFolderOpen } from "@/shared/components/icons";
 import { logger } from '@/utils/logger';
 
 const log = logger.scope('CaseDocuments');

@@ -6,7 +6,7 @@ import { documentKey, useDocumentPosition } from "@/features/workspace/component
 // =============================================================================
 
 import { createSignal, createEffect, createMemo, Show, For } from "solid-js";
-import { HiOutlineDocument, HiOutlineExclamationTriangle } from "@/components/icons";
+import { HiOutlineDocument, HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import { logger } from "@/utils/logger";
 import { commands } from "@/api/commands";
 import { isTauri } from "@/utils/platform";

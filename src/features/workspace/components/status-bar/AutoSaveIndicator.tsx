@@ -9,7 +9,7 @@ import {
   HiOutlineCloud,
   HiOutlineCloudArrowUp,
   HiOutlineExclamationTriangle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 interface AutoSaveIndicatorProps {
   status: AutoSaveStatus;

@@ -6,8 +6,8 @@
 
 import { createSignal, createEffect, For, Show, onMount } from "solid-js";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { HiOutlineMagnifyingGlass } from "@/components/icons";
-import { Kbd, Shortcut, CommonShortcuts, ModifierKeys } from "@/components/ui/Kbd";
+import { HiOutlineMagnifyingGlass } from "@/shared/components/icons";
+import { Kbd, Shortcut, CommonShortcuts, ModifierKeys } from "@/shared/components/ui/Kbd";
 import type { CommandAction, CommandPaletteProps } from "./types";
 import { formatShortcut, highlightMatch } from "./helpers";
 

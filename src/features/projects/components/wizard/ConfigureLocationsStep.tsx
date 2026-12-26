@@ -13,7 +13,7 @@ import {
   HiOutlineClipboardDocumentList,
   HiOutlineFingerPrint,
   HiOutlineBookmark,
-} from '@/components/icons';
+} from '@/shared/components/icons';
 import { ProfileSelector } from '../project/ProfileSelector';
 
 interface ConfigureLocationsStepProps {

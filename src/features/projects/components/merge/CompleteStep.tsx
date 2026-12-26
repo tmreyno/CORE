@@ -9,7 +9,7 @@
  */
 
 import { Component, For, Show } from "solid-js";
-import { HiOutlineCheckCircle } from "@/components/icons";
+import { HiOutlineCheckCircle } from "@/shared/components/icons";
 import type { MergeResult } from "./types";
 
 export interface CompleteStepProps {

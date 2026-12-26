@@ -24,11 +24,11 @@ import {
 import { isTauri } from "@/utils/platform";
 import { logger } from "@/utils/logger";
 import { listenForArtifactsUpdated } from "@/utils/artifactEvents";
-import { useToast } from "@/components/Toast";
+import { useToast } from "@/shared/components/Toast";
 import {
   HiOutlineClipboardDocument,
   HiOutlineComputerDesktop,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 const log = logger.scope("SystemIdentitySummary");
 

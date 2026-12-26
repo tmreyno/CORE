@@ -35,7 +35,7 @@ import {
   HiOutlineDocumentText,
   HiOutlinePause,
   HiOutlinePlay,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 export function StatusBar(props: StatusBarProps) {
   /** Parse status message to add animated hash icons */

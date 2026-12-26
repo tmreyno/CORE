@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show } from "solid-js";
-import { HiOutlineArchiveBox } from "@/components/icons";
+import { HiOutlineArchiveBox } from "@/shared/components/icons";
 import { formatOffsetLabel } from "@/utils";
 import type { RowStyles } from "./types";
 

@@ -6,12 +6,12 @@
 
 import { Component, Show, createSignal, createMemo, createEffect, onCleanup, type Accessor } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
-import { HiOutlineCircleStack, HiOutlineFolder, HiOutlineFingerPrint, HiOutlineFolderPlus, HiOutlineDocumentCheck, HiOutlineCog6Tooth, HiOutlineQuestionMarkCircle, HiOutlineCommandLine, HiOutlineServer, HiOutlineExclamationTriangle, HiOutlineShieldExclamation, HiOutlineCheckCircle, HiOutlineComputerDesktop, HiOutlineArchiveBox } from "@/components/icons";
+import { HiOutlineCircleStack, HiOutlineFolder, HiOutlineFingerPrint, HiOutlineFolderPlus, HiOutlineDocumentCheck, HiOutlineCog6Tooth, HiOutlineQuestionMarkCircle, HiOutlineCommandLine, HiOutlineServer, HiOutlineExclamationTriangle, HiOutlineShieldExclamation, HiOutlineCheckCircle, HiOutlineComputerDesktop, HiOutlineArchiveBox } from "@/shared/components/icons";
 import { APP_NAME } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
-import type { PortableConfig } from "@/api/portable";
-import { checkFullDiskAccess, openFullDiskAccessSettings } from "@/api/fda";
-import type { FullDiskAccessStatus } from "@/api/fda";
+import type { PortableConfig } from "@/infrastructure/tauri/portable";
+import { checkFullDiskAccess, openFullDiskAccessSettings } from "@/infrastructure/tauri/fda";
+import type { FullDiskAccessStatus } from "@/infrastructure/tauri/fda";
 import type { DriveInfo } from "../api/drives";
 import type { SystemStats } from "@/hooks";
 import type { DiscoveredFile, ContainerInfo } from "@/types";

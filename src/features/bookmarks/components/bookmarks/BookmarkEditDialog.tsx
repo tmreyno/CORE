@@ -8,7 +8,7 @@ import { Component, For, createSignal } from "solid-js";
 import {
   HiOutlinePencilSquare,
   HiOutlineXMark,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { BookmarkEditDialogProps } from "./types";
 import { BOOKMARK_COLORS } from "./helpers";
 

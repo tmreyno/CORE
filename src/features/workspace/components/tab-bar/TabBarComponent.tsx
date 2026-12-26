@@ -5,9 +5,9 @@
 // =============================================================================
 
 import { For, Show } from "solid-js";
-import { HiOutlineChevronLeft, HiOutlineChevronRight, HiOutlineXMark } from "@/components/icons";
+import { HiOutlineChevronLeft, HiOutlineChevronRight, HiOutlineXMark } from "@/shared/components/icons";
 import { typeClass } from "@/utils";
-import { getContainerTypeIcon } from "@/components/tree";
+import { getContainerTypeIcon } from "@/shared/components/tree";
 import { useDragReorder, useContextMenu } from "./useDragReorder";
 import { ViewModeSelector } from "./ViewModeSelector";
 import { TabContextMenu } from "./TabContextMenu";

@@ -19,7 +19,7 @@ import {
   HiOutlineLockClosed,
   HiOutlinePlus,
   HiOutlineTrash,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { basename } from "./helpers";
 
 export interface SelectStepProps {

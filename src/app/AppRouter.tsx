@@ -6,8 +6,8 @@
 
 import { onMount, onCleanup } from "solid-js";
 import AppShell from "./AppShell";
-import { ToastProvider } from "@/components/Toast";
-import { HistoryProvider } from "@/hooks/useHistory";
+import { ToastProvider } from "@/shared/components/Toast";
+import { HistoryProvider } from "@/shared/hooks/useHistory";
 import { initAnnouncer } from "@/utils/accessibility";
 import { initGlobalErrorHandlers, removeGlobalErrorHandlers } from "@/utils/telemetry";
 import { logger } from "@/utils/logger";

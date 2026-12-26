@@ -6,7 +6,7 @@
 
 import { createSignal, Show, For, onMount } from "solid-js";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { isFullEdition } from "@/utils/edition";
 import {
   HiOutlinePaintBrush,
@@ -22,7 +22,7 @@ import {
   HiOutlineArrowUpTray,
   HiOutlineUsers,
   HiOutlineSquares2x2,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 // Import settings components (use these instead of inline definitions)
 import { 

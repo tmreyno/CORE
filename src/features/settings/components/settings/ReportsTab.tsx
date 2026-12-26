@@ -6,12 +6,12 @@
 
 import { Component, Show, createSignal } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Toggle } from "@/components/ui";
+import { Toggle } from "@/shared/components/ui";
 import { SettingGroup, SettingRow, SettingsSelect } from "./";
 import type { AppPreferences, ReportPreset } from "../preferences";
 import { getActiveUserProfile } from "../preferences";
 import { REPORT_PRESETS } from "@/features/reporting/components/report/constants";
-import { HiOutlineUserCircle } from "@/components/icons";
+import { HiOutlineUserCircle } from "@/shared/components/icons";
 import { isTauri } from "@/utils/platform";
 import { logger } from "@/utils/logger";
 const log = logger.scope("ReportsTab");

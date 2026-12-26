@@ -29,16 +29,16 @@ import {
   HiOutlineChevronRight,
   HiOutlineChevronDown,
   HiOutlinePlusCircle,
-} from "@/components/icons";
-import { ExpandIcon } from "@/components/tree/ExpandIcon";
-import { TreeIcon } from "@/components/tree/TreeIcon";
+} from "@/shared/components/icons";
+import { ExpandIcon } from "@/shared/components/tree/ExpandIcon";
+import { TreeIcon } from "@/shared/components/tree/TreeIcon";
 import {
   TREE_ROW_BASE_CLASSES,
   TREE_ROW_SELECTED_CLASSES,
   TREE_ROW_NORMAL_CLASSES,
   getTreeIndent,
-} from "@/components/tree/constants";
-import { createContextMenu, ContextMenu, type ContextMenuItem } from "@/components/ContextMenu";
+} from "@/shared/components/tree/constants";
+import { createContextMenu, ContextMenu, type ContextMenuItem } from "@/shared/components/ContextMenu";
 import type { DriveInfo } from "@/features/acquisition/api/drives";
 import { listDrives, formatDriveSize } from "@/features/acquisition/api/drives";
 import { formatBytes } from "@/utils";

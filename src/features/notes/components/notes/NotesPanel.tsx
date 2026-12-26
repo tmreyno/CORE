@@ -22,7 +22,7 @@ import {
   HiOutlineXMark,
   HiOutlineFunnel,
   HiOutlinePlusCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { NotesPanelProps, NoteTargetType } from "./types";
 import { getNoteTargetTypeLabel } from "./helpers";
 import { NoteItem } from "./NoteItem";

@@ -7,11 +7,11 @@
 import { lazy, Show, Suspense, type Component, type Accessor, type Setter } from "solid-js";
 import { CommandPalette, KeyboardShortcutsModal, DEFAULT_SHORTCUT_GROUPS, ContextMenu, WelcomeModal, TourOverlay, DEFAULT_TOUR_STEPS, ProjectSetupWizard, SearchPanel, type RecentProjectInfo } from "@/components/index";
 import type { CommandAction, ContextMenuItem, SearchPanelProps, SearchResult, ProjectLocations } from "@/components/index";
-import { CompactErrorBoundary } from "@/components/ErrorBoundary";
+import { CompactErrorBoundary } from "@/shared/components/ErrorBoundary";
 import { isFullEdition } from "@/utils/edition";
 
 // Lazy-loaded heavy components with named exports
-const PerformancePanel = lazy(() => import("@/components/PerformancePanel").then(m => ({ default: m.PerformancePanel })));
+const PerformancePanel = lazy(() => import("@/shared/components/PerformancePanel").then(m => ({ default: m.PerformancePanel })));
 const SettingsPanel = lazy(() => import("@/features/settings/components/SettingsPanel").then(m => ({ default: m.SettingsPanel })));
 const DeduplicationPanel = lazy(() => import("@/features/deduplication/components/dedup/DeduplicationPanel"));
 

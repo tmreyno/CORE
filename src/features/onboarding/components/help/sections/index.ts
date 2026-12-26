@@ -27,7 +27,7 @@ import {
   HiOutlineChartBar,
   HiOutlineAcademicCap,
   HiOutlineShieldCheck,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { HelpSection } from "../types";
 import { GettingStartedContent } from "./GettingStarted";
 import { EvidenceContainersContent } from "./EvidenceContainers";

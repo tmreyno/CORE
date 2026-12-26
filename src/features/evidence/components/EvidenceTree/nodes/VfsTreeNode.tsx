@@ -18,7 +18,7 @@ import {
   HiOutlineServerStack,
   HiOutlineRectangleStack,
   HiOutlineCommandLine,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { 
   TreeRow,
   ExpandIcon,
@@ -27,7 +27,7 @@ import {
   TREE_ROW_BASE_CLASSES,
   TREE_ROW_NORMAL_CLASSES,
   getTreeIndent,
-} from "@/components/tree";
+} from "@/shared/components/tree";
 import { formatBytes } from "@/utils";
 import type { VfsEntry, VfsPartitionInfo, NestedContainerEntry } from "@/types";
 import { isNestedContainerFile, getNestedContainerType } from "../containerDetection";

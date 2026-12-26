@@ -5,7 +5,7 @@
 // =============================================================================
 
 /** Batch verification, queue controls, progress and result reconciliation. */
-import { listenForJob } from "@/api/jobEvents";
+import { listenForJob } from "@/infrastructure/tauri/jobEvents";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { createSignal } from "solid-js";

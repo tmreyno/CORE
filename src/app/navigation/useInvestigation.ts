@@ -8,7 +8,7 @@ import { createEffect, createMemo, on, batch } from "solid-js";
 import { sourceKey } from "@/features/projects/state/reviewWorkspace";
 import { open } from "@tauri-apps/plugin-dialog";
 import { createContextMenuBuilders, useEntryNavigation } from "@/hooks";
-import { useAppHandlers } from "@/hooks/useAppHandlers";
+import { useAppHandlers } from "@/app/hooks/useAppHandlers";
 import type { DiscoveredFile } from "@/types";
 import {
   timelineEntry, fileKey, layoutDefaults, eventGroup, type Layout, type Verdict,

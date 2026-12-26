@@ -13,7 +13,7 @@ import { TypeFilterBar } from "./TypeFilterBar";
 import {
   HiOutlineFolderOpen,
   HiOutlineMagnifyingGlass,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 interface FilePanelProps {
   discoveredFiles: DiscoveredFile[];

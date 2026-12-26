@@ -15,7 +15,7 @@ import {
   HiOutlineTrash,
   HiOutlineChevronDown,
   HiOutlineChevronUp,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { useWizard } from "../../WizardContext";
 import { IAR_EVENT_CATEGORIES } from "../../../constants";
 import type { IAREntry, IAREventCategory } from "../../../types";

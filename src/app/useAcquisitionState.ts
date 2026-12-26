@@ -8,7 +8,7 @@ import { createSignal, createEffect, createMemo, on } from "solid-js";
 import { useActivityManager } from "@/hooks";
 import { isAcquireEdition } from "@/utils/edition";
 import type { AcquireView } from "@/features/acquisition/components/AcquireLayout";
-import { usePortableMode } from "@/hooks/usePortableMode";
+import { usePortableMode } from "@/app/hooks/usePortableMode";
 import { useAcquisitionSession } from "@/features/acquisition/hooks/useAcquisitionSession";
 import type { AppServices } from "@/app/useAppServices";
 import { log } from "@/app/appLog";

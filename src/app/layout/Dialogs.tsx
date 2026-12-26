@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show } from "solid-js";
-import { searchEntry } from "@/hooks/useAppActions";
+import { searchEntry } from "@/app/hooks/useAppActions";
 import { AppModals } from "@/components";
 import { AppSecondaryModals } from "@/features/workspace/components/layout/AppSecondaryModals";
 import { entryTarget } from "@/features/bookmarks/components/bookmarks/entryTarget";

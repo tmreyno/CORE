@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { HiOutlineArrowDownTray } from "@/components/icons";
+import { HiOutlineArrowDownTray } from "@/shared/components/icons";
 import type { TemplateSummary, TemplateCategory } from "../../../hooks/useProjectTemplates";
 
 interface TemplateListItemProps {

@@ -7,7 +7,7 @@
 import { render } from "solid-js/web";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { RightPanel } from "./RightPanel";
-import { ToastProvider } from "@/components/Toast";
+import { ToastProvider } from "@/shared/components/Toast";
 import type { ViewerMetadata } from "@/types/viewerMetadata";
 
 vi.mock("@/utils/platform", async (importOriginal) => ({

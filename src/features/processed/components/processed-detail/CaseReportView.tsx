@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, Accessor } from 'solid-js';
-import { HiOutlineClipboardDocument } from '@/components/icons';
+import { HiOutlineClipboardDocument } from '@/shared/components/icons';
 import type { ProcessedDatabase, AxiomCaseInfo, ArtifactCategorySummary } from '../../../../types/processed';
 import { getDbTypeName } from '../../../../utils/processed';
 import { formatBytes } from '@/utils';

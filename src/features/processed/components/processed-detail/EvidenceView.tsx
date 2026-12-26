@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, For, Show, Accessor } from 'solid-js';
-import { HiOutlineFolder } from '@/components/icons';
+import { HiOutlineFolder } from '@/shared/components/icons';
 import type { AxiomCaseInfo } from '../../../../types/processed';
 import { ellipsePath } from '../../../../utils/processed';
 import { formatBytes } from '@/utils';

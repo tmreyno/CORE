@@ -8,7 +8,7 @@ import { Show } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
 import {
   HiOutlineMagnifyingGlass,
-  } from "@/components/icons";
+  } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { ContainerDetailsSectionProps } from "./types";
 

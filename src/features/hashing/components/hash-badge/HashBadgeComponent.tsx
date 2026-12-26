@@ -31,7 +31,7 @@ import { CountBadge } from "./CountBadge";
 import {
   HiOutlineExclamationTriangle,
   HiOutlineHashtag,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 export function HashBadge(props: HashBadgeProps): JSX.Element {
   // Evaluate the current status reactively, including a failed retry.

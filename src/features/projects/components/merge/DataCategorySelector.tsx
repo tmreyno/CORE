@@ -26,7 +26,7 @@ import {
   HiOutlineArrowUpTray,
   HiOutlineChartBar,
   HiOutlineTag,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { MergeDataCategory, ProjectMergeSummary } from "./types";
 import { MERGE_CATEGORIES } from "../../api/projectMerge";
 

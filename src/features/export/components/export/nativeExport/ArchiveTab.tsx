@@ -13,7 +13,7 @@ import {
   HiOutlineShieldCheck,
   HiOutlineSparkles,
   HiOutlineLockClosed,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { formatBytes, getCompressionRatio } from "../../../api/archiveCreate";
 import { SplitSizeSelector } from "../SplitSizeSelector";
 import { FORENSIC_PRESETS, COMPRESSION_LEVELS } from "./constants";

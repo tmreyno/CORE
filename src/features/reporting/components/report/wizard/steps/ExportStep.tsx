@@ -18,7 +18,7 @@ import {
   HiOutlineXCircle,
   HiOutlineArrowUpTray,
   HiOutlineExclamationTriangle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { useWizard } from "../WizardContext";
 import { ReportReadiness } from "./ReportReadiness";
 

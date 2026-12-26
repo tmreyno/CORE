@@ -10,7 +10,7 @@ import {
   HiOutlineFolderOpen,
   HiOutlineXMark,
   HiOutlineInformationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { CenterTab } from "./types";
 
 interface SecondaryTabBarProps {

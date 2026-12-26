@@ -17,7 +17,7 @@ import {
   HiOutlineFolder,
   HiOutlineDocument,
   HiOutlineExclamationTriangle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { getBasename } from "@/utils";
 import { 
   TreeEmptyState, 
@@ -26,7 +26,7 @@ import {
   LoadMoreButton,
   TREE_INFO_BAR_CLASSES,
   TREE_INFO_BAR_PADDING,
-} from "@/components/tree";
+} from "@/shared/components/tree";
 import type { DiscoveredFile, ArchiveTreeEntry } from "@/types";
 import {
   getContainerBrowserMode,

@@ -8,7 +8,7 @@ import { Component, Show, For, createSignal } from "solid-js";
 import {
   HiOutlineChevronDown,
   HiOutlineChevronRight,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { BookmarkGroupProps } from "./types";
 import { getTargetTypeIcon, getTargetTypeLabel } from "./helpers";
 import { BookmarkItem } from "./BookmarkItem";

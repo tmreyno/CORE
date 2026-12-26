@@ -9,7 +9,7 @@ import {
   HiOutlineCheckCircle,
   HiOutlineLockClosed,
   HiOutlineDocumentText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { FileTooltipProps } from "./types";
 

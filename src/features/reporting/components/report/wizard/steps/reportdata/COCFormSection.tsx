@@ -22,7 +22,7 @@ import { For, Show, createSignal } from "solid-js";
 import {
   HiOutlinePlus,
   HiOutlineDocumentDuplicate,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import {
   CORE_BASELINE_EVIDENCE_POLICY_PACK,
   buildStructuredOptionFieldState,

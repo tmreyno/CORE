@@ -14,7 +14,7 @@ import {
   HiOutlineMagnifyingGlass,
   HiOutlineBookmark,
   HiOutlinePencilSquare,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 /** Get icon element for activity category */
 export const getCategoryIcon = (category: string): JSX.Element => {

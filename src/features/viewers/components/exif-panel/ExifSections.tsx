@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show, For } from "solid-js";
-import { TimeIcon, LocationIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon } from "@/components/icons";
+import { TimeIcon, LocationIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon } from "@/shared/components/icons";
 import type { ExifMetadata } from "./types";
 import { formatGpsCoord, googleMapsUrl, orientationName } from "./exifHelpers";
 

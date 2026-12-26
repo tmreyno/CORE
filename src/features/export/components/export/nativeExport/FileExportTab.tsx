@@ -8,7 +8,7 @@ import { Component, Show } from "solid-js";
 import {
   HiOutlineArrowUpTray,
   HiOutlineInformationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { NativeExportModeProps } from "./types";
 
 /** Sanitize export name: strip invalid filename characters, trim whitespace */

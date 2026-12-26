@@ -16,9 +16,9 @@ import {
   HiOutlineCheckCircle,
   HiOutlineInformationCircle,
   HiOutlineShieldExclamation,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { MemoryCaptureInfo, MemoryCaptureProgress, MemoryCaptureResult } from "@/features/acquisition/api/memory";
-import { createProgressTracker } from "@/hooks/useProgressTracker";
+import { createProgressTracker } from "@/shared/hooks/useProgressTracker";
 
 // --- Props ---
 

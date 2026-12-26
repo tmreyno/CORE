@@ -9,7 +9,7 @@ import { CoreSpinner } from "@core-suite/icons";
 import type { MetadataField } from "../HexViewer";
 import { isE01Container } from "@/features/evidence/components/EvidenceTree/containerDetection";
 import { readEwfImageInfo, type EwfImageInfo } from "@/features/export/api/ewfExport";
-import { HiOutlineClipboardDocument } from "@/components/icons";
+import { HiOutlineClipboardDocument } from "@/shared/components/icons";
 import { FormatHeader } from "./FormatHeader";
 import { FileInfoSection } from "./FileInfoSection";
 import { HexLocationsSection } from "./HexLocationsSection";

@@ -33,7 +33,7 @@ const log = logger.scope("AppSecondaryModals");
 
 // Lazy-loaded heavy components (code-split)
 const ReportWizard = lazy(() => import("@/features/reporting/components/report/wizard/ReportWizard").then(m => ({ default: m.ReportWizard })));
-const UpdateModal = lazy(() => import("@/components/UpdateModal"));
+const UpdateModal = lazy(() => import("@/shared/components/UpdateModal"));
 const UserConfirmModal = lazy(() => import("@/features/projects/components/project/UserConfirmModal").then(m => ({ default: m.UserConfirmModal })));
 
 // ---------------------------------------------------------------------------

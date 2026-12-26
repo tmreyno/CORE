@@ -23,7 +23,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineArrowPath,
   HiOutlineInformationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { useImportAcquisitions } from "../../hooks/useImportAcquisitions";
 import type { ImportAcquisitionsOptions } from "../../hooks/useImportAcquisitions";
 import type { DiscoveredAcquisition } from "../../api/importAcquisitions";

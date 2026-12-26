@@ -6,7 +6,7 @@
 
 import { For, type JSX, type Accessor } from "solid-js";
 import { getThemeLabel, type Theme, type ResolvedTheme } from "../hooks/useTheme";
-import { HiOutlineSun, HiOutlineMoon, HiOutlineComputerDesktop, HiOutlineSparkles } from "@/components/icons";
+import { HiOutlineSun, HiOutlineMoon, HiOutlineComputerDesktop, HiOutlineSparkles } from "@/shared/components/icons";
 
 interface ThemeSwitcherProps {
   /** Compact mode - just icon button */

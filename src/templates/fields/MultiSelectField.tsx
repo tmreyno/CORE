@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { For, Show, type Component } from "solid-js";
-import { HiOutlineXMark } from "../../components/icons";
+import { HiOutlineXMark } from "@/shared/components/icons";
 import type { FieldSchema, InlineOption } from "../types";
 
 /** Multi-select rendered as chips/tags */

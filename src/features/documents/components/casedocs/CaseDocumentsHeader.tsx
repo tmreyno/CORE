@@ -15,7 +15,7 @@
  */
 
 import { Component, Show } from "solid-js";
-import { HiOutlineClipboardDocumentList, HiOutlineArrowPath } from "@/components/icons";
+import { HiOutlineClipboardDocumentList, HiOutlineArrowPath } from "@/shared/components/icons";
 import { CoreSpinner } from "@core-suite/icons";
 
 interface CaseDocumentsHeaderProps {

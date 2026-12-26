@@ -22,7 +22,7 @@ import {
   HiOutlineClock,
   HiOutlineChevronDown,
   HiOutlineChevronRight,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { SelectedEntry, TreeExpansionState } from "@/components/index";
 import type { DiscoveredFile, CaseDocument, ContainerInfo, HashHistoryEntry, ProcessedDatabase } from "@/types";
 import type { useProcessedDatabases, FileStatus, FileHashInfo } from "@/hooks";

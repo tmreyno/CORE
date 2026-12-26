@@ -6,9 +6,9 @@
 
 import { createSignal, createMemo, createEffect, For, Show, onMount } from "solid-js";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { HiOutlineCommandLine, HiOutlineXMark, HiOutlineMagnifyingGlass } from "@/components/icons";
-import { Kbd, Shortcut, CommonShortcuts, ModifierKeys } from "@/components/ui/Kbd";
-import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { HiOutlineCommandLine, HiOutlineXMark, HiOutlineMagnifyingGlass } from "@/shared/components/icons";
+import { Kbd, Shortcut, CommonShortcuts, ModifierKeys } from "@/shared/components/ui/Kbd";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 
 export interface ShortcutGroup {
   title: string;

@@ -18,7 +18,7 @@ import {
   HiOutlineBookmark,
   HiOutlineDocumentText,
   HiOutlineFolder,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 type ComparisonTab = "bookmarks" | "notes" | "evidence";
 

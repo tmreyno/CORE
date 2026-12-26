@@ -12,8 +12,8 @@
 
 import { For, Show, createSignal, createMemo } from "solid-js";
 import type { ContainerInfo, UfedAssociatedFile } from "@/types";
-import { TreeRow } from "@/components/tree";
-import { HiOutlineFolder } from "@/components/icons";
+import { TreeRow } from "@/shared/components/tree";
+import { HiOutlineFolder } from "@/shared/components/icons";
 
 export interface TreeNode {
   name: string;

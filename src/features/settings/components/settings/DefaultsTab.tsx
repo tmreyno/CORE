@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { Toggle } from "@/components/ui";
+import { Toggle } from "@/shared/components/ui";
 import { SettingGroup, SettingRow, SettingsSelect } from "./";
 import type { 
   AppPreferences, 

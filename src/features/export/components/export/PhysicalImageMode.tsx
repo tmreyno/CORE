@@ -16,7 +16,7 @@ import {
   HiOutlineCog6Tooth,
   HiOutlineInformationCircle,
   HiOutlineCheckBadge,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { PhysicalDevicePicker, SectorRecovery, isPhysicalDevice } from "./PhysicalDevicePicker";
 import { CaseMetadataSection } from "./CaseMetadataSection";
 import { SplitSizeSelector } from "./SplitSizeSelector";

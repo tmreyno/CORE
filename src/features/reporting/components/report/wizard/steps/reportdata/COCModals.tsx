@@ -16,7 +16,7 @@ import { Show } from "solid-js";
 import {
   HiOutlinePencilSquare,
   HiOutlineLockClosed,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { COCItem } from "../../../types";
 
 // ── Shared types ──

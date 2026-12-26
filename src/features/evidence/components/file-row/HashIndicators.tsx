@@ -8,7 +8,7 @@ import { Show } from "solid-js";
 import {
   HiOutlineExclamationTriangle,
   HiOutlineHashtag,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { ContainerInfo, HashHistoryEntry } from "@/types";
 import type { FileStatus, FileHashInfo } from "@/hooks";
 import type { HashState } from "./types";

@@ -11,7 +11,7 @@ import {
   HiOutlineDocument,
   HiOutlineArrowUpTray,
   HiOutlineXMark,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { TabViewMode } from "./types";
 
 interface ViewModeSelectorProps {

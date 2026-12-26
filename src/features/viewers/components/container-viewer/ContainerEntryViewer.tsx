@@ -34,13 +34,13 @@ import {
 } from "@/utils/fileTypeUtils";
 import { HexViewer } from "../HexViewer";
 import { TextViewer } from "../TextViewer";
-import { ContextMenu } from "@/components/ContextMenu";
+import { ContextMenu } from "@/shared/components/ContextMenu";
 import type { ArchiveMetadataSection, ViewerMetadataSection } from "@/types/viewerMetadata";
 import type { ContainerEntryViewerProps, ContentDetectResult } from "./types";
 import { canPreview } from "./canPreview";
 import { ViewerSwitch } from "./ViewerSwitch";
 import { ViewerHeader } from "./ViewerHeader";
-import { useTextSelectionMenu } from "@/hooks/useTextSelectionMenu";
+import { useTextSelectionMenu } from "@/shared/hooks/useTextSelectionMenu";
 import { commands } from "@/api/commands";
 import { buildEvidenceSourceInput } from "@/features/collections/components/evidenceSourceInput";
 import {

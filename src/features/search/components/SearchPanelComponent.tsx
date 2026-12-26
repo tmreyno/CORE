@@ -17,8 +17,8 @@ import {
   HiOutlineXMark,
   HiOutlineAdjustmentsHorizontal,
   HiOutlineClock,
-} from "@/components/icons";
-import { Kbd, ModifierKeys } from "@/components/ui/Kbd";
+} from "@/shared/components/icons";
+import { Kbd, ModifierKeys } from "@/shared/components/ui/Kbd";
 import { save } from "@tauri-apps/plugin-dialog";
 import { exportSearchResults } from "../api/search";
 import { EvidenceCoverage } from "./EvidenceCoverage";

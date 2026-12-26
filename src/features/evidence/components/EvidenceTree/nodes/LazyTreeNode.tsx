@@ -11,7 +11,7 @@
  */
 
 import { For, Show, JSX, createMemo, createSignal } from "solid-js";
-import { TreeRow, TreeEmptyState } from "@/components/tree";
+import { TreeRow, TreeEmptyState } from "@/shared/components/tree";
 import type { LazyTreeEntry } from "@/types/lazy-loading";
 import type { NestedContainerEntry, UfedTreeEntry } from "@/types";
 import { getNestedContainerType, isNestedContainerFile } from "../containerDetection";

@@ -17,7 +17,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineBars3BottomLeft,
   HiOutlineBars3BottomRight,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { HelpSection } from "./types";
 
 interface HelpSidebarProps {

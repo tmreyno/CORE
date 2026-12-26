@@ -10,7 +10,7 @@ import {
   HiOutlineCircleStack,
   HiOutlineClipboardDocument,
   HiOutlineDocument,
-  } from '@/components/icons';
+  } from '@/shared/components/icons';
 import type { 
   ProcessedDatabase, AxiomCaseInfo, ArtifactCategorySummary,
   AxiomKeywordFile

@@ -30,7 +30,7 @@ import {
   HiOutlineMagnifyingGlass,
   HiOutlinePrinter,
   HiOutlineArchiveBox,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import {
   loadAllEvidenceCollections,
   deleteEvidenceCollection,
@@ -41,7 +41,7 @@ import type { EvidenceExportFormat } from "@/features/reporting/components/repor
 import type { DbEvidenceCollection, DbCollectedItem } from "@/types/projectDb";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
-import { useToast } from "@/components/Toast";
+import { useToast } from "@/shared/components/Toast";
 
 const log = logger.scope("EvidenceCollectionListPanel");
 

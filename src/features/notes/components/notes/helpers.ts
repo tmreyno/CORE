@@ -11,7 +11,7 @@ import {
   HiOutlineCircleStack,
   HiOutlineBriefcase,
   HiOutlineChatBubbleBottomCenterText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { Component } from "solid-js";
 
 // =============================================================================

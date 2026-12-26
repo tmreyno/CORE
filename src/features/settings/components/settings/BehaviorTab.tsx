@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { Toggle, Slider } from "@/components/ui";
+import { Toggle, Slider } from "@/shared/components/ui";
 import { SettingGroup, SettingRow, SettingsSelect } from "./";
 import type { AppPreferences, LogLevel } from "../preferences";
 import { isFullEdition } from "@/utils/edition";

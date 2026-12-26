@@ -12,8 +12,8 @@
  */
 
 import { For, Show, JSX } from "solid-js";
-import { HiOutlineXMark } from "@/components/icons";
-import { getContainerTypeIcon } from "@/components/tree";
+import { HiOutlineXMark } from "@/shared/components/icons";
+import { getContainerTypeIcon } from "@/shared/components/tree";
 
 export interface TypeFilterBarProps {
   /** Container type statistics - { "AD1": 5, "E01": 3, ... } */

@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show } from "solid-js";
-import { HiOutlinePlay, HiOutlineStop } from "@/components/icons";
+import { HiOutlinePlay, HiOutlineStop } from "@/shared/components/icons";
 import type { ExportMode } from "../../hooks/useExportState";
 import type { PhysicalFormat } from "../export/PhysicalImageMode";
 import type { Accessor } from "solid-js";

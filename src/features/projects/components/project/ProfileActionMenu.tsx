@@ -14,7 +14,7 @@ import {
   HiOutlineDocumentDuplicate,
   HiOutlineArrowDownTray,
   HiOutlineTrash,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 interface ProfileActionMenuProps {
   profile: ProfileSummary;

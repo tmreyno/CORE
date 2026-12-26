@@ -20,7 +20,7 @@ import {
   HiOutlineInformationCircle,
   HiOutlineTag,
   HiOutlineDocumentText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { EVIDENCE_TYPES } from "../../../constants";
 import type { EvidenceType } from "../../../types";
 import { useWizard } from "../../WizardContext";

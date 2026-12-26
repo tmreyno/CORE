@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show, For, Component, Accessor } from "solid-js";
-import { HiOutlineDocumentDuplicate } from "@/components/icons";
+import { HiOutlineDocumentDuplicate } from "@/shared/components/icons";
 import type { HashHistoryEntry } from "@/types";
 import { formatHashDate } from "@/utils";
 

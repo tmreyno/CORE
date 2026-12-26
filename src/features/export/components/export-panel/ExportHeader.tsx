@@ -13,7 +13,7 @@ import {
   HiOutlineCpuChip,
   HiOutlineShieldCheck,
   HiOutlineXMark,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { ExportMode } from "../../hooks/useExportState";
 import type { Accessor, Setter } from "solid-js";
 

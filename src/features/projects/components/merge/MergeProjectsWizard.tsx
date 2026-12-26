@@ -34,7 +34,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineXMark,
   HiOutlineFolder,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { analyzeProjects, executeMerge } from "../../api/projectMerge";
 import type {
   MergeProjectsWizardProps,

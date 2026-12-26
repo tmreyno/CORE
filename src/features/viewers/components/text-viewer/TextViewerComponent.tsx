@@ -6,7 +6,7 @@ import { getSourceKey } from "@/hooks";
 // =============================================================================
 
 import { Show } from "solid-js";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { TextViewerProps } from "./types";
 import { useTextViewer } from "./useTextViewer";

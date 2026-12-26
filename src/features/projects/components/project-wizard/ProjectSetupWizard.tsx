@@ -14,8 +14,8 @@
 
 import { Component, Show, onMount } from "solid-js";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { HiOutlineFolder, HiOutlineXMark } from "@/components/icons";
-import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { HiOutlineFolder, HiOutlineXMark } from "@/shared/components/icons";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { logger } from "@/utils/logger";
 import { isAcquireEdition } from "@/utils/edition";
 import { SelectFolderStep } from "../wizard/SelectFolderStep";

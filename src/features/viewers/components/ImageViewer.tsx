@@ -19,7 +19,7 @@ import {
   HiOutlineMagnifyingGlassMinus,
   HiOutlineExclamationTriangle,
   HiOutlineArrowsPointingOut,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 const log = logger.scope("ImageViewer");

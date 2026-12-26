@@ -14,7 +14,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   HiOutlineFolderOpen,
   HiOutlineArchiveBoxArrowDown,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { isTauri } from "@/utils/platform";
 
 interface StartSessionDialogProps {

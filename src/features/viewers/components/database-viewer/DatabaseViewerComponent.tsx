@@ -11,8 +11,8 @@
 
 import { Show, For } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
-import { ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
+import { ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import { useDatabaseData, PAGE_SIZE } from "./useDatabaseData";
 import { getColumnTypeColor } from "./helpers";

@@ -15,7 +15,7 @@
  */
 
 import { Component } from "solid-js";
-import { HiOutlineChevronDown, HiOutlineChevronRight } from "@/components/icons";
+import { HiOutlineChevronDown, HiOutlineChevronRight } from "@/shared/components/icons";
 import type { CaseDocumentType } from "@/types";
 import { documentTypeIcons, documentTypeColors } from "./DocumentTypeConfig";
 import { getDocumentTypeLabel } from "@/features/discovery/discovery";

@@ -6,7 +6,7 @@
 
 import { createSignal, createEffect, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Kbd, ModifierKeys } from "@/components/ui/Kbd";
+import { Kbd, ModifierKeys } from "@/shared/components/ui/Kbd";
 import type { TourStep } from "./types";
 
 export interface TourOverlayProps {

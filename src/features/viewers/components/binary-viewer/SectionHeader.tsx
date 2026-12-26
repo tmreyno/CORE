@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Show } from "solid-js";
-import { ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 
 export interface SectionHeaderProps {
   title: string;

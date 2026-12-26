@@ -5,7 +5,7 @@
 // =============================================================================
 
 import type { Component } from "solid-js";
-import { Kbd } from "@/components/ui/Kbd";
+import { Kbd } from "@/shared/components/ui/Kbd";
 
 export const ReportsContent: Component = () => (
   <div class="space-y-4">

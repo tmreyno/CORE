@@ -26,7 +26,7 @@ import {
   HiOutlineArchiveBox,
   HiOutlineArrowPath,
   HiOutlineInformationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type {
   EvidenceMatch,
   FieldConflict,

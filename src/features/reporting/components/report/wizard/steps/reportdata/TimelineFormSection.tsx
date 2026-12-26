@@ -10,7 +10,7 @@
  */
 
 import { createMemo, For, Show } from "solid-js";
-import { HiOutlinePlus, HiOutlineTrash, HiOutlineStar } from "@/components/icons";
+import { HiOutlinePlus, HiOutlineTrash, HiOutlineStar } from "@/shared/components/icons";
 import { useWizard } from "../../WizardContext";
 import type { TimelineReportData, TimelineEvent } from "../../../types";
 

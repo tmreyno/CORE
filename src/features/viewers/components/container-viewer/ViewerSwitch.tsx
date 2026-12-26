@@ -10,7 +10,7 @@
  */
 
 import { createMemo, Switch, Match, Suspense, type Accessor } from "solid-js";
-import { CompactErrorBoundary } from "@/components/ErrorBoundary";
+import { CompactErrorBoundary } from "@/shared/components/ErrorBoundary";
 import { HexViewer } from "../HexViewer";
 import { TextViewer } from "../TextViewer";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";

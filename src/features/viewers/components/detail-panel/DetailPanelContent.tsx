@@ -15,7 +15,7 @@ import { For, Show, createSignal, createEffect, createMemo } from "solid-js";
 import {
   HiOutlineClipboardDocument,
   HiOutlineInformationCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { debounce } from "@solid-primitives/scheduled";
 import { FileHeader } from "./FileHeader";
 import { StatsRow } from "./StatsRow";

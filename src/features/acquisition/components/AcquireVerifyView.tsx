@@ -12,7 +12,7 @@
  * progress bars per file with hash results, duration, and throughput.
  */
 
-import { listenForJob } from "@/api/jobEvents";
+import { listenForJob } from "@/infrastructure/tauri/jobEvents";
 import { ManifestCheck } from "@/features/export/components/export/ManifestCheck";
 import {
   Component,
@@ -38,7 +38,7 @@ import {
   HiOutlineCheck,
   HiOutlineExclamationTriangle,
   HiOutlineClipboard,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { getContainerType } from "@/features/evidence/components/EvidenceTree/containerDetection";
 import { logger } from "@/utils/logger";
 import AcquireProcessShell from "./AcquireProcessShell";

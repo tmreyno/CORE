@@ -15,7 +15,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineCheckCircle,
   HiOutlineXCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { getHealthIcon, getHealthColor, formatFileSize } from "./types";
 import type { ProjectHealth, IssueSeverity } from "../../../hooks/useProjectRecovery";
 

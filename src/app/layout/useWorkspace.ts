@@ -8,7 +8,7 @@ import { createSignal, createEffect, createMemo, on } from "solid-js";
 import { readWorkspace, type SearchResume } from "@/features/projects/state/reviewWorkspace";
 import { useEvidenceAvailability } from "@/features/evidence/hooks/useEvidenceAvailability";
 import { useAppState } from "@/hooks";
-import { useDualPanelResize } from "@/hooks/usePanelResize";
+import { useDualPanelResize } from "@/shared/hooks/usePanelResize";
 import type { ViewerMetadata } from "@/types/viewerMetadata";
 import { ViewerMemory } from "@/features/workspace/components/investigation/viewerMemory";
 import {

@@ -10,7 +10,7 @@
  * Used for large containers (UFED, large archives) with pagination support.
  */
 
-import { TreeRow } from "@/components/tree";
+import { TreeRow } from "@/shared/components/tree";
 import type { LazyTreeEntry } from "@/types/lazy-loading";
 import type { SelectedEntry } from "../types";
 

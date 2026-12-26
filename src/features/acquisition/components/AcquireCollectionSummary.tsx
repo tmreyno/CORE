@@ -28,7 +28,7 @@ import {
   HiOutlineChevronRight,
   HiOutlineClock,
   HiOutlineDocumentText,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { DbEvidenceCollection, DbCollectedItem } from "@/types/projectDb";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";

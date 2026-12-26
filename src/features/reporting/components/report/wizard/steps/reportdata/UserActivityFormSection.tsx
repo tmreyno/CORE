@@ -10,7 +10,7 @@
  */
 
 import { For, Show } from "solid-js";
-import { HiOutlinePlus, HiOutlineTrash } from "@/components/icons";
+import { HiOutlinePlus, HiOutlineTrash } from "@/shared/components/icons";
 import { useWizard } from "../../WizardContext";
 import { USER_ACTIVITY_CATEGORIES } from "../../../constants";
 import type { UserActivityData, UserActivityEntry, Severity } from "../../../types";

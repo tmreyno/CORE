@@ -16,7 +16,7 @@
  */
 
 import { createSignal, For, Show } from "solid-js";
-import { HiOutlineCircleStack } from "@/components/icons";
+import { HiOutlineCircleStack } from "@/shared/components/icons";
 import type { EvidenceType } from "../../../types";
 import { useWizard } from "../../WizardContext";
 import { EvidenceCard } from "./EvidenceCard";

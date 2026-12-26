@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { confirmUnsavedChanges } from "@/hooks/useCloseConfirmation";
+import { confirmUnsavedChanges } from "@/app/hooks/useCloseConfirmation";
 import { isFullEdition } from "@/utils/edition";
 import { getBasename } from "@/utils/pathUtils";
 import type { AppServices } from "@/app/useAppServices";

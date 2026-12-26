@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { HiOutlineFolder, HiOutlineDocument, HiOutlineBookmark, HiOutlineDocumentText, HiOutlineClock } from "@/components/icons";
+import { HiOutlineFolder, HiOutlineDocument, HiOutlineBookmark, HiOutlineDocumentText, HiOutlineClock } from "@/shared/components/icons";
 import { formatBytes, getBasename } from "@/utils";
 
 import type { SearchResult } from "../types";

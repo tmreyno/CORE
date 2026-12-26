@@ -9,7 +9,7 @@
  */
 
 import { Show, For } from "solid-js";
-import { HiOutlineXMark } from "@/components/icons";
+import { HiOutlineXMark } from "@/shared/components/icons";
 import { useWizard } from "../../WizardContext";
 
 export function ChainOfCustodySection() {

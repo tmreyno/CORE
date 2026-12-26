@@ -12,7 +12,7 @@
  */
 
 import { For, Show, JSX, createMemo } from "solid-js";
-import { TreeRow, TreeEmptyState } from "@/components/tree";
+import { TreeRow, TreeEmptyState } from "@/shared/components/tree";
 import type { NestedContainerEntry } from "@/types";
 
 export interface NestedContainerEntryRowProps {

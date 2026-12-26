@@ -10,7 +10,7 @@
 
 import { Component, Show } from "solid-js";
 import type { ProfileSummary } from "@/features/workspace/hooks/useWorkspaceProfiles";
-import { HiOutlineCheck, HiOutlineEllipsisVertical } from "@/components/icons";
+import { HiOutlineCheck, HiOutlineEllipsisVertical } from "@/shared/components/icons";
 import { getProfileTypeLabel, getProfileTypeColor } from "./profileHelpers";
 import { ProfileActionMenu } from "./ProfileActionMenu";
 

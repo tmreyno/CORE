@@ -10,7 +10,7 @@
 
 import { Component, Show, createSignal, createEffect } from "solid-js";
 import { useProjectRecovery, type BackupFile } from "../../../hooks/useProjectRecovery";
-import { HiOutlineShieldCheck, HiOutlineXCircle } from "@/components/icons";
+import { HiOutlineShieldCheck, HiOutlineXCircle } from "@/shared/components/icons";
 import { BackupsTab } from "./BackupsTab";
 import { HealthTab } from "./HealthTab";
 import { RecoveryTab } from "./RecoveryTab";

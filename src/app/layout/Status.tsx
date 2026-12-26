@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { StatusBar, ProgressModal } from "@/components";
-import { LoadingOverlay } from "@/components/ui";
+import { LoadingOverlay } from "@/shared/components/ui";
 import { ProjectCloseModal } from "@/features/projects/components/project/ProjectCloseModal";
 import type { AppShellState } from "../useAppShell";
 

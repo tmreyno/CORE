@@ -12,7 +12,7 @@ import {
   HiOutlineMagnifyingGlassPlus,
   HiOutlineMagnifyingGlassMinus,
   HiOutlineArrowsPointingOut,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 interface PdfToolbarProps {
   currentPage: number;

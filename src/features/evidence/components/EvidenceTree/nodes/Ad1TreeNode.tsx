@@ -12,8 +12,8 @@
  */
 
 import { For, Show, JSX, createMemo, createSignal } from "solid-js";
-import { HiOutlineMapPin } from "@/components/icons";
-import { TreeRow, TreeEmptyState } from "@/components/tree";
+import { HiOutlineMapPin } from "@/shared/components/icons";
+import { TreeRow, TreeEmptyState } from "@/shared/components/tree";
 import type { TreeEntry, NestedContainerEntry } from "@/types";
 import { isNestedContainerFile, getNestedContainerType } from "../containerDetection";
 

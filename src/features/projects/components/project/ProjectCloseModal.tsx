@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { For, Show, type Component } from "solid-js";
-import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 
 export type ProjectCloseModalStepStatus =
   | "pending"

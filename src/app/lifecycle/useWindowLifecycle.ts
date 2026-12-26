@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { useDatabaseEffects } from "@/hooks";
-import { useAppLifecycle } from "@/hooks/useAppLifecycle";
+import { useAppLifecycle } from "@/app/hooks/useAppLifecycle";
 import type { AppServices } from "@/app/useAppServices";
 import { log } from "@/app/appLog";
 import type { ViewerActions } from "@/app/navigation/useViewerActions";

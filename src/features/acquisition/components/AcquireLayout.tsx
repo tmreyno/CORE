@@ -34,7 +34,7 @@ import AcquireVerifyView from "./AcquireVerifyView";
 import type { ExportMode } from "@/features/export/hooks/types";
 import type { AcquisitionSessionWriter } from "../hooks/useAcquisitionRunner";
 import type { Activity } from "@/types/activity";
-import type { PortableConfig } from "@/api/portable";
+import type { PortableConfig } from "@/infrastructure/tauri/portable";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
 import type { DriveInfo } from "../api/drives";
 import type { SystemStats } from "@/hooks";

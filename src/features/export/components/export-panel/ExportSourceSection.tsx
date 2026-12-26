@@ -11,7 +11,7 @@ import {
   HiOutlineServer,
   HiOutlineXMark,
   HiOutlineLockClosed,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { getBasename } from "@/utils/pathUtils";
 import type { ExportMode } from "../../hooks/useExportState";
 import type { Accessor } from "solid-js";

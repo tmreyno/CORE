@@ -20,7 +20,7 @@ import {
   HiOutlineXMark,
   HiOutlineTrash,
   HiOutlineFolderOpen,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { 
   getRecentProjects, 
   removeRecentProject, 

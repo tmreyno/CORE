@@ -9,7 +9,7 @@
  * Each function returns a ContextMenuItem[] array using callbacks from SidebarProps.
  */
 
-import type { ContextMenuItem } from "@/components/ContextMenu";
+import type { ContextMenuItem } from "@/shared/components/ContextMenu";
 import { REPORT_TYPES } from "@/features/reporting/components/report/constants";
 import type { SidebarProps } from "./types";
 

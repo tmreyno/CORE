@@ -9,7 +9,7 @@ import type { ProjectNote } from "@/types/project";
 import {
   HiOutlinePencilSquare,
   HiOutlineXMark,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { NoteEditDialogProps } from "./types";
 import { NOTE_PRIORITIES } from "./types";
 

@@ -13,7 +13,7 @@ import type { SettingsUpdateProps } from "./types";
 import { SettingGroup } from "./SettingGroup";
 import { SettingRow } from "./SettingRow";
 import { SettingsSelect } from "./SettingsSelect";
-import { Toggle } from "@/components/ui";
+import { Toggle } from "@/shared/components/ui";
 import type { ActivityGrouping, ActivitySortOrder } from "../preferences";
 
 export function ActivityDisplaySettings(props: SettingsUpdateProps) {

@@ -26,7 +26,7 @@ import {
   HiOutlineDocumentArrowDown,
   HiOutlineDocumentText,
   HiOutlineCheck,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { DropdownMenu } from "./toolbar/DropdownMenu";
 import type { DropdownMenuElement } from "./toolbar/DropdownMenu";
 import { HashAlgorithmSelector } from "./toolbar/HashAlgorithmSelector";

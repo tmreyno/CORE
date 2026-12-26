@@ -10,7 +10,7 @@
  */
 
 import { createMemo } from "solid-js";
-import { HiOutlineClipboardDocument } from "@/components/icons";
+import { HiOutlineClipboardDocument } from "@/shared/components/icons";
 import type { ContainerInfo, StoredHash } from "@/types";
 import { normalizeContainerFields } from "./normalizeContainerFields";
 import { InfoRows } from "./InfoRow";

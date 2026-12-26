@@ -9,8 +9,8 @@
  */
 
 import { Show } from "solid-js";
-import { TreeRow } from "@/components/tree";
-import { HiOutlineMapPin } from "@/components/icons";
+import { TreeRow } from "@/shared/components/tree";
+import { HiOutlineMapPin } from "@/shared/components/icons";
 import type { TreeEntry } from "@/types";
 import type { SelectedEntry } from "../types";
 

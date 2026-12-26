@@ -22,7 +22,7 @@ import {
   HiOutlineArchiveBoxArrowDown,
   HiOutlineShieldCheck,
   HiOutlineClipboardDocumentList,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type {
   ProjectMergeSummary,
   GlobalExaminer,

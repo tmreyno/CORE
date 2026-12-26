@@ -6,7 +6,7 @@
 
 import { Show } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { EmailIcon, HiOutlineExclamationTriangle } from "@/components/icons";
+import { EmailIcon, HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import type { EmailViewerProps } from "./types";
 import { useEmailData } from "./useEmailData";
 import { EmailMessage } from "./EmailMessage";

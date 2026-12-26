@@ -27,7 +27,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineChevronUp,
   HiOutlineLockClosed,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import {
   EVIDENCE_CONDITIONS,
   COC_DISPOSITIONS,

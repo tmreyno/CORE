@@ -10,7 +10,7 @@
  */
 
 import { Show, type Accessor } from "solid-js";
-import { HiOutlineBookmark, HiOutlineDocument, HiOutlineArrowLeft, HiOutlineEye } from "@/components/icons";
+import { HiOutlineBookmark, HiOutlineDocument, HiOutlineArrowLeft, HiOutlineEye } from "@/shared/components/icons";
 import { getBasename, getDirname } from "@/utils/pathUtils";
 import { formatBytes } from "@/utils";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";

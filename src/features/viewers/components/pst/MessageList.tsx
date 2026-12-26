@@ -13,7 +13,7 @@ import {
   HiOutlinePaperClip,
   HiOutlineEnvelope,
   HiOutlineEnvelopeOpen,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { formatEmailDate, importanceLabel } from "./helpers";
 import type { PstFolderInfo, PstMessageSummary } from "@/types/pst";
 

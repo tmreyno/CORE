@@ -16,7 +16,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineAdjustmentsHorizontal,
   HiOutlineEye,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { SEVERITIES } from "../../constants";
 import type { Severity } from "../../types";
 import { useWizard } from "../WizardContext";

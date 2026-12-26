@@ -15,7 +15,7 @@ import {
   HiOutlineCodeBracket,
   HiOutlineCircleStack,
   HiOutlineEnvelope,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 /** Maps an icon name string to its Heroicon outline component. */
 export const getQuickFilterIcon = (iconName?: string): Component<{ class?: string }> => {

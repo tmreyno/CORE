@@ -22,7 +22,7 @@ import {
   HiOutlineMagnifyingGlass,
   HiOutlineXMark,
   HiOutlineFunnel,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { BookmarksPanelProps, BookmarkTargetType } from "./types";
 import { getTargetTypeLabel } from "./helpers";
 import { BookmarkGroup } from "./BookmarkGroup";

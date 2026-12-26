@@ -24,7 +24,7 @@ import {
   HiOutlineCheckCircle,
   HiOutlineXCircle,
   HiOutlineShieldCheck,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 // =============================================================================
 // Types

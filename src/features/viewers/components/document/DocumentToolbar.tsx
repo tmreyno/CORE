@@ -22,7 +22,7 @@ import {
   HiOutlineInformationCircle,
   HiOutlinePrinter,
   HiOutlineArrowDownTray,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 interface DocumentToolbarProps {
   // Format display

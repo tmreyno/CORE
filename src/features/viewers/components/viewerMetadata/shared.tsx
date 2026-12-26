@@ -54,7 +54,7 @@
  */
 
 import { Show, createSignal, type JSX } from "solid-js";
-import { ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 
 // ─── CollapsibleGroup ────────────────────────────────────────────────────────
 

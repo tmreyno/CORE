@@ -33,7 +33,7 @@ import {
   HiOutlineCheckBadge,
   HiOutlineXMark,
   HiOutlinePlusCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { Accessor, Setter } from "solid-js";
 import type { CommandAction } from "@/components";
 import type { useFileManager } from "@/features/evidence/hooks/useFileManager";

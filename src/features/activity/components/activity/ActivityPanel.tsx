@@ -29,10 +29,10 @@ import {
   HiOutlineXMark,
   HiOutlineChevronDown,
   HiOutlineChevronRight,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { useToast } from "@/components/Toast";
+import { useToast } from "@/shared/components/Toast";
 import { buildFullTimeline, timelineToCsv, timelineToJson } from "@/utils/timelineExport";
 import type { ActivityPanelProps, ActivityFilter, SortDirection } from "./types";
 import { activitiesToCsv, activitiesToJson } from "./activityExport";

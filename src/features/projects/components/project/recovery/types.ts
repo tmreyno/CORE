@@ -14,7 +14,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineXCircle,
   HiOutlineShieldCheck,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { ProjectHealthStatus } from "../../../hooks/useProjectRecovery";
 
 export interface RecoveryModalProps {

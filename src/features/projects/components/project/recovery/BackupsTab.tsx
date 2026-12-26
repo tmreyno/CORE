@@ -10,7 +10,7 @@
 
 import { Show, For } from "solid-js";
 import type { Accessor, Setter } from "solid-js";
-import { HiOutlineClock } from "@/components/icons";
+import { HiOutlineClock } from "@/shared/components/icons";
 import { getBasename } from "@/utils/pathUtils";
 import { formatFileSize } from "./types";
 import type { BackupFile } from "../../../hooks/useProjectRecovery";

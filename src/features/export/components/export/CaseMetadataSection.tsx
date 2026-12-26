@@ -11,7 +11,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineChevronRight,
   HiOutlineDocumentCheck,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 
 export interface CaseMetadataSectionProps {
   isOpen: Accessor<boolean>;

@@ -9,7 +9,7 @@
  */
 
 import { For, Show, createMemo } from "solid-js";
-import { HiOutlineClipboardDocument, HiOutlineCalendarDays } from "@/components/icons";
+import { HiOutlineClipboardDocument, HiOutlineCalendarDays } from "@/shared/components/icons";
 import { CLASSIFICATIONS, INVESTIGATION_TYPES, REPORT_PRESETS, REPORT_TYPES, REPORT_TYPE_DEFAULTS } from "../../constants";
 import type { ReportPreset } from "../../constants";
 import { useWizard } from "../WizardContext";

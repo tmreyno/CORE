@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, For, Show, Accessor } from 'solid-js';
-import { HiOutlineMagnifyingGlass } from '@/components/icons';
+import { HiOutlineMagnifyingGlass } from '@/shared/components/icons';
 import type { AxiomCaseInfo, ArtifactCategorySummary } from '../../../../types/processed';
 import { getCategoryIcon } from '../../../../utils/processed';
 

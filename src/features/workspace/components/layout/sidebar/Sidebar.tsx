@@ -15,7 +15,7 @@
 
 import { type Component, Show } from "solid-js";
 import { ThemeSwitcher } from "@/components";
-import { ContextMenu, createContextMenu } from "@/components/ContextMenu";
+import { ContextMenu, createContextMenu } from "@/shared/components/ContextMenu";
 import {
   HiOutlineArchiveBox,
   HiOutlineChartBar,
@@ -32,7 +32,7 @@ import {
   HiOutlineBookmark,
   HiOutlineRectangleGroup,
   HiOutlineCircleStack,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { isFullEdition } from "@/utils/edition";
 import type { SidebarProps } from "./types";
 import { SidebarButton } from "./SidebarButton";

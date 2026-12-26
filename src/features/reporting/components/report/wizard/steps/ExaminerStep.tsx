@@ -9,7 +9,7 @@
  */
 
 import { For, Show } from "solid-js";
-import { HiOutlineUser, HiOutlineXMark } from "@/components/icons";
+import { HiOutlineUser, HiOutlineXMark } from "@/shared/components/icons";
 import { useWizard } from "../WizardContext";
 
 export function ExaminerStep() {

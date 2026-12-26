@@ -8,7 +8,7 @@
  * VfsEntryRow - Renders a VFS (disk image) tree entry using standardized TreeRow
  */
 
-import { TreeRow } from "@/components/tree";
+import { TreeRow } from "@/shared/components/tree";
 import type { VfsEntry } from "@/types";
 import type { SelectedEntry } from "../types";
 

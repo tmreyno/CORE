@@ -11,7 +11,7 @@ import {
   HiOutlineTag,
   HiOutlineDocumentMagnifyingGlass,
   HiOutlineMapPin,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { BookmarkTargetType } from "./types";
 
 // =============================================================================

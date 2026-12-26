@@ -10,7 +10,7 @@
  */
 
 import { Component, Show, createSignal } from "solid-js";
-import { HiOutlineSquares2x2, HiOutlineCheckCircle, HiOutlineChevronDown } from "@/components/icons";
+import { HiOutlineSquares2x2, HiOutlineCheckCircle, HiOutlineChevronDown } from "@/shared/components/icons";
 import { WORKSPACE_PRESETS, type WorkspaceModePreset } from "@/features/settings/components/preferences";
 import { DropdownMenu, type DropdownMenuElement } from "./DropdownMenu";
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { render } from "solid-js/web";
 import { mockInvoke } from "@/__tests__/setup";
-import { ToastProvider } from "@/components/Toast";
+import { ToastProvider } from "@/shared/components/Toast";
 import { EvidenceCollectionSummaryPanel } from "./EvidenceCollectionSummaryPanel";
 import type { DiscoveredFile } from "@/types";
 

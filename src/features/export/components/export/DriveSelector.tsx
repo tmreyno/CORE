@@ -19,7 +19,7 @@ import {
   HiOutlineArrowPath,
   HiOutlineLockClosed,
   HiOutlineLockOpen,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { listDrives, formatDriveSize } from "@/features/acquisition/api/drives";
 
 export interface DriveSelectorProps {

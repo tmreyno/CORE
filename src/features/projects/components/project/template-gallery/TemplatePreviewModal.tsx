@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { HiOutlineX } from "@/components/icons";
+import { HiOutlineX } from "@/shared/components/icons";
 import type { ProjectTemplate } from "../../../hooks/useProjectTemplates";
 
 interface TemplatePreviewModalProps {

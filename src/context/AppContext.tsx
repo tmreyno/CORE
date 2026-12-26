@@ -18,7 +18,7 @@
 import { createContext, useContext, type ParentComponent } from "solid-js";
 import { useFileManager, useHashManager, useDatabase, useProject, useProcessedDatabases } from "../hooks";
 import { useToast } from "../components";
-import { useHistoryContext } from "../hooks/useHistory";
+import { useHistoryContext } from "../shared/hooks/useHistory";
 import { createPreferences } from "../features/settings/components/preferences";
 import { createThemeActions } from "../features/settings/hooks/useTheme";
 

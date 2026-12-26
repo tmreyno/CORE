@@ -20,7 +20,7 @@ vi.mock("@/features/export/components/export-panel/ExportPanelComponent", () => 
   ExportPanelComponent: () => <div data-testid="export-panel">Export panel</div>,
 }));
 
-vi.mock("@/components/Toast", () => ({
+vi.mock("@/shared/components/Toast", () => ({
   useToast: () => ({
     success: vi.fn(),
     error: vi.fn(),

@@ -9,7 +9,7 @@
  */
 
 import { createSignal, Show, For, type Component } from "solid-js";
-import { FolderIcon, ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { FolderIcon, ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 import type { PstFolderInfo } from "@/types/pst";
 
 export const FolderNode: Component<{

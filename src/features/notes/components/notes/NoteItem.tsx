@@ -10,7 +10,7 @@ import {
   HiOutlineTrash,
   HiOutlinePencilSquare,
   HiOutlineArrowTopRightOnSquare,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { NoteItemProps } from "./types";
 import { getNoteTargetTypeIcon, getPriorityColor, getPriorityLabel, formatNoteDate } from "./helpers";
 import { getBasename } from "@/utils/pathUtils";

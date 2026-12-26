@@ -10,7 +10,7 @@
 
 import { Show } from "solid-js";
 import type { Accessor } from "solid-js";
-import { HiOutlineArrowPath, HiOutlineClock } from "@/components/icons";
+import { HiOutlineArrowPath, HiOutlineClock } from "@/shared/components/icons";
 import { formatAutosaveAge } from "./types";
 import type { RecoveryInfo } from "../../../hooks/useProjectRecovery";
 

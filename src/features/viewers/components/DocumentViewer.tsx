@@ -22,7 +22,7 @@ import { documentKey, useDocumentPosition } from "@/features/workspace/component
 import { createSignal, createEffect, createMemo, Show } from "solid-js";
 import { commands, type HashSourceInput } from "@/api/commands";
 import { formatBytes, getBasename } from "@/utils";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
 import { CoreSpinner } from "@core-suite/icons";
 import { formatDate } from "@/utils/metadata";
 import { logger } from '@/utils/logger';

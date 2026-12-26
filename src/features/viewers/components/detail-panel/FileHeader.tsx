@@ -7,7 +7,7 @@
 import { Component } from "solid-js";
 import type { DiscoveredFile } from "@/types";
 import { typeClass } from "@/utils";
-import { getContainerTypeIcon } from "@/components/tree";
+import { getContainerTypeIcon } from "@/shared/components/tree";
 
 interface FileHeaderProps {
   file: DiscoveredFile;

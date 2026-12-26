@@ -13,12 +13,12 @@ import {
   HiOutlineComputerDesktop,
   HiOutlineFolder,
   HiOutlineCheckCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { listDrives, type DriveInfo } from "../api/drives";
 import type { SystemStats } from "@/hooks";
 import { generateEvidenceFolderName } from "@/utils/evidenceNaming";
 import { DriveTreeBrowser } from "@/features/export/components/export-panel/DriveTreeBrowser";
-import { useToast } from "@/components/Toast";
+import { useToast } from "@/shared/components/Toast";
 import SystemInfoPanel from "./SystemInfoPanel";
 import AcquireProcessShell from "./AcquireProcessShell";
 import { isTauri } from "@/utils/platform";

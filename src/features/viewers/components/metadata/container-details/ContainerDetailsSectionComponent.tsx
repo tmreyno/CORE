@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show } from "solid-js";
-import { HiOutlineClipboardDocument } from "@/components/icons";
+import { HiOutlineClipboardDocument } from "@/shared/components/icons";
 import { FormatInfoRows } from "./FormatInfoRows";
 import { CaseInfoRows } from "./CaseInfoRows";
 import { StoredHashRows } from "./StoredHashRows";

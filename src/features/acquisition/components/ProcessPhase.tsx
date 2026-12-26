@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, For, createMemo, type Accessor } from "solid-js";
-import { HiOutlineExclamationTriangle, HiOutlineCheckCircle, HiOutlineStopCircle } from "@/components/icons";
+import { HiOutlineExclamationTriangle, HiOutlineCheckCircle, HiOutlineStopCircle } from "@/shared/components/icons";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
 import type { AcquisitionTask, AcquisitionPhase } from "../hooks/types";
 import { ACQUISITION_PRIORITY } from "../hooks/types";

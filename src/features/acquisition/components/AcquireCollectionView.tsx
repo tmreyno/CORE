@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, type Accessor } from "solid-js";
-import { HiOutlineComputerDesktop } from "@/components/icons";
+import { HiOutlineComputerDesktop } from "@/shared/components/icons";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
 import type { DriveInfo } from "../api/drives";
 import type { SystemStats } from "@/hooks";

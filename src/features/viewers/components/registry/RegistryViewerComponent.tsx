@@ -11,8 +11,8 @@
 
 import { Show, For } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
-import { SearchIcon, ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
+import { SearchIcon, ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 import { useRegistryData } from "./useRegistryData";
 import { getDataTypeColor, formatSize } from "./helpers";
 import type { RegistryViewerProps } from "./types";

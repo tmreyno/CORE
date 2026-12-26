@@ -5,7 +5,7 @@
 // =============================================================================
 
 // Re-export container utility functions
-export { getContainerIconColor, getContainerIconType } from "./ui/constants";
+export { getContainerIconColor, getContainerIconType } from "../shared/components/ui/constants";
 
 // Re-export components
 export { Toolbar } from "../features/workspace/components/Toolbar";
@@ -36,7 +36,7 @@ export {
   type ContainerHeaderProps,
   type TreeNodeState,
   type TreeItemData,
-} from "./tree";
+} from "../shared/components/tree";
 
 // Main tree components
 export { EvidenceTree, type SelectedEntry } from "../features/evidence/components/EvidenceTree";
@@ -46,7 +46,7 @@ export type { TreeExpansionState } from "../features/evidence/components/Evidenc
 export { TypeFilterBar, type TypeFilterBarProps } from "../features/evidence/components/TypeFilterBar";
 
 export { ContainerEntryViewer, type EntryViewMode } from "../features/viewers/components/ContainerEntryViewer";
-export { ProgressModal } from "./ProgressModal";
+export { ProgressModal } from "../shared/components/ProgressModal";
 export { HexViewer } from "../features/viewers/components/HexViewer";
 // Viewer types are now in types.ts but re-exported from HexViewer for backward compatibility
 export type { ParsedMetadata, FileTypeInfo, HeaderRegion, MetadataField } from "../types";
@@ -86,13 +86,13 @@ export { ProjectSetupWizard } from "../features/projects/components/ProjectSetup
 export type { ProjectLocations } from "../features/projects/components/ProjectSetupWizard";
 
 // UI Enhancement Components
-export { ToastProvider, useToast } from "./Toast";
-export type { Toast, ToastType } from "./Toast";
+export { ToastProvider, useToast } from "../shared/components/Toast";
+export type { Toast, ToastType } from "../shared/components/Toast";
 
-export { ErrorBoundary, CompactErrorBoundary } from "./ErrorBoundary";
+export { ErrorBoundary, CompactErrorBoundary } from "../shared/components/ErrorBoundary";
 
-export { Tooltip } from "./Tooltip";
-export type { TooltipPosition } from "./Tooltip";
+export { Tooltip } from "../shared/components/Tooltip";
+export type { TooltipPosition } from "../shared/components/Tooltip";
 
 export { ThemeSwitcher } from "../features/settings/components/ThemeSwitcher";
 
@@ -100,8 +100,8 @@ export { ThemeSwitcher } from "../features/settings/components/ThemeSwitcher";
 export { CommandPalette, createCommandPalette } from "../features/workspace/components/CommandPalette";
 export type { CommandAction } from "../features/workspace/components/CommandPalette";
 
-export { ContextMenu, createContextMenu } from "./ContextMenu";
-export type { ContextMenuItem } from "./ContextMenu";
+export { ContextMenu, createContextMenu } from "../shared/components/ContextMenu";
+export type { ContextMenuItem } from "../shared/components/ContextMenu";
 
 export { Breadcrumb, pathToBreadcrumbs } from "../features/evidence/components/Breadcrumb";
 export type { BreadcrumbItem } from "../features/evidence/components/Breadcrumb";
@@ -116,8 +116,8 @@ export {
   ErrorEmptyState,
   NoDatabasesEmptyState,
   DropZoneEmptyState 
-} from "./EmptyState";
-export type { EmptyStateVariant } from "./EmptyState";
+} from "../shared/components/EmptyState";
+export type { EmptyStateVariant } from "../shared/components/EmptyState";
 
 // Recent Projects
 export { RecentProjectsList } from "../features/projects/components/RecentProjectsList";
@@ -128,8 +128,8 @@ export { ProjectTemplateSelector } from "../features/projects/components/Project
 export type { ProjectTemplateSelectorProps, TemplateSummary, TemplateCategory } from "../features/projects/components/ProjectTemplateSelector";
 
 // Drag & Drop
-export { DropZone, useDragDrop } from "./DragDrop";
-export type { DropZoneProps, DragDropOptions, DragDropState } from "./DragDrop";
+export { DropZone, useDragDrop } from "../shared/components/DragDrop";
+export type { DropZoneProps, DragDropOptions, DragDropState } from "../shared/components/DragDrop";
 
 // Settings/Preferences (SettingsPanel component is lazy-loaded in App.tsx)
 export { createPreferences, DEFAULT_PREFERENCES, getPreference, getLastPath, setLastPath, getRecentProjects, addRecentProject, removeRecentProject, clearRecentProjects } from "../features/settings/components/preferences";
@@ -164,8 +164,8 @@ export {
 export type { TourStep, TooltipConfig, TourOverlayProps, RecentProjectInfo, WelcomeModalProps } from "../features/onboarding/components/Onboarding";
 
 // Virtualization Components
-export { VirtualList, VirtualTree, flattenTree, useVirtualList } from "./VirtualList";
-export type { VirtualListProps, VirtualTreeProps, UseVirtualListOptions } from "./VirtualList";
+export { VirtualList, VirtualTree, flattenTree, useVirtualList } from "../shared/components/VirtualList";
+export type { VirtualListProps, VirtualTreeProps, UseVirtualListOptions } from "../shared/components/VirtualList";
 
 // Shared UI Components
 export {
@@ -186,7 +186,7 @@ export {
   textStyles,
   badgeStyles,
   buttonStyles,
-} from "./ui";
+} from "../shared/components/ui";
 
 // Layout Components
 export { 
@@ -219,4 +219,4 @@ export { HelpPanel } from "../features/onboarding/components/HelpPanel";
 export { SimpleActivityPanel } from "../features/activity/components/SimpleActivityPanel";
 
 // Icons - Heroicons Outline (re-exports for convenience)
-export * from "./icons";
+export * from "../shared/components/icons";

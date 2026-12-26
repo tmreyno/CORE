@@ -29,10 +29,10 @@ import {
   HiOutlineFolderPlus,
   HiOutlineXMark,
   HiOutlineComputerDesktop,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import SystemInfoPanel from "./SystemInfoPanel";
 import { DriveTreeBrowser } from "@/features/export/components/export-panel/DriveTreeBrowser";
-import { usePanelResize } from "@/hooks/usePanelResize";
+import { usePanelResize } from "@/shared/hooks/usePanelResize";
 import type { Activity } from "@/types/activity";
 import type { ExportMode } from "@/features/export/hooks/types";
 import type { SystemStats } from "@/hooks";

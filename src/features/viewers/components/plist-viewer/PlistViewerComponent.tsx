@@ -8,8 +8,8 @@ import { createSignal, createEffect, Show, For, createMemo } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
 import { commands } from "@/api/commands";
 import { getBasename } from "@/utils/pathUtils";
-import { HiOutlineExclamationTriangle } from "@/components/icons";
-import { SearchIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon } from "@/components/icons";
+import { HiOutlineExclamationTriangle } from "@/shared/components/icons";
+import { SearchIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon } from "@/shared/components/icons";
 import { logger } from "@/utils/logger";
 import {
   getTypeColor,

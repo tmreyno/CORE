@@ -6,7 +6,7 @@
 
 import { Component, Show, For, lazy, Suspense, type Accessor } from "solid-js";
 import { CoreProgressBar } from "@core-suite/icons";
-import { HiOutlineCircleStack, HiOutlineFolder, HiOutlineCpuChip, HiOutlineShieldExclamation, HiOutlineXCircle, HiOutlineArchiveBox, ChevronDownIcon, ChevronRightIcon } from "@/components/icons";
+import { HiOutlineCircleStack, HiOutlineFolder, HiOutlineCpuChip, HiOutlineShieldExclamation, HiOutlineXCircle, HiOutlineArchiveBox, ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
 import type { AcquisitionTask, AcquisitionTaskType } from "../hooks/types";
 import { formatDuration, formatBytes } from "./dashboardModel";

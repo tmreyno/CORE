@@ -14,7 +14,7 @@
  * - Index statistics
  */
 
-import { listenForJob } from "@/api/jobEvents";
+import { listenForJob } from "@/infrastructure/tauri/jobEvents";
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauri } from "@/utils/platform";

@@ -22,7 +22,7 @@ import {
   HiOutlineBolt,
   HiOutlineArchiveBox,
   HiOutlineArrowPath,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { useFormTemplate } from "@/templates/useFormTemplate";
 import { useFormPersistence } from "@/templates/useFormPersistence";
 import { SchemaFormRenderer } from "@/templates/SchemaFormRenderer";

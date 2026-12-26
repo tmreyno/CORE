@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, type JSX } from "solid-js";
-import { HiOutlineArrowLeft } from "@/components/icons";
+import { HiOutlineArrowLeft } from "@/shared/components/icons";
 
 export interface AcquireProcessShellProps {
   title: string;

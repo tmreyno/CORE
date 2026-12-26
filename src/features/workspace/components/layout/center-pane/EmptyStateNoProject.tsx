@@ -9,8 +9,8 @@ import {
   HiOutlineDocumentText,
   HiOutlinePlusCircle,
   HiOutlineFolderOpen,
-} from "@/components/icons";
-import { Shortcut, CommonShortcuts } from "@/components/ui/Kbd";
+} from "@/shared/components/icons";
+import { Shortcut, CommonShortcuts } from "@/shared/components/ui/Kbd";
 import { RecentProjectsList } from "@/features/projects/components/RecentProjectsList";
 import { isTauri } from "@/utils/platform";
 

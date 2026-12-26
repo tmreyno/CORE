@@ -20,7 +20,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineFolderOpen,
   HiOutlineTag,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type {
   TriageProfile,
   TriageCategory,
@@ -29,7 +29,7 @@ import type {
   SecretFinding,
   CategoryResult,
 } from "@/features/triage/api/triage";
-import { createProgressTracker } from "@/hooks/useProgressTracker";
+import { createProgressTracker } from "@/shared/hooks/useProgressTracker";
 import { systemCommands } from "@/api/commands";
 
 // --- Props ---

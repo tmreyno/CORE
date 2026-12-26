@@ -17,8 +17,8 @@ import {
   HiOutlineDocumentDuplicate,
   HiOutlineArrowUpTray,
   HiOutlineShieldCheck,
-} from "@/components/icons";
-import { Kbd } from "@/components/ui/Kbd";
+} from "@/shared/components/icons";
+import { Kbd } from "@/shared/components/ui/Kbd";
 import { formatRelativeTime } from "./welcomeHelpers";
 import { isAcquireEdition, APP_NAME } from "@/utils/edition";
 import type { WelcomeModalProps } from "./welcomeTypes";

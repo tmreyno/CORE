@@ -6,7 +6,7 @@
 
 import type { Component } from "solid-js";
 import { For } from "solid-js";
-import { Kbd } from "@/components/ui/Kbd";
+import { Kbd } from "@/shared/components/ui/Kbd";
 
 // =============================================================================
 // ShortcutGroup sub-component

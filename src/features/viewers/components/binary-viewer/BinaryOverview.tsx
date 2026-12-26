@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { For, Show } from "solid-js";
-import { WarningIcon } from "@/components/icons";
+import { WarningIcon } from "@/shared/components/icons";
 import { formatBytes } from "@/utils";
 import type { BinaryInfo } from "./types";
 import { formatHex, formatTimestamp } from "./helpers";

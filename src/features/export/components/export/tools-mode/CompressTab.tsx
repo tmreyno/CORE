@@ -6,7 +6,7 @@
 
 import { For } from "solid-js";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { HiOutlineInformationCircle } from "@/components/icons";
+import { HiOutlineInformationCircle } from "@/shared/components/icons";
 import { LZMA_COMPRESSION_LEVELS } from "../../../api/lzmaApi";
 import type { Accessor } from "solid-js";
 import { ToolsBrowserDialogMessage, createToolsBrowserDialogGuard } from "./browserDialogGuard";

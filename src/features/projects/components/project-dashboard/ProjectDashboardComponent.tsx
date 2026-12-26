@@ -21,7 +21,7 @@ import {
   HiOutlineClipboardDocumentList,
   HiOutlineFolderOpen,
   HiOutlinePlusCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { ProjectDbStats } from "@/types/projectDb";
 import { formatBytes } from "@/utils";
 import { logger } from "@/utils/logger";

@@ -8,7 +8,7 @@ import {
   HiOutlineCheckCircle,
   HiOutlineXCircle,
   HiOutlineMinusCircle,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { CoreSpinner } from "@core-suite/icons";
 
 /** Status icon with appropriate styling based on status kind */

@@ -15,7 +15,7 @@ import {
   HiOutlineDocumentText,
   HiOutlineDevicePhoneMobile,
   HiOutlineServer,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { ContainerInfo } from "@/types/containerInfo";
 import { MetaRow } from "./MetaRow";
 

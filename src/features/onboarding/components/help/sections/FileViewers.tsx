@@ -15,8 +15,8 @@ import {
   HiOutlineCog6Tooth,
   HiOutlineLockClosed,
   HiOutlineCircleStack,
-} from "@/components/icons";
-import { Kbd } from "@/components/ui/Kbd";
+} from "@/shared/components/icons";
+import { Kbd } from "@/shared/components/ui/Kbd";
 
 export const ViewerCard: Component<{ icon: Component<{ class?: string }>; title: string; desc: string; shortcut?: string }> = (props) => (
   <div class="p-3 bg-bg-secondary rounded-lg border border-border/50 flex gap-3">

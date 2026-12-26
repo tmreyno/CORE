@@ -17,7 +17,7 @@
  */
 
 import { Component, Show, For } from "solid-js";
-import { HiOutlineInformationCircle, HiOutlineExclamationTriangle } from "@/components/icons";
+import { HiOutlineInformationCircle, HiOutlineExclamationTriangle } from "@/shared/components/icons";
 
 interface DocumentMetadataDisplay {
   title?: string | null;

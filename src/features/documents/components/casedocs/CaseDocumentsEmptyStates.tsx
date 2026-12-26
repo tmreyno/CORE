@@ -19,7 +19,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineInbox,
   HiOutlineMagnifyingGlass,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { CoreSpinner } from "@core-suite/icons";
 
 interface CaseDocumentsEmptyStatesProps {

@@ -14,7 +14,7 @@
  */
 
 import type { Component } from "solid-js";
-import { Kbd } from "@/components/ui/Kbd";
+import { Kbd } from "@/shared/components/ui/Kbd";
 
 // =============================================================================
 // Reusable sub-components for the tutorial

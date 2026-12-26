@@ -15,7 +15,7 @@
  */
 
 import { Component, Show } from "solid-js";
-import { HiOutlineXMark } from "@/components/icons";
+import { HiOutlineXMark } from "@/shared/components/icons";
 import type { CenterTab } from "./CenterPane";
 import { getTabTypeColor } from "./tabHelpers";
 

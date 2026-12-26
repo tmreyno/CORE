@@ -24,10 +24,10 @@ import {
   HiOutlineTag,
   HiOutlinePlay,
   HiOutlineStop,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { useTriageState } from "@/features/export/hooks/useTriageState";
 import type { ExportCommonState } from "@/features/export/hooks/useExportCommon";
-import { useToast } from "@/components/Toast";
+import { useToast } from "@/shared/components/Toast";
 import type { Activity } from "@/types/activity";
 import type { SecretFinding, CategoryResult } from "@/features/triage/api/triage";
 import { systemCommands } from "@/api/commands";

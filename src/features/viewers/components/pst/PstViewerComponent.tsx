@@ -16,7 +16,7 @@
  */
 
 import { createSignal, createEffect, Show, For, on, type Component } from "solid-js";
-import { HiOutlineExclamationTriangle, HiOutlineEnvelope } from "@/components/icons";
+import { HiOutlineExclamationTriangle, HiOutlineEnvelope } from "@/shared/components/icons";
 import { commands } from "@/api/commands";
 import { logger } from "@/utils/logger";
 import { FolderNode } from "./FolderNode";

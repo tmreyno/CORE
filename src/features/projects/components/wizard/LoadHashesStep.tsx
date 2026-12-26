@@ -6,7 +6,7 @@
 
 import { Component, Show } from 'solid-js';
 import { CoreProgressBar } from '@core-suite/icons';
-import { HiOutlineFingerPrint, HiOutlineCheckCircle } from '@/components/icons';
+import { HiOutlineFingerPrint, HiOutlineCheckCircle } from '@/shared/components/icons';
 import type { StoredHash } from '@/types';
 
 interface HashLoadingProgress {

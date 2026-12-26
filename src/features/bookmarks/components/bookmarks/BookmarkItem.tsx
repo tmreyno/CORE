@@ -10,7 +10,7 @@ import {
   HiOutlineBookmark,
   HiOutlineTrash,
   HiOutlinePencilSquare,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import type { BookmarkItemProps } from "./types";
 import { getTargetTypeIcon, getBookmarkColorClass } from "./helpers";
 

@@ -21,10 +21,10 @@ import {
   TREE_ROW_BASE_CLASSES,
   TREE_ROW_NORMAL_CLASSES,
   getTreeIndent,
-} from "@/components/tree";
+} from "@/shared/components/tree";
 import {
   HiOutlineChevronDown,
-  } from "@/components/icons";
+  } from "@/shared/components/icons";
 import type { TreeNodeAdapter } from "./types";
 
 export interface GenericTreeNodeProps<T> {

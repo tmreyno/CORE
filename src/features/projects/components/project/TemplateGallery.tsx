@@ -8,7 +8,7 @@ import {
 import {
   HiOutlineFolder,
   HiOutlineX,
-} from "@/components/icons";
+} from "@/shared/components/icons";
 import { TemplateCard } from "./template-gallery/TemplateCard";
 import { TemplateListItem } from "./template-gallery/TemplateListItem";
 import { TemplatePreviewModal } from "./template-gallery/TemplatePreviewModal";

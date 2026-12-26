@@ -8,7 +8,7 @@
  * ArchiveEntryRow - Renders an archive tree entry using standardized TreeRow
  */
 
-import { TreeRow } from "@/components/tree";
+import { TreeRow } from "@/shared/components/tree";
 import { getBasename } from "@/utils";
 import type { ArchiveTreeEntry } from "@/types";
 import type { SelectedEntry } from "../types";

@@ -13,7 +13,7 @@
 
 import { Show } from "solid-js";
 import type { Accessor, Setter, Component } from "solid-js";
-import { HiOutlineBolt } from "@/components/icons";
+import { HiOutlineBolt } from "@/shared/components/icons";
 import { isAcquireEdition } from "@/utils/edition";
 import coreFFXIcon from "@core-suite/icons/branding/core-ffx-icon.svg";
 import coreAcqIcon from "@core-suite/icons/branding/core-acq-icon.svg";
