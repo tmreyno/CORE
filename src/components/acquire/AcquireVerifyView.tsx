@@ -12,6 +12,7 @@
  * progress bars per file with hash results, duration, and throughput.
  */
 
+import { listenForJob } from "../../api/jobEvents";
 import { ManifestCheck } from "../export/ManifestCheck";
 import {
   Component,
@@ -24,7 +25,7 @@ import {
   type Accessor,
 } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CoreProgressBar } from "@core-suite/icons";
 import {
@@ -246,7 +247,7 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
       }));
     };
 
-    unlistenProgress = await listen<{
+    unlistenProgress = await listenForJob<{
       path: string;
       status: string;
       percent: number;

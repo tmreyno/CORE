@@ -1,3 +1,4 @@
+import { ViewerContext } from "../investigation/viewerMemory";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -12,6 +13,7 @@
  */
 
 import {
+  useContext, onCleanup,
   createSignal,
   createEffect,
   createMemo,
@@ -148,7 +150,7 @@ export function useHexData(opts: UseHexDataOptions) {
     null,
   );
   const [hoveredOffset, setHoveredOffset] = createSignal<number | null>(null);
-  const [navigatedRange, setNavigatedRange] = createSignal<{
+  const [navigatedRange, updateRange] = createSignal<{
     offset: number;
     size: number;
   } | null>(null);
@@ -156,6 +158,25 @@ export function useHexData(opts: UseHexDataOptions) {
 
   // ── Derived state ──
   const sourceKey = createMemo(() => getSourceKey(opts.file(), opts.entry()));
+  const memory=useContext(ViewerContext);
+  const memoryKey=()=>sourceKey() ? "hex:"+sourceKey() : "";
+  let anchor:number|undefined;
+  const [scrollRow,setScrollRow]=createSignal(0);
+  const [viewportRows,setViewportRows]=createSignal(60);
+  const setNavigatedRange=(range:{offset:number;size:number}|null)=>{
+    anchor=range?.offset;
+    const size=range ? Math.min(range.size,totalFileSize()-range.offset) : 0;
+    const safe=range && range.offset>=0 && size>0 ? {offset:range.offset,size} : null;
+    updateRange(safe);
+    const key=memoryKey();
+    memory?.put(key,{firstByte:memory.get(key)?.firstByte??loadedBaseOffset(),...safe});
+  };
+  const selectByte=(offset:number,extend:boolean)=>{
+    const start=extend && anchor!==undefined ? anchor : offset;
+    setNavigatedRange({offset:Math.min(start,offset),size:Math.abs(offset-start)+1});
+    anchor=start;
+  };
+  onCleanup(()=>{byteLoadGeneration++;});
   const metadataRegions = createMemo(() => metadata()?.regions ?? []);
   const hasRegions = createMemo(() => metadataRegions().length > 0);
   const loadProgress = createMemo(() => {
@@ -214,6 +235,21 @@ export function useHexData(opts: UseHexDataOptions) {
       setLoadedBytes(result.bytes);
       setLoadedUpTo(result.bytes.length);
       setTotalFileSize(result.totalSize);
+      const saved=memory?.get(memoryKey());
+      if(saved){
+        if(saved.offset!==undefined && saved.size && saved.offset+saved.size<=result.totalSize){
+          updateRange({offset:saved.offset,size:saved.size});
+          anchor=saved.offset;
+        }
+        const target=saved.firstByte??0;
+        if(target>0 && target<result.totalSize){
+          if(target>=result.bytes.length) await loadWindowAtOffset(target,LOAD_MORE_SIZE,generation);
+          if(generation!==byteLoadGeneration)return;
+          const row=Math.floor((target-loadedBaseOffset())/BYTES_PER_LINE);
+          setScrollRow(row);
+          requestAnimationFrame(()=>{if(generation===byteLoadGeneration && scrollContainerRef)scrollContainerRef.scrollTop=row*20;});
+        }
+      }
     } catch (e) {
       if (generation !== byteLoadGeneration) return;
       log.error("loadInitialData error:", e);
@@ -266,6 +302,10 @@ export function useHexData(opts: UseHexDataOptions) {
   const handleScroll = () => {
     if (!scrollContainerRef) return;
     const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef;
+    const row=Math.floor(Math.max(0,scrollTop)/20);
+    setScrollRow(row);
+    setViewportRows(Math.max(60,Math.ceil(clientHeight/20)));
+    if(!loading() && loadedBytes().length)memory?.put(memoryKey(),{...navigatedRange(),firstByte:loadedBaseOffset()+row*BYTES_PER_LINE});
     const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
     if (distanceFromBottom < SCROLL_THRESHOLD) {
       loadMoreData();
@@ -341,12 +381,16 @@ export function useHexData(opts: UseHexDataOptions) {
         log.error("Failed to navigate to offset:", e);
       }
     }
-    setTimeout(() => scrollToOffset(offset), 100);
+    setTimeout(() => {if(generation===byteLoadGeneration)scrollToOffset(offset);}, 100);
   };
 
   const handleGotoOffset = async () => {
     const generation = byteLoadGeneration;
     const input = gotoOffset().trim();
+    if(!/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(input)){
+      setError("Enter a decimal offset or hexadecimal value beginning with 0x.");
+      return;
+    }
     let offset: number;
     if (input.toLowerCase().startsWith("0x")) {
       offset = parseInt(input, 16);
@@ -376,7 +420,7 @@ export function useHexData(opts: UseHexDataOptions) {
 
     setError(null);
     setGotoOffset("");
-    setTimeout(() => scrollToOffset(offset), 100);
+    setTimeout(() => {if(generation===byteLoadGeneration)scrollToOffset(offset);}, 100);
   };
 
   const handleSelectRegion = async (idx: number) => {
@@ -574,7 +618,10 @@ export function useHexData(opts: UseHexDataOptions) {
         setLoadedBaseOffset(0);
         setLoadedUpTo(0);
         setTotalFileSize(0);
-        setNavigatedRange(null);
+        updateRange(null);
+        anchor=undefined;
+        setScrollRow(0);
+        setGotoOffset("");
         setSelectedRegion(null);
         setMetadata(null);
         setFileType(null);
@@ -629,7 +676,7 @@ export function useHexData(opts: UseHexDataOptions) {
     setShowAscii,
     setHighlightRegions,
     setHoveredOffset,
-    setNavigatedRange,
+    setNavigatedRange, selectByte,scrollRow,viewportRows,navigateToOffset,
     loadMoreData,
     handleScroll,
     handleGotoOffset,

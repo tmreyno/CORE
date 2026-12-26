@@ -24,7 +24,7 @@ import {
 import { EVIDENCE_TYPES } from "../../../constants";
 import type { EvidenceType } from "../../../types";
 import { useWizard } from "../../WizardContext";
-import { getSegmentLabel, getDisplayName, getDisplaySize, getAcquisitionDate, detectEvidenceType } from "../../utils/evidenceUtils";
+import { currentReportHash, hasOnlyStoredSize, getSegmentLabel, getDisplayName, getDisplaySize, getAcquisitionDate, detectEvidenceType } from "../../utils/evidenceUtils";
 import { countEwfFields, countAd1Fields, countUfedFields } from "./fieldCounters";
 import { ContainerMetadata } from "./ContainerMetadata";
 import { StoredHashesDetail } from "./StoredHashesDetail";
@@ -35,7 +35,9 @@ export function EvidenceCard(props: EvidenceCardProps) {
   const file = props.group.primaryFile;
   const info = () => ctx.props.fileInfoMap.get(file.path);
   const status = () => ctx.props.fileStatusMap?.get(file.path);
-  const hashInfo = () => ctx.props.fileHashMap.get(file.path);
+  const result = () => ctx.props.fileHashMap.get(file.path);
+  const hashInfo = () => currentReportHash(result(), info(), status());
+  const missing = () => info()?.ad1?.missing_segments?.join(", ");
   const isSelected = () => ctx.selectedEvidence().has(file.path);
 
   const displayInfo = () => {
@@ -105,8 +107,10 @@ export function EvidenceCard(props: EvidenceCardProps) {
             <Show when={displayInfo()?.totalSize}>
               <span class="text-xs text-txt/60 flex items-center gap-1">
                 <HiOutlineServer class="w-3 h-3" /> {formatBytes(displayInfo()!.totalSize!)}
-                <Show when={segmentLabel()}>
-                  <span class="text-txt/40">(total)</span>
+                <Show when={segmentLabel() || hasOnlyStoredSize(props.group, info())}>
+                  <span class="text-txt/40">
+                    {missing() ? "(available parts)" : hasOnlyStoredSize(props.group, info()) ? "(on disk)" : "(total)"}
+                  </span>
                 </Show>
               </span>
             </Show>
@@ -115,17 +119,25 @@ export function EvidenceCard(props: EvidenceCardProps) {
                 <HiOutlineCalendarDays class="w-3 h-3" /> {displayInfo()!.acqDate}
               </span>
             </Show>
-            <Show when={status()?.status === "error" && status()?.error}>
+            <Show when={missing()}>
+              <span class="text-xs text-error break-all">Missing segments: {missing()}. Restore and recheck before reporting a hash.</span>
+            </Show>
+            <Show when={status()?.status === "error" && status()?.error && !hashInfo()}>
               <span class="text-xs text-error break-all">{status()?.error}</span>
             </Show>
+            <Show when={result()?.fromProjectCache && !missing() && status()?.status !== "error"}>
+              <span class="text-xs text-txt/60">{result()?.algorithm} — Saved hash excluded. Recompute to include.</span>
+            </Show>
             <Show when={hashInfo()}>
-              <span class={`text-xs font-mono flex items-center gap-1 ${
-                hashInfo()!.verified === true ? 'text-success' :
-                hashInfo()!.verified === false ? 'text-error' : 'text-txt/60'
-              }`}>
-                {hashInfo()!.algorithm}
-                {hashInfo()!.verified === true ? " ✓ Verified" : hashInfo()!.verified === false ? " ✗ Mismatch" : " — Unverified"}
-              </span>
+              {(hash) => (
+                <span class={`text-xs font-mono flex items-center gap-1 ${
+                  hash().verified === true ? "text-success" :
+                  hash().verified === false ? "text-error" : "text-txt/60"
+                }`}>
+                  {hash().algorithm}
+                  {hash().verified === true ? " ✓ Verified" : hash().verified === false ? " ✗ Mismatch" : " — Unverified"}
+                </span>
+              )}
             </Show>
           </div>
         </div>

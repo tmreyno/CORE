@@ -16,7 +16,7 @@
  * - Quick action buttons
  */
 
-import { Show, For } from "solid-js";
+import { Show, For, Index } from "solid-js";
 import { formatBytes } from "../../utils";
 import type { StatusBarProps } from "./types";
 import { formatCpuUsage } from "./helpers";
@@ -69,41 +69,41 @@ export function StatusBar(props: StatusBarProps) {
         {/* Progress items for background tasks */}
         <Show when={props.progressItems && props.progressItems.length > 0}>
           <div class="flex items-center gap-3 ml-2 pl-2 border-l border-border/30">
-            <For each={props.progressItems}>
+            <Index each={props.progressItems}>
               {(item) => (
                 <div
-                  class={`flex items-center gap-2 max-w-48 ${item.onClick ? "cursor-pointer hover:bg-bg-hover rounded px-1 -mx-1" : ""}`}
-                  onClick={item.onClick}
-                  title={item.onClick ? "Click to view transfer details" : undefined}
+                  class={`flex items-center gap-2 max-w-48 ${item().onClick ? "cursor-pointer hover:bg-bg-hover rounded px-1 -mx-1" : ""}`}
+                  onClick={() => item().onClick?.()}
+                  title={item().onClick ? "View task details" : undefined}
                 >
-                  <span class="text-xs text-txt-muted truncate">{item.label}</span>
+                  <span class="text-xs text-txt-muted truncate">{item().label}</span>
                   <div
                     class="w-16 h-1 bg-bg rounded-full overflow-hidden"
-                    role="progressbar"
-                    aria-valuenow={item.indeterminate ? undefined : Math.round(item.progress)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-label={`${item.label} progress`}
+                    role={item().indeterminate ? "status" : "progressbar"}
+                    aria-valuenow={item().indeterminate ? undefined : Math.round(item().progress)}
+                    aria-valuemin={item().indeterminate ? undefined : 0}
+                    aria-valuemax={item().indeterminate ? undefined : 100}
+                    aria-label={`${item().label} progress`}
                   >
                     <div
                       class={`h-full bg-accent transition-all duration-300 ${
-                        item.indeterminate ? "animate-[indeterminate_1.5s_infinite]" : ""
+                        item().indeterminate ? "animate-[indeterminate_1.5s_infinite]" : ""
                       }`}
-                      style={{ width: item.indeterminate ? "30%" : `${item.progress}%` }}
+                      style={{ width: item().indeterminate ? "30%" : `${item().progress}%` }}
                     />
                   </div>
-                  <Show when={!item.indeterminate}>
-                    <span class="text-xs text-txt-muted">{Math.round(item.progress)}%</span>
+                  <Show when={!item().indeterminate}>
+                    <span class="text-xs text-txt-muted">{Math.round(item().progress)}%</span>
                   </Show>
-                  <Show when={item.onCancel}>
+                  <Show when={item().onCancel}>
                     <button
                       class="text-txt-muted hover:text-txt cursor-pointer bg-transparent border-none p-0.5"
-                      onClick={(e) => { e.stopPropagation(); item.onCancel?.(); }}
-                      title={item.cancelTitle ?? "Cancel"}
-                      aria-label={item.isPausable ? (item.isPaused ? "Resume" : "Pause") : (item.cancelTitle ?? "Cancel")}
+                      onClick={(e) => { e.stopPropagation(); item().onCancel?.(); }}
+                      title={item().cancelTitle ?? "Cancel"}
+                      aria-label={item().isPausable ? (item().isPaused ? "Resume" : "Pause") : (item().cancelTitle ?? "Cancel")}
                     >
-                      {item.isPausable
-                        ? (item.isPaused
+                      {item().isPausable
+                        ? (item().isPaused
                           ? <HiOutlinePlay class="w-2.5 h-2.5" />
                           : <HiOutlinePause class="w-2.5 h-2.5" />)
                         : <HiOutlineXMark class="w-2 h-2" />}
@@ -111,7 +111,7 @@ export function StatusBar(props: StatusBarProps) {
                   </Show>
                 </div>
               )}
-            </For>
+            </Index>
           </div>
         </Show>
 

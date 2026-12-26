@@ -37,6 +37,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 // =============================================================================
 
 pub use ffx_errors::VfsError;
+pub mod export;
 
 // =============================================================================
 // File Attributes
@@ -64,6 +65,9 @@ pub struct FileAttr {
     pub uid: u32,
     /// Group ID
     pub gid: u32,
+    /// Native MFT metadata only for filesystems that can supply it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ntfs: Option<Box<crate::filesystem::ntfs_driver::NtfsMetadata>>,
     /// Inode number (synthetic)
     pub inode: u64,
 }
@@ -80,6 +84,7 @@ impl Default for FileAttr {
             nlink: 1,
             uid: 0,
             gid: 0,
+            ntfs: None,
             inode: 0,
         }
     }
@@ -259,6 +264,21 @@ pub trait VirtualFileSystem: Send + Sync {
     /// Reads up to `size` bytes starting at `offset` from the file at `path`.
     /// Returns the data read (may be less than `size` if EOF reached).
     fn read(&self, path: &str, offset: u64, size: usize) -> Result<Vec<u8>, VfsError>;
+
+    /// Read an exact named stream. Unsupported drivers must never substitute default data.
+    fn read_stream(
+        &self,
+        path: &str,
+        stream: &str,
+        offset: u64,
+        size: usize,
+    ) -> Result<Vec<u8>, VfsError> {
+        if stream.is_empty() {
+            self.read(path, offset, size)
+        } else {
+            Err(VfsError::IoError("Named data streams unavailable".into()))
+        }
+    }
 
     /// Check if path exists
     fn exists(&self, path: &str) -> bool {

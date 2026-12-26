@@ -13,6 +13,7 @@ import DOMPurify from "dompurify";
 import { CoreSpinner } from "@core-suite/icons";
 import { SEVERITIES } from "../../constants";
 import { useWizard } from "../WizardContext";
+import { ReportReadiness } from "./ReportReadiness";
 
 export function PreviewStep() {
   const ctx = useWizard();
@@ -37,6 +38,7 @@ export function PreviewStep() {
         </button>
       </div>
 
+      <ReportReadiness />
       {/* Report Statistics Summary */}
       <div class="grid grid-cols-4 gap-2">
         <div class="p-2 bg-surface border border-border rounded-md text-center">

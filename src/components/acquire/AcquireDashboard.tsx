@@ -1172,8 +1172,8 @@ const TaskCard: Component<TaskCardProps> = (p) => {
         <div class="flex flex-col gap-0.5 px-2 pb-1.5 border-t border-border pt-1.5">
           <div class="flex items-center justify-between gap-2">
             <span class="text-2xs text-txt-muted">Output</span>
-            <span class="text-2xs font-mono text-txt truncate" title={p.task.result!.outputPath}>
-              {basename(p.task.result!.outputPath)}
+            <span class="text-2xs font-mono text-txt break-all select-text" title={p.task.result!.outputPath}>
+              {p.task.result!.outputPath}
             </span>
           </div>
           <div class="flex items-center justify-between gap-2">
@@ -1184,6 +1184,10 @@ const TaskCard: Component<TaskCardProps> = (p) => {
             <span class="text-2xs text-txt-muted">Duration</span>
             <span class="text-2xs text-txt">{formatDuration(p.task.result!.durationMs)}</span>
           </div>
+          <p class="text-xs text-txt-secondary">
+            {p.task.result!.verified === true ? "Verified. " : "Check the acquisition log and verify the output before review. "}
+            In CORE, open the examination project and choose Evidence → Add evidence for the first segment.
+          </p>
           <Show when={Object.keys(p.task.result!.hashes).length > 0}>
             <For each={Object.entries(p.task.result!.hashes)}>
               {([algo, hash]) => (

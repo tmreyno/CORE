@@ -11,6 +11,7 @@ import type { ViewerMetadata, ViewerMetadataSection } from "../../types/viewerMe
 export type EntryViewMode = "auto" | "hex" | "text" | "document" | "preview";
 
 export interface ContainerEntryViewerProps {
+  textPositions?: Map<string, { top: number; left: number; bytes: number }>;
   /** The selected entry to display */
   entry: SelectedEntry;
   /** View mode: hex, text, auto, document, or preview */

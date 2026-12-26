@@ -211,6 +211,12 @@ export function useProject() {
     markModified,
     updateUIState: uiStateManager.updateUIState,
     updateLocations: locationsManager.updateLocations,
+    recordReport: (record: import("../../types/project").ProjectReportRecord) => {
+      const project = signals.project();
+      if (!project || project.reports?.some(item => item.id === record.id)) return;
+      setters.setProject({ ...project, reports: [...(project.reports ?? []), record] });
+      markModified();
+    },
     logActivity,
 
     // === Bookmarks ===

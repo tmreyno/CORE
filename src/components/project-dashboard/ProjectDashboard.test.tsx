@@ -73,3 +73,29 @@ it("counts only current evidence and links directly to notes", () => {
   expect(onOpenNotes).toHaveBeenCalledOnce();
   dispose();
 });
+
+it("separates cached and unreadable images, and opens the exact affected container", () => {
+  const onReview = vi.fn();
+  const onSearch = vi.fn();
+  const files = ["a", "b"].map(dir => ({ path: "/" + dir + "/disk.ad1", filename: "disk.ad1", size: 120, container_type: "AD1" }));
+  const hash = { algorithm: "MD5", hash: "a".repeat(32), verified: true };
+  const { container, dispose } = renderComponent(() => (
+    <ProjectDashboard project={() => ({name:"Case"} as import("../../types/project").FFXProject)}
+      discoveredFiles={() => files} fileHashMap={() => new Map([
+        [files[0].path, { ...hash, fromProjectCache: true }], [files[1].path, hash],
+      ] as [string, import("../../types/hash").FileHashInfo][])}
+      verificationErrors={() => new Map([[files[1].path, {error:"Damaged block"}]])}
+      bookmarkCount={() => 0} noteCount={() => 0} onReview={onReview} onSearch={onSearch}
+      indexStatus={() => "Limited coverage"} />
+  ));
+  try {
+    expect(container.textContent).toContain("0 of 2 hashed");
+    expect(container.textContent).toContain("0 verified");
+    expect(container.textContent).toContain("1 saved hash needs rechecking.");
+    const buttons = Array.from(container.querySelectorAll("button"));
+    buttons.find(b => b.textContent?.includes("Damaged block"))!.click();
+    expect(onReview).toHaveBeenCalledWith(files[1]);
+    buttons.find(b => b.textContent?.includes("Limited coverage"))!.click();
+    expect(onSearch).toHaveBeenCalledOnce();
+  } finally { dispose(); }
+});

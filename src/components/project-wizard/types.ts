@@ -28,6 +28,9 @@ export interface ProjectLocations {
   exportsPath: string;
   /** Auto-discovered evidence files */
   discoveredEvidence: string[];
+  additionalEvidence?: import("../../types").DiscoveredFile[];
+  skipEvidenceScan?: boolean;
+  preserveLocations?: boolean;
   /** Auto-discovered processed databases */
   discoveredDatabases: ProcessedDatabase[];
   /** Whether to load stored hashes on project open */
@@ -39,6 +42,7 @@ export interface ProjectLocations {
 export interface ProjectSetupWizardProps {
   /** The selected project root directory */
   projectRoot: string;
+  pendingPaths?: string[];
   /** Whether the wizard is visible */
   isOpen: boolean;
   /** Called when wizard is closed/cancelled */

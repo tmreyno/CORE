@@ -11,6 +11,7 @@ import type { ProjectBookmark } from "../../types/project";
 // =============================================================================
 
 export interface BookmarksPanelProps {
+  onReport?: () => void;
   /** Bookmarks from the project */
   bookmarks: ProjectBookmark[];
   /** Handler to navigate to a bookmarked item */

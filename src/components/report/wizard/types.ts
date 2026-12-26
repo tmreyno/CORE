@@ -99,7 +99,7 @@ export interface ReportWizardProps {
   fileInfoMap: Map<string, ContainerInfo>;
   /** Map of file path to hash info */
   fileStatusMap?: ReadonlyMap<string, { status: string; error?: string }>;
-  fileHashMap: Map<string, { algorithm: string; hash: string; verified?: boolean | null }>;
+  fileHashMap: Map<string, import("../../../types/hash").FileHashInfo>;
   /** Project activity log entries (for auto-populating timeline) */
   activityLog?: ActivityLogEntry[];
   /** Project sessions (for auto-populating chain of custody) */
@@ -118,14 +118,18 @@ export interface ReportWizardProps {
   caseDocumentsCache?: CachedCaseDocument[];
   /** Project bookmarks (for auto-populating findings) */
   bookmarks?: ProjectBookmark[];
+  initialFindings?: import("../types").Finding[];
+  unavailable?: string[];
+  pathCheck?: string;
   /** Project notes (for auto-populating findings) */
   notes?: ProjectNote[];
   /** Pre-selected report type (skips type selection step) */
+  revision?: import("./revision").Revision;
   initialReportType?: ReportType;
   /** Called when wizard is closed */
   onClose: () => void;
   /** Called when report is generated */
-  onGenerated?: (path: string, format: string) => void;
+  onGenerated?: (path: string, format: string, record?: import("../../../types/project").ProjectReportRecord) => void;
 }
 
 /** Props passed to step components from context */

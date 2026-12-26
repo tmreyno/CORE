@@ -6,6 +6,17 @@
 
 import { vi, beforeEach, afterEach, expect } from "vitest";
 
+// Node can expose an unusable localStorage without a backing file.
+// Use the isolated browser storage supplied by Vitest's jsdom environment.
+const browser = (globalThis as typeof globalThis & { jsdom?: { window: Window } }).jsdom;
+if (browser) {
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: browser.window.localStorage,
+  });
+}
+
 // Custom matcher for toBeInTheDocument (simplified version)
 expect.extend({
   toBeInTheDocument(received) {

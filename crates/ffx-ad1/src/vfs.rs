@@ -264,6 +264,7 @@ impl Ad1Vfs {
         let modified = find_timestamp(&item.metadata, MODIFIED).and_then(|s| parse_timestamp(&s));
 
         FileAttr {
+            ntfs: None,
             size,
             is_directory: is_dir,
             created,

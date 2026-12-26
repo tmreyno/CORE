@@ -16,6 +16,8 @@ export interface ProgressItem {
   label: string;
   progress: number; // 0-100
   indeterminate?: boolean;
+  onStopPending?: () => void;
+  controlError?: string;
   onCancel?: () => void;
   cancelTitle?: string; // e.g. "Pause" or "Resume" — defaults to "Cancel"
   isPausable?: boolean; // When true, shows pause/play icon instead of X

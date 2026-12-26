@@ -7,7 +7,7 @@
 import { Show, For, Component, Accessor, createMemo } from "solid-js";
 import { HiOutlineLockClosed, HiOutlineDocumentDuplicate, HiOutlineCheck, HiOutlineExclamationTriangle } from "../icons";
 import { CoreProgressBar } from "@core-suite/icons";
-import type { FileHashInfo } from "../../types/hash";
+import { algorithmsMatch, type FileHashInfo } from "../../types/hash";
 import type { StoredHash, HashAlgorithm } from "../../types";
 import { formatHashDate } from "../../utils";
 
@@ -24,7 +24,7 @@ export const HashDisplay: Component<HashDisplayProps> = (props) => {
   const matchingStoredHashes = createMemo(() => {
     const algorithm = props.fileHash?.algorithm?.toLowerCase();
     if (!algorithm) return [];
-    return props.storedHashes.filter((stored) => stored.algorithm.toLowerCase() === algorithm);
+    return props.storedHashes.filter((stored) => algorithmsMatch(stored.algorithm, algorithm));
   });
 
   const computedAt = createMemo(() => {
@@ -86,7 +86,7 @@ export const HashDisplay: Component<HashDisplayProps> = (props) => {
             
             <Show when={props.fileHash!.verified === null}>
               <span class="text-xs text-txt-secondary flex items-center gap-1">
-                <HiOutlineCheck class="w-3 h-3" /> Computed
+                {props.fileHash!.fromProjectCache ? "Saved hash" : "Computed"}
               </span>
             </Show>
             
@@ -154,8 +154,11 @@ export const HashDisplay: Component<HashDisplayProps> = (props) => {
             </div>
           </Show>
           
-          <Show when={props.fileHash!.verified === null && props.storedHashes.length === 0}>
-            <div class="mt-2 text-xs text-txt-muted">No stored hash or history to verify against</div>
+          <Show when={props.fileHash!.fromProjectCache}>
+            <div class="mt-2 text-xs text-warning">Recompute this hash to check the current segments and include the result in a report.</div>
+          </Show>
+          <Show when={!props.fileHash!.fromProjectCache && props.fileHash!.verified === null && !props.fileHash!.comparisonSource && props.storedHashes.length === 0}>
+            <div class="mt-2 text-xs text-txt-muted">No stored reference available for comparison.</div>
           </Show>
         </div>
       </Show>

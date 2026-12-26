@@ -42,6 +42,68 @@ fn export_cancel_flags() -> std::sync::MutexGuard<'static, HashMap<String, Arc<A
     }
 }
 
+pub(super) fn register_vfs_export(id: &str) -> Result<Arc<AtomicBool>, String> {
+    let mut flags = export_cancel_flags();
+    if id.trim().is_empty() || flags.contains_key(id) {
+        return Err("Missing or duplicate export operation ID".into());
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    flags.insert(id.to_owned(), flag.clone());
+    Ok(flag)
+}
+
+pub(super) fn finish_vfs_export(id: &str) {
+    export_cancel_flags().remove(id);
+}
+
+// Keep the previous destination intact through cancellation, read errors,
+// failed flushes and verification errors.
+fn staged_copy(
+    dest: &Path,
+    overwrite: bool,
+    verify: bool,
+    cancel: &AtomicBool,
+    copy: impl FnOnce(&File) -> Result<(u64, Option<String>), String>,
+) -> Result<(u64, Option<String>), String> {
+    let parent = dest.parent().ok_or("Missing destination parent")?;
+    let stage = tempfile::Builder::new()
+        .prefix(".core-export-")
+        .suffix(".partial")
+        .tempfile_in(parent)
+        .map_err(|e| e.to_string())?;
+    let (size, hash) = copy(stage.as_file())?;
+    stage.as_file().sync_data().map_err(|e| e.to_string())?;
+    if stage.as_file().metadata().map_err(|e| e.to_string())?.len() != size {
+        return Err("Export length mismatch".into());
+    }
+    if verify {
+        verify_copied_file(
+            stage.path(),
+            hash.as_deref().ok_or("Missing export digest")?,
+        )?;
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Export cancelled".into());
+    }
+    if overwrite {
+        stage.persist(dest)
+    } else {
+        stage.persist_noclobber(dest)
+    }
+    .map_err(|e| e.error.to_string())?;
+    Ok((size, hash))
+}
+
+fn publish_report(path: &Path, text: &str) -> Result<(), String> {
+    crate::common::vfs::export::export_verified(
+        path,
+        text.len() as u64,
+        |offset, len| Ok(text.as_bytes()[offset as usize..offset as usize + len].to_vec()),
+        || false,
+    )
+    .map(|_| ())
+}
+
 fn checked_export_copy_read_len(
     file_size: u64,
     bytes_copied: u64,
@@ -240,7 +302,7 @@ pub struct CopyResult {
 #[allow(clippy::too_many_arguments)]
 fn copy_file_with_progress(
     source: &Path,
-    dest: &Path,
+    dst_file: &File,
     window: &Window,
     operation_id: &str,
     file_index: usize,
@@ -262,9 +324,6 @@ fn copy_file_with_progress(
 
     // Open source and destination
     let src_file = File::open(source).map_err(|e| format!("Failed to open source: {}", e))?;
-    let dst_file =
-        File::create(dest).map_err(|e| format!("Failed to create destination: {}", e))?;
-
     let mut reader = BufReader::with_capacity(COPY_BUFFER_SIZE, src_file);
     let mut writer = BufWriter::with_capacity(COPY_BUFFER_SIZE, dst_file);
     let mut hasher = if compute_hash {
@@ -285,8 +344,6 @@ fn copy_file_with_progress(
     loop {
         // Check cancellation between chunks
         if cancel_flag.load(Ordering::Relaxed) {
-            // Flush what's written so the partial file is valid
-            let _ = writer.flush();
             return Err("Export cancelled".to_string());
         }
         let Some(read_size) = checked_export_copy_read_len(file_size, bytes_copied, source)? else {
@@ -614,7 +671,7 @@ pub async fn export_files(
     );
 
     let opts = options.unwrap_or_default();
-    let operation_id = format!("export-{}", chrono::Utc::now().timestamp_millis());
+    let operation_id = format!("export-{}", uuid::Uuid::new_v4());
     let start_time = std::time::Instant::now();
     let export_time = chrono::Utc::now().timestamp() as u64;
 
@@ -659,6 +716,13 @@ fn run_export_inner(
     cancel_flag: &Arc<AtomicBool>,
     window: &Window,
 ) -> Result<CopyResult, String> {
+    if let Some(name) = opts.export_name.as_deref() {
+        if Path::new(name).file_name().and_then(|x| x.to_str()) != Some(name)
+            || name.contains(['/', '\\', ':'])
+        {
+            return Err("Invalid export report name".into());
+        }
+    }
     // Create destination directory if needed
     if opts.create_dirs && !dest_path.exists() {
         fs::create_dir_all(dest_path)
@@ -690,6 +754,12 @@ fn run_export_inner(
     let files = collect_files(source_paths)?;
     let total_files = files.len();
 
+    let protected = files
+        .iter()
+        .map(|(source, _)| fs::canonicalize(source))
+        .collect::<Result<std::collections::HashSet<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut targets = std::collections::HashSet::new();
     // Check destination free space
     if let Some(free_bytes) = get_available_space(dest_path) {
         // Require at least 10% headroom beyond the files to account for metadata/manifests
@@ -720,8 +790,7 @@ fn run_export_inner(
         // Check cancellation before each file
         if cancel_flag.load(Ordering::Relaxed) {
             info!("Export cancelled after {} files", files_copied);
-            failures.push(("*".to_string(), "Export cancelled by user".to_string()));
-            break;
+            return Err("Export cancelled by user".into());
         }
 
         let source_path = Path::new(source);
@@ -739,6 +808,17 @@ fn run_export_inner(
             }
         }
 
+        if !targets.insert(dest_file.clone())
+            || fs::canonicalize(&dest_file).is_ok_and(|p| protected.contains(&p))
+        {
+            failures.push((
+                source.clone(),
+                "Duplicate destination or selected source".into(),
+            ));
+            files_failed += 1;
+            continue;
+        }
+
         // Check if destination exists
         if dest_file.exists() && !opts.overwrite {
             warn!("Skipping existing file: {}", dest_file.display());
@@ -751,18 +831,26 @@ fn run_export_inner(
         }
 
         // Copy the file
-        match copy_file_with_progress(
-            source_path,
+        match staged_copy(
             &dest_file,
-            window,
-            operation_id,
-            index + 1,
-            total_files,
-            bytes_copied,
-            total_bytes,
-            start_time,
+            opts.overwrite,
+            opts.verify_after_copy,
             cancel_flag,
-            compute_hash,
+            |dst| {
+                copy_file_with_progress(
+                    source_path,
+                    dst,
+                    window,
+                    operation_id,
+                    index + 1,
+                    total_files,
+                    bytes_copied,
+                    total_bytes,
+                    start_time,
+                    cancel_flag,
+                    compute_hash,
+                )
+            },
         ) {
             Ok((copied, hash)) => {
                 bytes_copied = bytes_copied.saturating_add(copied);
@@ -770,26 +858,7 @@ fn run_export_inner(
                 // Handle forensic metadata if hashing is enabled
                 if opts.compute_hashes {
                     if let (Some(sha256), Ok(source_meta)) = (&hash, fs::metadata(source_path)) {
-                        let verified = if opts.verify_after_copy {
-                            if let Err(e) = verify_copied_file(&dest_file, sha256) {
-                                warn!("Verification failed for {}: {}", rel_path, e);
-                                failures.push((source.clone(), e));
-                                files_failed += 1;
-                                continue;
-                            }
-                            debug!("Hash verified for {}", rel_path);
-                            true
-                        } else {
-                            false
-                        };
-
-                        if !verified {
-                            debug!(
-                                "Hash computed for {} without post-copy verification",
-                                rel_path
-                            );
-                        }
-
+                        let verified = opts.verify_after_copy;
                         let modified_time = source_meta
                             .modified()
                             .ok()
@@ -843,19 +912,6 @@ fn run_export_inner(
                             known_hash_source,
                         });
                     }
-                } else {
-                    // Simple copy mode - verify hash if requested
-                    if opts.verify_after_copy {
-                        if let Some(ref expected) = hash {
-                            if let Err(e) = verify_copied_file(&dest_file, expected) {
-                                warn!("Verification failed for {}: {}", rel_path, e);
-                                failures.push((source.clone(), e));
-                                files_failed += 1;
-                                continue;
-                            }
-                            debug!("Hash verified for {}", rel_path);
-                        }
-                    }
                 }
 
                 // Preserve timestamps
@@ -880,6 +936,9 @@ fn run_export_inner(
         }
     }
 
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Err("Export cancelled".into());
+    }
     let duration_ms = start_time.elapsed().as_millis() as u64;
     let avg_speed = bytes_copied
         .saturating_mul(1000)
@@ -911,22 +970,10 @@ fn run_export_inner(
                 "failures": failures,
             });
 
-            let manifest_json = match serde_json::to_string_pretty(&manifest) {
-                Ok(json) => json,
-                Err(e) => {
-                    warn!("Failed to serialize JSON manifest: {}", e);
-                    String::new()
-                }
-            };
-
-            if manifest_json.is_empty() {
-                warn!("Skipping empty JSON manifest for {}", export_name);
-            } else if let Err(e) = fs::write(&manifest_path, manifest_json) {
-                warn!("Failed to write JSON manifest: {}", e);
-            } else {
-                info!("JSON manifest written to {}", manifest_path.display());
-                json_manifest_path = Some(manifest_path.to_string_lossy().to_string());
-            }
+            let manifest_json =
+                serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+            publish_report(&manifest_path, &manifest_json)?;
+            json_manifest_path = Some(manifest_path.to_string_lossy().to_string());
         }
 
         // Generate TXT report
@@ -977,15 +1024,12 @@ fn run_export_inner(
                 }
             }
 
-            if let Err(e) = fs::write(&report_path, report) {
-                warn!("Failed to write TXT report: {}", e);
-            } else {
-                info!("TXT report written to {}", report_path.display());
-                txt_report_path = Some(report_path.to_string_lossy().to_string());
-            }
+            publish_report(&report_path, &report)?;
+            txt_report_path = Some(report_path.to_string_lossy().to_string());
         }
     }
 
+    let incomplete = files_failed > 0 || files_mismatch_known > 0;
     // Emit completion
     let _ = window.emit(
         "copy-progress",
@@ -999,9 +1043,14 @@ fn run_export_inner(
             total_bytes_copied: bytes_copied,
             total_bytes,
             percent: 100.0,
-            status: "Complete".to_string(),
+            status: if incomplete {
+                "Export has failures or mismatches"
+            } else {
+                "Complete"
+            }
+            .to_string(),
             speed_bps: avg_speed,
-            phase: Some("complete".to_string()),
+            phase: Some(if incomplete { "failed" } else { "complete" }.to_string()),
             hash_bytes_processed: None,
             hash_bytes_total: None,
         },
@@ -1076,6 +1125,43 @@ fn get_available_space(_path: &Path) -> Option<u64> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn staged_copy_preserves_old_data_on_failure() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("existing");
+        fs::write(&path, b"original").unwrap();
+        for fault in ["read", "cancel", "length", "digest", "collision"] {
+            let cancel = AtomicBool::new(false);
+            let result = staged_copy(&path, fault != "collision", true, &cancel, |mut f| {
+                f.write_all(b"new").unwrap();
+                if fault == "read" {
+                    return Err("injected failure".to_string());
+                }
+                cancel.store(fault == "cancel", Ordering::Relaxed);
+                let hash = if fault == "digest" {
+                    "bad".to_string()
+                } else {
+                    format!("{:x}", Sha256::digest(b"new"))
+                };
+                Ok((if fault == "length" { 4 } else { 3 }, Some(hash)))
+            });
+            assert!(result.is_err(), "{fault}");
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn duplicate_cancellation_id_cannot_replace_an_active_export() {
+        let id = "test-unique-export";
+        let flag = register_vfs_export(id).unwrap();
+        assert!(register_vfs_export(id).is_err());
+        assert!(tauri::async_runtime::block_on(cancel_export(id.into())).unwrap());
+        assert!(flag.load(Ordering::Relaxed));
+        finish_vfs_export(id);
+        assert!(!tauri::async_runtime::block_on(cancel_export(id.into())).unwrap());
+    }
 
     #[test]
     fn required_export_space_saturates_for_huge_totals() {

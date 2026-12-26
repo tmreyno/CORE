@@ -83,7 +83,7 @@ export function useTextViewer(props: TextViewerProps): UseTextViewerReturn {
     setError(null);
 
     try {
-      const result = await readTextFromSource(props.file ?? null, props.entry, 0, INITIAL_LOAD_SIZE);
+      const result = await readTextFromSource(props.file ?? null, props.entry, 0, Math.max(INITIAL_LOAD_SIZE, Math.min(4 * 1024 * 1024, props.textPositions?.get(sourceKey() ?? "")?.bytes ?? 0)));
       if (generation !== loadGeneration) return;
       setContent(result.text);
       setLoadedChars(result.text.length);

@@ -26,7 +26,7 @@ import {
   buildProjectDbEvidenceAppendices,
   type ProjectDbReportEvidence,
 } from "../../../../report/api";
-import { detectEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
+import { currentReportHash, hasOnlyStoredSize, detectEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
 
 export interface ReportBuilderParams {
   metadata: Accessor<ReportMetadata>;
@@ -97,9 +97,11 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     const info = fileInfoMap.get(group.primaryFile.path);
     const status = params.fileStatusMap?.get(group.primaryFile.path);
     // A previous successful read may still be cached when a segment goes missing.
-    const unreadable = status?.status === "error" || !!info?.ad1?.missing_segments?.length;
-    const hashInfo = unreadable ? undefined : fileHashMap.get(group.primaryFile.path);
-    const capacity = getDisplaySize(group, info);
+    const result = fileHashMap.get(group.primaryFile.path);
+    const hashInfo = currentReportHash(result, info, status);
+    // AD1 total_size sums only the parts on disk, so a partial sum cannot represent capacity.
+    const capacity = info?.ad1?.missing_segments?.length || hasOnlyStoredSize(group, info)
+      ? undefined : getDisplaySize(group, info);
     const notes = [
       getSegmentLabel(group, info),
       ...ad1AcquisitionWarnings(info?.ad1).map(warning => warning.replace(/\.$/, "")),
@@ -111,7 +113,9 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
       info?.ad1?.missing_segments?.length ? `Missing segments: ${info.ad1.missing_segments.join(", ")}` : undefined,
       status?.status === "error" && status.error
         ? `Evidence warning — ${status.error}`
-        : includeHashes && !hashInfo ? "No computed hash available" : undefined,
+        : includeHashes && result?.fromProjectCache
+          ? "Saved hash excluded. Current segments have not been rechecked"
+          : includeHashes && !hashInfo ? "No computed hash available" : undefined,
     ].filter(Boolean);
 
     const ewfInfo = info?.e01 || info?.l01;

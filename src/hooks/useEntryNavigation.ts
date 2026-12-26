@@ -34,7 +34,7 @@ export interface UseEntryNavigationDeps {
   /** Setter for selected container entry (legacy state) */
   setSelectedContainerEntry: Setter<SelectedEntry | null>;
   /** Setter for entry content view mode */
-  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document">;
+  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document" | "preview">;
   /** Toast notifications */
   toast: { success: (title: string, message?: string) => void };
   /** Activity logger for tracking user actions (optional for backward compat) */

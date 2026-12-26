@@ -111,6 +111,7 @@ export const processedMenuItems = (props: SidebarProps): ContextMenuItem[] => [
     id: "proc-refresh",
     label: "Refresh Databases",
     icon: "🔄",
+    disabled: !props.hasProject?.() || !props.onRefreshProcessed,
     onSelect: () => props.onRefreshProcessed?.(),
   },
 ];
@@ -129,6 +130,7 @@ export const caseDocsMenuItems = (props: SidebarProps): ContextMenuItem[] => [
     id: "docs-refresh",
     label: "Refresh Documents",
     icon: "🔄",
+    disabled: !props.hasProject?.() || !props.onRefreshCaseDocs,
     onSelect: () => props.onRefreshCaseDocs?.(),
   },
 ];
@@ -242,7 +244,7 @@ export const searchMenuItems = (props: SidebarProps): ContextMenuItem[] => [
     id: "search-dedup",
     label: "File Deduplication",
     icon: "📄",
-    disabled: !props.hasDiscoveredFiles(),
+    disabled: !props.hasDiscoveredFiles() || !props.onDeduplication,
     onSelect: () => props.onDeduplication?.(),
   },
 ];
@@ -263,7 +265,7 @@ export const settingsMenuItems = (props: SidebarProps): ContextMenuItem[] => [
     label: "Keyboard Shortcuts",
     icon: "⌨️",
     shortcut: "?",
-    onSelect: () => props.onHelp?.(),
+    onSelect: () => props.onShortcuts?.(),
   },
   {
     id: "settings-command",
@@ -282,7 +284,7 @@ export const helpMenuItems = (props: SidebarProps): ContextMenuItem[] => [
     label: "Keyboard Shortcuts",
     icon: "⌨️",
     shortcut: "?",
-    onSelect: () => props.onHelp?.(),
+    onSelect: () => props.onShortcuts?.(),
   },
   {
     id: "help-guide",

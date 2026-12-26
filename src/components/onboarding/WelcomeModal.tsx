@@ -111,10 +111,8 @@ export function WelcomeModal(props: WelcomeModalProps) {
                     </p>
                   ) : (
                     <p>
-                      CORE-FFX is a powerful forensic file explorer for analyzing
-                      digital evidence containers like E01, AD1, L01, and more.
-                      Get started by creating a new project or opening an existing
-                      one.
+                      Start a project to scan an evidence folder, review files and
+                      bookmark findings. Open a saved project to resume your investigation.
                     </p>
                   )
                 )}

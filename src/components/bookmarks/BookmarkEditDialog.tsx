@@ -29,12 +29,22 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
       name: name().trim(),
       color: color() || undefined,
       tags: tags.length > 0 ? tags : undefined,
-      notes: notes() || undefined,
+      notes: notes().trim() || undefined,
     });
   };
 
   return (
     <div
+      role="dialog" aria-modal="true" aria-label={props.creating ? "Add Bookmark" : "Edit Bookmark"}
+      onKeyDown={event => {
+        if (event.isComposing) return;
+        if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") props.onCancel();
+          else handleSave();
+        }
+      }}
       class="fixed inset-0 z-modal-backdrop bg-black/60 backdrop-blur-sm flex items-center justify-center"
       onClick={(e) => {
         if (e.target === e.currentTarget) props.onCancel();
@@ -50,13 +60,17 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
             <HiOutlinePencilSquare class="w-5 h-5 text-accent" />
             <h3 class="text-sm font-semibold text-txt">{props.creating ? "Add Bookmark" : "Edit Bookmark"}</h3>
           </div>
-          <button onClick={props.onCancel} class="icon-btn-sm">
+          <button onClick={props.onCancel} aria-label="Close bookmark editor" class="icon-btn-sm">
             <HiOutlineXMark class="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
         <div class="p-5 space-y-4">
+          <div class="text-xs">
+            <p class="font-medium">Source</p>
+            <p class="break-all text-txt-muted max-h-20 overflow-auto">{props.bookmark.target_path}</p>
+          </div>
           {/* Name */}
           <div class="form-group">
             <label class="label">Name</label>
@@ -111,7 +125,7 @@ export const BookmarkEditDialog: Component<BookmarkEditDialogProps> = (props) =>
           {/* Notes */}
           <div class="form-group">
             <label class="label">Notes</label>
-            <p class="text-xs text-txt-muted mb-1">Add notes or tags to include this bookmark in report findings.</p>
+            <p class="text-xs text-txt-muted mb-1">Add notes or tags to include this bookmark automatically in new reports. You can also add it later under Findings.</p>
             <textarea
               class="textarea"
               rows="3"

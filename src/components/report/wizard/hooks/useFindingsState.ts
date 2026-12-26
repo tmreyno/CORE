@@ -19,8 +19,12 @@ export function useFindingsState(): FindingsState {
   const [findings, setFindings] = createSignal<Finding[]>([]);
 
   const addFinding = () => {
+    const used = new Set(findings().map(item => item.id));
+    let number = findings().length + 1;
+    const nextId = () => `F${String(number).padStart(3, "0")}`;
+    while (used.has(nextId())) number++;
     const newFinding: Finding = {
-      id: `F${String(findings().length + 1).padStart(3, "0")}`,
+      id: nextId(),
       title: "",
       severity: "Medium",
       category: "General",

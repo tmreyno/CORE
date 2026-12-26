@@ -45,6 +45,7 @@ const log = logger.scope("ProjectActions");
 // ---------------------------------------------------------------------------
 
 export interface UseProjectActionsDeps {
+  reviewWorkspace?: Accessor<import("./project/reviewWorkspace").ReviewWorkspace>;
   /** Core managers */
   fileManager: ReturnType<typeof useFileManager>;
   hashManager: ReturnType<typeof useHashManager>;
@@ -67,7 +68,7 @@ export interface UseProjectActionsDeps {
   rightCollapsed: Accessor<boolean>;
   leftPanelTab: Accessor<LeftPanelTab>;
   currentViewMode: Accessor<TabViewMode>;
-  entryContentViewMode: Accessor<"auto" | "hex" | "text" | "document">;
+  entryContentViewMode: Accessor<"auto" | "hex" | "text" | "document" | "preview">;
   caseDocumentsPath: Accessor<string | null>;
   treeExpansionState: Accessor<TreeExpansionState | null>;
   caseDocuments: Accessor<CaseDocument[] | null>;
@@ -79,7 +80,7 @@ export interface UseProjectActionsDeps {
   setRightCollapsed: (collapsed: boolean | ((prev: boolean) => boolean)) => void;
   setLeftPanelTab: Setter<LeftPanelTab>;
   setCurrentViewMode: Setter<TabViewMode>;
-  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document">;
+  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document" | "preview">;
   setCaseDocumentsPath: Setter<string | null>;
   setTreeExpansionState: Setter<TreeExpansionState | null>;
   setSelectedContainerEntry: Setter<SelectedEntry | null>;
@@ -127,6 +128,7 @@ export function useProjectActions(deps: UseProjectActionsDeps): ProjectActions {
   // ---- getSaveOptions ----
   const getSaveOptions = () =>
     buildSaveOptions({
+      reviewWorkspace: deps.reviewWorkspace,
       fileManager,
       hashManager,
       processedDbManager,

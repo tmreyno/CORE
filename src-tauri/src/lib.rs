@@ -217,6 +217,9 @@ fn deferred_init(app_handle: tauri::AppHandle, run_start: std::time::Instant) {
 /// Common window event handler shared by all build flavors.
 fn common_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::Destroyed = event {
+        let _ = commands::hash_queue::stop(window.label());
+        #[cfg(feature = "flavor-review")]
+        search::remove_search_index(window.label());
         commands::project_db::cleanup_window_project_db(window.label());
     }
 }
@@ -318,11 +321,16 @@ fn run_full(context: tauri::Context) {
             commands::vfs_mount_image,
             commands::vfs_list_dir,
             commands::vfs_read_file,
+            commands::vfs_export_file,
+            commands::vfs_export_ntfs_tree,
+            commands::vfs_export_verified,
+            commands::vfs_export_status,
             commands::vfs_close_container,
             commands::vfs_clear_pool,
             // Hash commands
             commands::batch_hash,
             commands::hash_queue_pause,
+            commands::hash_queue_stop,
             commands::hash_queue_resume,
             commands::hash_queue_clear_completed,
             commands::hash_container_segments,
@@ -459,6 +467,7 @@ fn run_full(context: tauri::Context) {
             commands::project_db_get_tags_for_target,
             commands::project_db_insert_report,
             commands::project_db_get_reports,
+            commands::open_report_document,
             commands::project_db_upsert_saved_search,
             commands::project_db_get_saved_searches,
             commands::project_db_insert_recent_search,
@@ -598,6 +607,7 @@ fn run_full(context: tauri::Context) {
             // Search commands (Tantivy full-text search)
             commands::search_open_index,
             commands::search_close_index,
+            commands::search_control_index,
             commands::search_delete_index,
             commands::search_get_stats,
             commands::search_index_container,
@@ -803,11 +813,16 @@ pub fn run_acquire(context: tauri::Context) {
             commands::vfs_mount_image,
             commands::vfs_list_dir,
             commands::vfs_read_file,
+            commands::vfs_export_file,
+            commands::vfs_export_ntfs_tree,
+            commands::vfs_export_verified,
+            commands::vfs_export_status,
             commands::vfs_close_container,
             commands::vfs_clear_pool,
             // Hash commands
             commands::batch_hash,
             commands::hash_queue_pause,
+            commands::hash_queue_stop,
             commands::hash_queue_resume,
             commands::hash_queue_clear_completed,
             commands::hash_container_segments,

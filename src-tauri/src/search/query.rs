@@ -11,7 +11,10 @@
 
 use std::ops::Bound;
 
-use tantivy::collector::TopDocs;
+use sha2::{Digest, Sha256};
+use std::cmp::Reverse;
+use tantivy::collector::{Count, TopDocs};
+use tantivy::index::SegmentId;
 use tantivy::query::{AllQuery, BooleanQuery, Occur, Query, QueryParser, RangeQuery, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::snippet::SnippetGenerator;
@@ -65,7 +68,7 @@ pub struct SearchHit {
 }
 
 /// Search options.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchOptions {
     /// The user's search query string
@@ -73,6 +76,9 @@ pub struct SearchOptions {
     /// Maximum results to return
     #[serde(default = "default_limit")]
     pub limit: usize,
+    /// Resume a page on the same query and index snapshot.
+    #[serde(default, skip_serializing)]
+    pub cursor: Option<String>,
     /// Filter by container type(s): ["ad1", "e01", "zip", ...]
     #[serde(default)]
     pub container_types: Vec<String>,
@@ -108,15 +114,11 @@ fn normalized_search_limit(limit: usize) -> usize {
     limit.clamp(1, MAX_SEARCH_RESULTS)
 }
 
-fn search_fetch_limit(result_limit: usize) -> usize {
-    let capped = normalized_search_limit(result_limit);
-    capped.saturating_mul(2).saturating_add(50)
-}
-
 fn normalized_search_options(options: &SearchOptions) -> SearchOptions {
     SearchOptions {
         query: truncate_input_chars(options.query.trim(), MAX_SEARCH_QUERY_CHARS),
         limit: normalized_search_limit(options.limit),
+        cursor: options.cursor.clone(),
         container_types: normalized_filter_values(&options.container_types),
         extensions: normalized_filter_values(&options.extensions),
         categories: normalized_filter_values(&options.categories),
@@ -187,11 +189,12 @@ pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     /// Total number of matching documents (before limit)
     pub total_hits: u64,
+    pub next_cursor: Option<String>,
     /// How long the search took (ms)
     pub elapsed_ms: u64,
-    /// Facet counts by category
+    /// Current page facet counts by category
     pub category_counts: Vec<FacetCount>,
-    /// Facet counts by container type
+    /// Current page facet counts by container type
     pub container_type_counts: Vec<FacetCount>,
 }
 
@@ -217,13 +220,51 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
     // Build the query
     let query = build_query(index, &options)?;
 
-    // Execute search with extra capacity for post-filtering
-    let fetch_limit = search_fetch_limit(result_limit); // Over-fetch to handle dir filtering
-    let top_docs = searcher
-        .search(&query, &TopDocs::with_limit(fetch_limit))
-        .map_err(|e| format!("Search failed: {}", e))?;
+    // Bind continuation to the normalized request and immutable segment versions.
+    // Keep exact score bits so ties cannot move across a page boundary.
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&options).map_err(|e| e.to_string())?);
+    for segment in searcher.segment_readers() {
+        hash.update(segment.segment_id().uuid_string());
+        hash.update(segment.delete_opstamp().unwrap_or_default().to_le_bytes());
+    }
+    let snapshot = format!("{:x}", hash.finalize());
+    let boundary = if let Some(cursor) = &options.cursor {
+        let (stamp, bits, segment, doc): (String, u32, SegmentId, u32) =
+            serde_json::from_str(cursor).map_err(|_| "Invalid search cursor")?;
+        if stamp != snapshot || !f32::from_bits(bits).is_finite() {
+            return Err("Search index or filters changed. Restart the search.".into());
+        }
+        Some((f32::from_bits(bits), Reverse((segment, doc))))
+    } else {
+        None
+    };
 
-    let total_hits = top_docs.len() as u64;
+    // Count every filtered match. Rank entries after the boundary ahead of
+    // earlier pages, keeping at most one page plus a lookahead per segment.
+    let page = TopDocs::with_limit(result_limit + 1).tweak_score(
+        move |reader: &tantivy::SegmentReader| {
+            let segment = reader.segment_id();
+            move |doc: u32, score: f32| {
+                let rank = (score, Reverse((segment, doc)));
+                (boundary.is_none_or(|last| rank < last), rank)
+            }
+        },
+    );
+    let (total, mut top_docs) = searcher
+        .search(&query, &(Count, page))
+        .map_err(|e| format!("Search failed: {}", e))?;
+    top_docs.retain(|((eligible, _), _)| *eligible);
+    let next_cursor = if top_docs.len() > result_limit {
+        top_docs.truncate(result_limit);
+        let ((_, (score, Reverse((segment, doc)))), _) = top_docs[result_limit - 1];
+        Some(
+            serde_json::to_string(&(snapshot, score.to_bits(), segment, doc))
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
 
     // Build snippet generators for filename and content
     let filename_snippet_gen = SnippetGenerator::create(&searcher, &query, fields.filename)
@@ -237,11 +278,7 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
 
     // Collect results
     let mut hits = Vec::with_capacity(result_limit);
-    for (score, doc_addr) in top_docs {
-        if hits.len() >= result_limit {
-            break;
-        }
-
+    for ((_, (score, _)), doc_addr) in top_docs {
         let doc = searcher
             .doc::<TantivyDocument>(doc_addr)
             .map_err(|e| format!("Failed to retrieve doc: {}", e))?;
@@ -324,7 +361,8 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
 
     Ok(SearchResults {
         hits,
-        total_hits,
+        total_hits: total as u64,
+        next_cursor,
         elapsed_ms,
         category_counts,
         container_type_counts,
@@ -495,6 +533,7 @@ mod tests {
         SearchOptions {
             query: String::new(),
             limit: DEFAULT_SEARCH_LIMIT,
+            cursor: None,
             container_types: Vec::new(),
             extensions: Vec::new(),
             categories: Vec::new(),
@@ -522,13 +561,56 @@ mod tests {
     }
 
     #[test]
-    fn search_fetch_limit_uses_saturating_bounded_math() {
-        assert_eq!(search_fetch_limit(0), 52);
-        assert_eq!(search_fetch_limit(25), 100);
-        assert_eq!(
-            search_fetch_limit(usize::MAX),
-            MAX_SEARCH_RESULTS.saturating_mul(2).saturating_add(50)
-        );
+    fn complete_pages_preserve_ties_filters_and_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let idx = SearchIndex::open_or_create(tmp.path()).unwrap();
+        for n in 0..321 {
+            idx.add_document(
+                &n.to_string(),
+                "case",
+                "e01",
+                "a/test.txt",
+                "test.txt",
+                "txt",
+                "",
+                1,
+                0,
+                n % 3 == 0,
+                "text",
+            )
+            .unwrap();
+            if n == 150 {
+                idx.commit().unwrap();
+            }
+        }
+        idx.commit().unwrap();
+        idx.reader.reload().unwrap();
+        let mut o = search_options_for_test();
+        o.query = "test".into();
+        o.limit = 10;
+        let mut ids = std::collections::HashSet::new();
+        loop {
+            let r = search(&idx, &o).unwrap();
+            assert_eq!(r.total_hits, 214);
+            assert_eq!(r.hits.len(), 10.min(214 - ids.len()));
+            for h in r.hits {
+                assert!(!h.is_dir && ids.insert(h.doc_id));
+            }
+            if r.next_cursor.is_none() {
+                break;
+            }
+            o.cursor = r.next_cursor;
+        }
+        assert_eq!(ids.len(), 214);
+        o.include_dirs = true;
+        assert!(search(&idx, &o).is_err());
+        o.include_dirs = false;
+        idx.delete_container("case").unwrap();
+        idx.commit().unwrap();
+        idx.reader.reload().unwrap();
+        assert!(search(&idx, &o).is_err());
+        o.cursor = None;
+        assert_eq!(search(&idx, &o).unwrap().total_hits, 0);
     }
 
     #[test]

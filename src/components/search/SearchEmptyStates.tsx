@@ -11,6 +11,7 @@ import { Kbd, ModifierKeys } from "../ui/Kbd";
 interface SearchEmptyStatesProps {
   /** Current search query */
   query: string;
+  limitedCoverage?: boolean;
   /** Whether filters are shown */
   showFilters: boolean;
   /** Reset filters callback */
@@ -26,10 +27,13 @@ export const SearchEmptyStates: Component<SearchEmptyStatesProps> = (props) => {
           <div class="w-16 h-16 mb-4 rounded-2xl bg-bg-secondary flex items-center justify-center">
             <HiOutlineMagnifyingGlass class="w-8 h-8 text-txt-muted" />
           </div>
-          <p class="text-txt font-medium mb-1">No results found</p>
+          <p class="text-txt font-medium mb-1">
+            {props.limitedCoverage ? "No matches in the sources searched" : "No results found"}
+          </p>
           <p class="text-sm text-txt-muted max-w-xs">
-            No files match "{props.query}". Try different keywords or adjust
-            filters.
+            {props.limitedCoverage
+              ? "Search coverage was limited. Check the warning above before ruling out a match."
+              : `Try different keywords or adjust the filters for “${props.query}”.`}
           </p>
           <Show when={props.showFilters}>
             <button

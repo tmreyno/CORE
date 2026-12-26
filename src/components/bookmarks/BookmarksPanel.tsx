@@ -115,6 +115,13 @@ export const BookmarksPanel: Component<BookmarksPanelProps> = (props) => {
         </div>
       </div>
 
+      <Show when={props.onReport && props.bookmarks.length}>
+        <div class="px-3 py-2 border-b border-border text-xs space-y-1">
+          <button class="text-accent font-medium hover:underline" onClick={() => props.onReport?.()}>Create forensic examination report</button>
+          <p class="text-txt-muted">{props.bookmarks.filter(item => item.notes?.trim() || item.tags?.length).length} of {props.bookmarks.length} bookmarks included by default. Review inclusion in the Findings step.</p>
+        </div>
+      </Show>
+
       {/* Search & Filter Bar */}
       <Show when={showFilter()}>
         <div class="px-3 py-2 border-b border-border/50 space-y-2">

@@ -116,6 +116,21 @@ pub trait FilesystemDriver: Send + Sync {
     /// Read file data
     fn read(&self, path: &str, offset: u64, size: usize) -> Result<Vec<u8>, VfsError>;
 
+    /// Read an exact named stream. Unsupported drivers must never substitute default data.
+    fn read_stream(
+        &self,
+        path: &str,
+        stream: &str,
+        offset: u64,
+        size: usize,
+    ) -> Result<Vec<u8>, VfsError> {
+        if stream.is_empty() {
+            self.read(path, offset, size)
+        } else {
+            Err(VfsError::IoError("Named data streams unavailable".into()))
+        }
+    }
+
     /// Check if a path exists
     fn exists(&self, path: &str) -> bool {
         self.getattr(path).is_ok()

@@ -262,6 +262,13 @@ export function createCommandPaletteActions(config: CommandPaletteConfig): () =>
       onSelect: () => onOpenExport?.(),
     },
     {
+      id: "verify-selected",
+      label: "Verify selected evidence",
+      icon: <HiOutlineCheckBadge class="w-4 h-4" />,
+      category: "Hash",
+      onSelect: () => hashManager.hashSelectedFiles(),
+    },
+    {
       id: "verify",
       label: "Verify All Hashes",
       icon: <HiOutlineCheckBadge class="w-4 h-4" />,

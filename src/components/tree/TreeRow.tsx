@@ -46,6 +46,7 @@ export interface TreeRowProps {
   hasChildren: boolean;
   /** Click handler */
   onClick: () => void;
+  onContextMenu?: (event: MouseEvent) => void;
   /** Double-click handler (optional) */
   onDblClick?: () => void;
   /** Expand/collapse toggle handler (optional, defaults to onClick) */
@@ -68,7 +69,7 @@ export function TreeRow(props: TreeRowProps) {
   const [local, dataAttrs] = splitProps(props, [
     'name', 'path', 'isDir', 'size', 'depth', 'isSelected', 'isExpanded',
     'isLoading', 'hasChildren', 'onClick', 'onDblClick', 'onToggle',
-    'entryType', 'hash', 'badge', 'class'
+    'entryType', 'hash', 'badge', 'class', 'onContextMenu'
   ]);
   
   // Calculate padding based on depth using standardized indent (memoized)
@@ -135,6 +136,7 @@ export function TreeRow(props: TreeRowProps) {
       class={rowClasses()}
       style={{ 'padding-left': paddingLeft() }}
       onClick={local.onClick}
+      onContextMenu={local.onContextMenu}
       onDblClick={local.onDblClick}
       onKeyDown={handleKeyDown}
       role="treeitem"

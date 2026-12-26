@@ -469,6 +469,7 @@ export function ContainerEntryViewer(props: ContainerEntryViewerProps) {
         containerType: entry.containerType,
         isDiskFile: entry.isDiskFile,
         isVfsEntry: entry.isVfsEntry,
+        ntfs: entry.ntfs,
         isArchiveEntry: entry.isArchiveEntry,
         modified: entry.metadata?.modified as string | null | undefined,
         caseNumber: entry.metadata?.case_number as string | null | undefined,
@@ -620,7 +621,7 @@ export function ContainerEntryViewer(props: ContainerEntryViewerProps) {
 
           {/* Text View */}
           <Show when={effectiveMode() === "text" && !previewLoading()}>
-            <TextViewer entry={props.entry} />
+            <TextViewer entry={props.entry} textPositions={props.textPositions} />
           </Show>
         </div>
       </div>

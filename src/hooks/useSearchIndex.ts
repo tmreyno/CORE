@@ -17,6 +17,7 @@ import { createSignal, createEffect, createMemo, on, onCleanup } from "solid-js"
 import {
   openSearchIndex,
   closeSearchIndex,
+  controlSearchIndex,
   indexContainer,
   indexAllContainers,
   rebuildSearchIndex,
@@ -45,6 +46,18 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   const [indexReady, setIndexReady] = createSignal(false);
   const [indexError, setIndexError] = createSignal("");
   const [opening, setOpening] = createSignal(false);
+  const [paused, setPaused] = createSignal(false);
+  const [stopping, setStopping] = createSignal(false);
+  const [changing, setChanging] = createSignal(false);
+  const [controlError, setControlError] = createSignal("");
+  let job = 0;
+  const resetControls = () => {
+    ++job;
+    setPaused(false);
+    setStopping(false);
+    setChanging(false);
+    setControlError("");
+  };
   const [indexing, setIndexing] = createSignal(false);
   const [indexProgress, setIndexProgress] = createSignal<IndexProgress | null>(null);
   const [stats, setStats] = createSignal<IndexStats | null>(null);
@@ -67,6 +80,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
 
   const bindIndex = (dbPath: string | null) => {
     const current = ++binding;
+    resetControls();
     lastInventory = "";
     rescanPending = false;
     wantsContent = false;
@@ -122,7 +136,9 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       if (!rescanned && inventory === lastInventory) return;
       lastInventory = inventory;
       const content = wantsContent || (stats()?.contentIndexedDocs ?? 0) > 0;
-      void runIndex(() => indexAllContainers(paths, content), content, !paths.length);
+      // A rescan can restore a missing segment without changing any primary path.
+      // Refresh metadata counts too, but avoid reading every document again on reopen.
+      void runIndex(() => indexAllContainers(paths, content), content, rescanned);
     }
   ));
 
@@ -140,27 +156,57 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
 
   // --- Public API ---
 
+  const control = async (action: "pause" | "resume" | "cancel") => {
+    if (!indexing() || changing() || stopping()) return;
+    const current = job;
+    setChanging(true);
+    setControlError("");
+    try {
+      await controlSearchIndex(action);
+      if (current !== job) return;
+      setPaused(action === "pause");
+      setStopping(action === "cancel");
+    } catch (err) {
+      if (current === job) setControlError(String(err));
+    } finally {
+      if (current === job) setChanging(false);
+    }
+  };
+
   const runIndex = async (command: () => Promise<unknown>, includeContent: boolean, refresh = false) => {
     if (!searchAvailable() || !indexReady() || indexing()) return;
     const current = binding;
+    resetControls();
     wantsContent ||= includeContent;
     setIndexError("");
     setIndexProgress(null);
     setIndexing(true);
     try {
-      await command();
+      const count = await command();
+      // Avoid scanning an unchanged index for statistics on every reopen.
+      if (typeof count === "number" && count !== stats()?.numDocs) refresh = true;
     } catch (err) {
+      if (String(err).includes("Indexing cancelled")) {
+        refresh = true;
+        if (current === binding) setIndexError("Indexing stopped. Results may be incomplete. Retry to rebuild coverage.");
+        return;
+      }
       log.warn("Evidence indexing failed:", err);
+      // Partial builds commit searchable entries before returning their warning.
+      refresh ||= String(err).startsWith("Partial index.");
       if (current === binding) setIndexError(String(err).startsWith("Partial index.")
         ? String(err) : "Indexing failed. Check evidence access and retry.");
     } finally {
       if (current === binding && (includeContent || refresh)) await refreshStats();
-      if (current === binding) setIndexing(false);
+      if (current === binding) {
+        resetControls();
+        setIndexing(false);
+      }
     }
   };
 
   const indexSingleContainer = (containerPath: string, includeContent = false) =>
-    runIndex(() => indexContainer(containerPath, includeContent), includeContent);
+    runIndex(() => indexContainer(containerPath, includeContent), includeContent, true);
 
   const indexAllDiscovered = async (includeContent = false) => {
     const paths = deps.discoveredFilePaths();
@@ -169,7 +215,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
 
   const rebuildIndex = async (includeContent = false) => {
     const paths = deps.discoveredFilePaths();
-    if (paths.length) await runIndex(() => rebuildSearchIndex(paths, includeContent), includeContent);
+    if (paths.length) await runIndex(() => rebuildSearchIndex(paths, includeContent), includeContent, true);
   };
 
   /**
@@ -187,7 +233,16 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     }
   };
 
+  const retry = () => {
+    if (indexing() || opening() || deps.scanningEvidence?.()) return;
+    if (!indexReady()) return bindIndex(ffxdbPath());
+    const paths = deps.discoveredFilePaths();
+    const content = wantsContent || (stats()?.contentIndexedDocs ?? 0) > 0;
+    return runIndex(() => indexAllContainers(paths, content), content, true);
+  };
+
   return {
+    paused, stopping, changing, controlError, control, retry,
     /** Whether the search index is open and ready for queries */
     indexReady,
     opening,

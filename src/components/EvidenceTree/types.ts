@@ -43,6 +43,7 @@ export interface SelectedEntry {
   isDir: boolean;
   /** Whether this entry is from a VFS container (E01/Raw) */
   isVfsEntry?: boolean;
+  ntfs?: import("../../types/vfs").NtfsMetadata;
   /** Whether this entry is from an archive container (ZIP, 7z, TAR, etc.) */
   isArchiveEntry?: boolean;
   /** Whether this is a disk file (not inside a container) */

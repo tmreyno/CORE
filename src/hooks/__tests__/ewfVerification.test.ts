@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { mockInvoke, mockListen } from "../../__tests__/setup";
@@ -18,11 +19,15 @@ const hash = "1".repeat(32);
 const algorithm = "MD5";
 
 describe("EWF verification status", () => {
-  it("requires fresh verification after opening a saved EWF project", () => {
+  it.each(["disk.E01", "archive.L01", "copy.Ex01", "evidence.ad1"])("treats both stored outcomes as historical on reopening %s", filename => {
     createRoot((dispose) => {
       const manager = useHashHistory({ fileInfoMap: () => new Map() });
-      manager.restoreFileHashMap({ [path]: { hash, algorithm, verified: true } });
-      expect(manager.fileHashMap().get(path)).toMatchObject({ hash, verified: null });
+      for (const verified of [true, false]) {
+        manager.restoreFileHashMap({ [filename]: { hash, algorithm, verified, verified_against: hash, comparison_source: "stored" } });
+        expect(manager.fileHashMap().get(filename)).toMatchObject({
+          hash, verified: null, fromProjectCache: true, verifiedAgainst: undefined, comparisonSource: undefined,
+        });
+      }
       dispose();
     });
   });
@@ -68,6 +73,7 @@ describe("EWF verification status", () => {
       if (mode === "single") {
         await expect(computation.hashSingleFile(file)).rejects.toThrow("checksum error");
       } else {
+        vi.mocked(ask).mockResolvedValueOnce(true);
         await computation.hashSelectedFiles();
       }
       if (mode === "success") {

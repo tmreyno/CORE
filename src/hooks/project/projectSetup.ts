@@ -212,20 +212,20 @@ export async function handleProjectSetupComplete(
     // If wizard paths defaulted to the project root (no specific subdirectories
     // found during auto-discovery), update them to the template's role paths.
     if (
-      locations.evidencePath === locations.projectRoot &&
+      !locations.preserveLocations && locations.evidencePath === locations.projectRoot &&
       result.rolePaths.evidence
     ) {
       locations.evidencePath = result.rolePaths.evidence;
       fileManager.setScanDir(locations.evidencePath);
     }
     if (
-      locations.processedDbPath === locations.projectRoot &&
+      !locations.preserveLocations && locations.processedDbPath === locations.projectRoot &&
       result.rolePaths.processedDb
     ) {
       locations.processedDbPath = result.rolePaths.processedDb;
     }
     if (
-      locations.caseDocumentsPath === locations.projectRoot &&
+      !locations.preserveLocations && locations.caseDocumentsPath === locations.projectRoot &&
       result.rolePaths.caseDocuments
     ) {
       locations.caseDocumentsPath = result.rolePaths.caseDocuments;
@@ -257,14 +257,15 @@ export async function handleProjectSetupComplete(
   });
 
   // If we have pre-loaded stored hashes from wizard step 2, import them to hash manager
-  if (locations.loadedStoredHashes && locations.loadedStoredHashes.size > 0) {
-    hashManager.importPreloadedStoredHashes(locations.loadedStoredHashes);
-    // Scan without auto-loading hashes (we already have them)
-    await fileManager.scanForFiles(locations.evidencePath, undefined, true);
-  } else {
-    // Always skip hash loading during project setup to avoid IPC contention
-    // with saveProject/project_db_open. Hash loading starts after setup completes.
-    await fileManager.scanForFiles(locations.evidencePath, undefined, true);
+  if (!locations.skipEvidenceScan) {
+    if (locations.loadedStoredHashes?.size) hashManager.importPreloadedStoredHashes(locations.loadedStoredHashes);
+    const approved = locations.preserveLocations ? new Set(locations.discoveredEvidence) : undefined;
+    if (!approved || approved.size) {
+      await fileManager.scanForFiles(locations.evidencePath, undefined, true, approved);
+      if (approved && fileManager.discoveredFiles().length !== approved.size)
+        toast.info("Evidence changed", "Some approved images could not be loaded. Check Evidence before verification.");
+    }
+    if (locations.additionalEvidence?.length) fileManager.addEvidenceBatch(locations.additionalEvidence);
   }
 
   // Store case documents path for CaseDocumentsPanel
@@ -374,7 +375,7 @@ export async function handleProjectSetupComplete(
   // Start background hash loading AFTER project setup is fully complete.
   // This prevents IPC contention between logical_info_fast calls and
   // saveProject/project_db_open during the "Setting up project..." phase.
-  if (locations.loadStoredHashes !== false && !locations.loadedStoredHashes) {
+  if (!locations.skipEvidenceScan && locations.loadStoredHashes !== false && !locations.loadedStoredHashes) {
     fileManager.loadStoredHashesInBackground();
   }
 }

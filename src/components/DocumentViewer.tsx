@@ -1,3 +1,4 @@
+import { documentKey, useDocumentPosition } from "./investigation/viewerMemory";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -207,6 +208,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
   });
 
   // Zoom controls
+  const positionRef=useDocumentPosition(()=>documentKey(props.path,props.source),()=>!loading()&&!error()&&!!content(),scale,setScale);
   const zoomIn = () => setScale((s) => Math.min(s + 0.25, 3.0));
   const zoomOut = () => setScale((s) => Math.max(s - 0.25, 0.5));
   const resetZoom = () => setScale(1.0);
@@ -266,7 +268,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
       {/* Main content area */}
       <div class="flex-1 flex overflow-hidden">
         {/* Document content */}
-        <div class="flex-1 overflow-auto bg-bg">
+        <div ref={positionRef} class="flex-1 overflow-auto bg-bg">
           <Show
             when={!loading()}
             fallback={

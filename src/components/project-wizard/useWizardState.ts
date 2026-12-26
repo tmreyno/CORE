@@ -43,6 +43,7 @@ export interface WizardState {
   // Step navigation
   step: Accessor<number>;
   setStep: Setter<number>;
+  useRecommendedFolders: () => Promise<void>;
 
   // Names
   projectName: Accessor<string>;
@@ -122,7 +123,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   const [caseNumber, setCaseNumber] = createSignal("");
   const [caseName, setCaseName] = createSignal("");
 
-  const effectiveProjectRoot = createMemo(() => props.projectRoot || localProjectRoot());
+  const effectiveProjectRoot = createMemo(() => localProjectRoot() || props.projectRoot);
 
   // Step: -1 = select folder, 0 = scanning, 1 = configure, 2 = load hashes
   const [step, setStep] = createSignal(0);
@@ -649,7 +650,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
   // ── Finalize ────────────────────────────────────────────────────────────
 
-  const finalizeSetup = () => {
+  const finalizeSetup = (skipEvidenceScan = false) => {
     const root = effectiveProjectRoot();
     const locations: ProjectLocations = {
       projectName: projectName() || getBasename(root),
@@ -661,10 +662,12 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       processedDbPath: processedDbPath(),
       caseDocumentsPath: caseDocumentsPath(),
       exportsPath: exportsPath(),
-      discoveredEvidence: discoveredEvidence(),
+      skipEvidenceScan,
+      preserveLocations: true,
+      discoveredEvidence: skipEvidenceScan ? [] : discoveredEvidence(),
       discoveredDatabases: discoveredDatabases(),
       loadStoredHashes: loadStoredHashes(),
-      loadedStoredHashes: loadStoredHashes() ? loadedStoredHashes() : undefined,
+      loadedStoredHashes: !skipEvidenceScan && loadStoredHashes() ? loadedStoredHashes() : undefined,
     };
     props.onComplete(locations);
   };
@@ -685,24 +688,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     finalizeSetup();
   };
 
-  const handleSkip = () => {
-    const root = effectiveProjectRoot();
-    const locations: ProjectLocations = {
-      projectName: projectName() || getBasename(root),
-      ownerName: ownerName() || undefined,
-      caseNumber: caseNumber() || undefined,
-      caseName: caseName() || undefined,
-      projectRoot: root,
-      evidencePath: root,
-      processedDbPath: root,
-      caseDocumentsPath: root,
-      exportsPath: "",
-      discoveredEvidence: [],
-      discoveredDatabases: [],
-      loadStoredHashes: true,
-    };
-    props.onComplete(locations);
-  };
+  const handleSkip = () => finalizeSetup(true);
 
   // ── Open/close effect ───────────────────────────────────────────────────
 
@@ -727,6 +713,10 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
           setLoadedStoredHashes(new Map());
           setDiscoveryStarted(false);
           setLocalProjectRoot("");
+          setExportsPath("");
+          setEvidencePath("");
+          setCaseDocumentsPath("");
+          setProcessedDbPath("");
           setProjectName("");
           setOwnerName("");
           setCaseNumber("");
@@ -748,6 +738,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
   return {
     step,
     setStep,
+    useRecommendedFolders: () => startAutoDiscovery(effectiveProjectRoot()),
     projectName,
     setProjectName,
     ownerName,

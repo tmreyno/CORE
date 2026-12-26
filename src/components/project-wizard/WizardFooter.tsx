@@ -17,6 +17,7 @@ export interface WizardFooterProps {
   step: Accessor<number>;
   scanning: Accessor<boolean>;
   onClose: () => void;
+  onBack: () => void;
   handleSkip: () => void;
   handleContinue: () => void;
   cancelHashLoading: () => void;
@@ -32,8 +33,9 @@ export const WizardFooter = (props: WizardFooterProps) => {
         </button>
       </Show>
       <Show when={props.step() === 1}>
-        <button class="btn-action-ghost" onClick={props.handleSkip}>
-          Skip
+        <button class="btn-action-ghost" onClick={props.onBack} disabled={props.scanning()}>Back</button>
+        <button class="btn-action-ghost" disabled={props.scanning()} onClick={props.handleSkip}>
+          Create without evidence
         </button>
         <div class="footer-spacer" />
         <button class="btn-action-secondary" onClick={props.onClose}>
@@ -44,7 +46,7 @@ export const WizardFooter = (props: WizardFooterProps) => {
           onClick={props.handleContinue}
           disabled={props.scanning()}
         >
-          {props.scanning() ? "Scanning..." : "Continue"}
+          {props.scanning() ? "Scanning..." : "Create project with selected evidence"}
         </button>
       </Show>
       <Show when={props.step() === 2}>

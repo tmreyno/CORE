@@ -63,3 +63,23 @@ it("limits document discovery to the configured case documents folder", async ()
     dispose();
   }
 });
+
+it("keeps all assigned locations when creating without evidence", async () => {
+  const onComplete=vi.fn();
+  mockInvoke.mockResolvedValue([]);
+  const {state,dispose}=createRoot(dispose=>({dispose,state:useWizardState({
+    projectRoot:"/case",isOpen:true,onClose:vi.fn(),onComplete
+  })}));
+  try {
+    await vi.waitFor(()=>expect(state.step()).toBe(1));
+    state.setEvidencePath("/vault");
+    state.setProcessedDbPath("/db");
+    state.setCaseDocumentsPath("/docs");
+    state.setExportsPath("/reports");
+    state.handleSkip();
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({
+      evidencePath:"/vault",processedDbPath:"/db",caseDocumentsPath:"/docs",exportsPath:"/reports",
+      skipEvidenceScan:true,discoveredEvidence:[],preserveLocations:true
+    }));
+  } finally {dispose();}
+});

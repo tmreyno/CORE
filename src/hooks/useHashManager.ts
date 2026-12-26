@@ -111,6 +111,7 @@ export function useHashManager(fileManager: FileManager, onComputedHashesChanged
 
   // ── clearAll (needs algorithm reset + history clear) ───────────────────
   const clearAll = () => {
+    computation.detachProject();
     history.clearAll();
     setVerificationErrors(new Map());
     setSelectedHashAlgorithm(HASH_ALGORITHMS.SHA256);
@@ -132,6 +133,7 @@ export function useHashManager(fileManager: FileManager, onComputedHashesChanged
     // Actions — computation
     hashSingleFile: computation.hashSingleFile,
     hashEntry: computation.hashEntry,
+    retryVerification: computation.retryVerification,
     hashSelectedFiles: computation.hashSelectedFiles,
     hashAllFiles: computation.hashAllFiles,
 
@@ -139,6 +141,7 @@ export function useHashManager(fileManager: FileManager, onComputedHashesChanged
     activeBatches: computation.activeBatches,
     pauseHashQueue: computation.pauseHashQueue,
     resumeHashQueue: computation.resumeHashQueue,
+    stopHashQueue: computation.stopHashQueue,
 
     // Actions — history
     importStoredHashesToHistory: history.importStoredHashesToHistory,

@@ -20,6 +20,7 @@ import {
   HiOutlineExclamationTriangle,
 } from "../../../icons";
 import { useWizard } from "../WizardContext";
+import { ReportReadiness } from "./ReportReadiness";
 
 export function ExportStep() {
   const ctx = useWizard();
@@ -27,6 +28,7 @@ export function ExportStep() {
   return (
     <div class="space-y-3">
       <h3 class="text-sm font-medium">Export Report</h3>
+      <ReportReadiness />
 
       <div class="grid grid-cols-2 gap-2">
         <For each={ctx.outputFormats()}>

@@ -366,9 +366,9 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
     for (const [filePath, hashInfo] of Object.entries(cachedHashes)) {
       // A saved project cannot attest that companion segments are unchanged.
       // Legacy AD1 mismatches may compare physical bytes to an FTK log.
-      const historical = /\.ad1$/i.test(filePath) ||
-        /\.[el]x?01$/i.test(filePath) && hashInfo.verified === true;
+      const historical = /\.(?:ad1|[el]x?01)$/i.test(filePath);
       map.set(filePath, {
+        ...(historical ? { fromProjectCache: true } : {}),
         algorithm: hashInfo.algorithm,
         hash: hashInfo.hash,
         verified: historical ? null : hashInfo.verified,

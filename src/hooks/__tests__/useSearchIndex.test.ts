@@ -36,6 +36,36 @@ describe("useSearchIndex project binding", () => {
     await tick();
   });
 
+  it("pauses, resumes, stops and retries with full text preserved", async () => {
+    let reject!: (e: string) => void;
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === "search_open_index" || cmd === "search_get_stats") return original;
+      if (cmd === "search_rebuild_index") return new Promise((_, fail) => { reject = fail; });
+    });
+    const { hook, dispose } = setup("/case/control.cffx");
+    disposeRoot = dispose;
+    await tick();
+    const task = hook.rebuildIndex(true);
+    await hook.control("pause");
+    expect(hook.paused()).toBe(true);
+    await hook.control("resume");
+    expect(hook.paused()).toBe(false);
+    await hook.control("cancel");
+    expect(hook.stopping()).toBe(true);
+    expect(hook.indexing()).toBe(true);
+    reject("Indexing cancelled");
+    await task;
+    expect(hook.indexError()).toContain("incomplete");
+    expect(hook.stopping()).toBe(false);
+    await hook.retry();
+    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", {
+      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+    });
+    expect(hook.indexError()).toBe("");
+    expect(mockInvoke.mock.calls.filter(([name]) => name === "search_control_index")
+      .map(([,args]) => args.action)).toEqual(["pause", "resume", "cancel"]);
+  });
+
   it("keeps a pending index distinct from a completed search with no hits", async () => {
     let finish!: (stats: typeof original) => void;
     mockInvoke.mockImplementation(async command => {
@@ -72,6 +102,26 @@ describe("useSearchIndex project binding", () => {
     await tick();
     expect(mockInvoke).toHaveBeenCalledWith("search_index_all", { containerPaths: [], indexContent: false });
     expect(hook.stats()?.numDocs).toBe(0);
+  });
+
+  it("updates metadata counts after a partial build and same-path segment recovery", async () => {
+    let missing = true;
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return original;
+      if (command === "search_index_all" && missing) throw "Partial index. Missing segment 2";
+      if (command === "search_get_stats") return missing ? copy : original;
+    });
+    const { hook, setScanning, dispose } = setup("/case/segments.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(hook.stats()?.numDocs).toBe(0);
+    expect(hook.indexError()).toContain("Missing segment 2");
+    setScanning(true);
+    missing = false;
+    setScanning(false);
+    await tick();
+    expect(hook.stats()?.numDocs).toBe(10);
+    expect(hook.indexError()).toBe("");
   });
 
   it("retries the same path after a segment returns and clears the partial-index warning", async () => {

@@ -12,7 +12,7 @@ export function entryTarget(entry: SelectedEntry) {
 }
 
 // Resolve embedded entries only against evidence still present in this project.
-export function resolveEntry(bookmark: ProjectBookmark, files: readonly { path: string }[]) {
+export function resolveEntry(bookmark: Partial<Pick<ProjectBookmark,"context" | "target_path">>, files: readonly { path: string }[]) {
   const entry = bookmark.context?.entry as SelectedEntry | undefined;
   if (!entry || entry.isDir || entry.isDiskFile || typeof entry.entryPath !== "string" ||
       typeof entry.name !== "string" || !Number.isFinite(entry.size) ||

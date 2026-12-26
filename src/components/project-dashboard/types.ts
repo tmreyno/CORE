@@ -10,11 +10,19 @@ import type { DiscoveredFile } from "../../types";
 import type { FileHashInfo } from "../../hooks";
 
 export interface ProjectDashboardProps {
+  modified?: boolean;
   project: Accessor<FFXProject | null>;
   discoveredFiles: Accessor<DiscoveredFile[]>;
   fileHashMap: Accessor<Map<string, FileHashInfo>>;
   bookmarkCount: Accessor<number>;
   noteCount: Accessor<number>;
+  onSearch?: () => void;
+  health?: import("solid-js").JSX.Element;
+  indexStatus?: Accessor<string | undefined>;
+  verificationErrors?: Accessor<ReadonlyMap<string, { error: string }>>;
+  fileInfoMap?: Accessor<ReadonlyMap<string, import("../../types").ContainerInfo>>;
+  fileStatusMap?: Accessor<ReadonlyMap<string, { status: string; error?: string }>>;
+  onReview?: (file: DiscoveredFile) => void;
   canBrowseEvidence?: boolean;
   onOpenNotes?: () => void;
   onNavigateTab?: (tab: "evidence" | "activity" | "bookmarks") => void;

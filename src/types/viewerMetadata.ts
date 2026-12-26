@@ -29,6 +29,7 @@ export interface FileInfoMetadata {
   isDiskFile?: boolean;
   /** Whether this entry is from a VFS (E01/Raw) */
   isVfsEntry?: boolean;
+  ntfs?: import("./vfs").NtfsMetadata;
   /** Whether this entry is from an archive */
   isArchiveEntry?: boolean;
   // --- Case document attributes (shown in right panel) ---

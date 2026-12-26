@@ -57,6 +57,8 @@ describe("Project workspace", () => {
   it("filters across all files and opens the matching path even with duplicate names", () => {
     const onSelect = vi.fn();
     const onSaved = vi.fn();
+    const onSearch = vi.fn();
+    const onReport = vi.fn();
     const { container, dispose } = renderComponent(() => (
       <CenterPaneComponent
         tabs={() => []} activeTabId={() => null} onTabSelect={vi.fn()} onTabClose={vi.fn()}
@@ -64,7 +66,7 @@ describe("Project workspace", () => {
         projectName={() => "Example"} evidenceCount={() => files.length}
         projectActions={{
           files: () => files, busy: () => false, scanDir: () => "/case",
-          onSelect, onBrowse: vi.fn(), onSaved,
+          onSelect, onBrowse: vi.fn(), onSaved, onSearch, onReport,
         }}
       ><div /></CenterPaneComponent>
     ));
@@ -77,6 +79,11 @@ describe("Project workspace", () => {
     expect(onSelect).toHaveBeenCalledWith(files[6]);
     Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Bookmarks"))!.click();
     expect(onSaved).toHaveBeenCalledOnce();
+    const buttons = Array.from(container.querySelectorAll("button"));
+    buttons.find(b => b.textContent?.includes("Search evidence"))!.click();
+    buttons.find(b => b.textContent?.includes("New report"))!.click();
+    expect(onSearch).toHaveBeenCalledOnce();
+    expect(onReport).toHaveBeenCalledOnce();
     dispose();
   });
 });

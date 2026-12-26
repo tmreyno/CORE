@@ -18,7 +18,8 @@
  * <Suspense> to minimise the initial bundle size.
  */
 
-import { Show, lazy, Suspense, type Component, type Accessor, type Setter } from "solid-js";
+import { reportErrors } from "../report/wizard/utils/evidenceUtils";
+import { createMemo, Show, lazy, Suspense, type Component, type Accessor, type Setter } from "solid-js";
 import type { UserProfile, AppPreferences } from "../preferences";
 import type { ReportType } from "../report/types";
 import type { useFileManager } from "../../hooks/useFileManager";
@@ -57,7 +58,13 @@ export interface AppSecondaryModalsProps {
 
   // Report Wizard
   showReportWizard: Accessor<boolean>;
+  initialFindings?: import("../report/types").Finding[];
+  unavailable?: string[];
+  pathCheck?: string;
   setShowReportWizard: Setter<boolean>;
+  revision?: import("../report/wizard/revision").Revision;
+  onIssued?: (record?: import("../../types/project").ProjectReportRecord) => void;
+  onResetRevision?: () => void;
   initialReportType: Accessor<ReportType | undefined>;
   setInitialReportType: Setter<ReportType | undefined>;
 
@@ -84,6 +91,9 @@ export interface AppSecondaryModalsProps {
 // ---------------------------------------------------------------------------
 
 export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) => {
+  const errors = createMemo(() => props.showReportWizard() && isFullEdition()
+    ? reportErrors(props.hashManager.verificationErrors(), props.fileManager.fileStatusMap())
+    : undefined);
   return (
     <>
       {/* User Confirm Modal — shown on project create/open */}
@@ -111,7 +121,7 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
             files={props.fileManager.discoveredFiles()}
             fileInfoMap={props.fileManager.fileInfoMap()}
             fileHashMap={props.hashManager.fileHashMap()}
-            fileStatusMap={props.hashManager.verificationErrors()}
+            fileStatusMap={errors()}
             activityLog={props.projectManager.project()?.activity_log}
             sessions={props.projectManager.project()?.sessions}
             projectName={props.projectManager.projectName() || undefined}
@@ -121,11 +131,17 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
             exportsPath={props.projectManager.projectLocations()?.exports_path || undefined}
             caseName={props.projectManager.caseName() || undefined}
             caseDocumentsCache={props.projectManager.project()?.case_documents_cache?.documents}
+            initialFindings={props.initialFindings}
+            unavailable={props.unavailable}
+            pathCheck={props.pathCheck}
             bookmarks={props.projectManager.project()?.bookmarks}
             notes={props.projectManager.project()?.notes}
+            revision={props.revision}
             initialReportType={props.initialReportType()}
-            onClose={() => { props.setShowReportWizard(false); props.setInitialReportType(undefined); }}
-            onGenerated={(path: string, format: string) => {
+            onClose={() => { props.onResetRevision?.(); props.setShowReportWizard(false); props.setInitialReportType(undefined); }}
+            onGenerated={(path: string, format: string, record) => {
+              if (record) props.projectManager.recordReport(record);
+              props.onIssued?.(record);
               log.info(`Report generated: ${path} (${format})`);
               props.fileManager.setOk(`Report saved to ${path}`);
               props.projectManager.logActivity(

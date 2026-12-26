@@ -112,10 +112,13 @@ impl ProjectDatabase {
 
         // --- Reports ---
         for r in &project.reports {
-            let config_json = r
-                .config
-                .as_ref()
-                .and_then(|c| serde_json::to_string(c).ok());
+            let config_json = r.config.as_ref().and_then(|c| {
+                if c.get("projectOnly").and_then(|v| v.as_bool()) == Some(true) {
+                    Some(r#"{"projectOnly":true}"#.to_string())
+                } else {
+                    serde_json::to_string(c).ok()
+                }
+            });
             conn.execute(
                 "INSERT OR IGNORE INTO reports (id, title, report_type, format, output_path, generated_at, generated_by, status, error, config)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",

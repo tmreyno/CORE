@@ -8,7 +8,8 @@
  * FindingsStep - Fourth wizard step for documenting findings
  */
 
-import { For, Show } from "solid-js";
+import { BookmarkFindings } from "./BookmarkFindings";
+import { createEffect, createMemo, createSignal, For, Index, on, Show } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
 import {
   HiOutlineCpuChip,
@@ -24,6 +25,22 @@ import type { SectionVisibility } from "../types";
 export function FindingsStep() {
   const ctx = useWizard();
   const aiState = ctx.aiState;
+
+  // Keep only the current range mounted. Index keeps the input node and
+  // selection stable when an edit replaces the underlying finding object.
+  const pageSize = 10;
+  const [page, setPage] = createSignal(0);
+  const count = () => ctx.findings().length;
+  const lastPage = () => Math.max(0, Math.ceil(count() / pageSize) - 1);
+  const start = () => Math.min(page(), lastPage()) * pageSize;
+  const visible = createMemo(() => ctx.findings().slice(start(), start() + pageSize));
+  const ranges = createMemo(on(count, (total) =>
+    Array.from({ length: Math.ceil(total / pageSize) }, (_, i) => i * pageSize)
+  ));
+  createEffect(on(count, (total, previous) => {
+    if (previous !== undefined && total > previous) setPage(lastPage());
+    else setPage(current => Math.min(current, lastPage()));
+  }));
 
   // Generate AI narrative wrapper
   const handleGenerateNarrative = async (
@@ -138,59 +155,79 @@ export function FindingsStep() {
         </div>
       </div>
 
+      <BookmarkFindings />
       <Show when={ctx.findings().length === 0}>
         <div class="text-center py-4 text-txt-muted border border-dashed border-border rounded-lg text-xs">
           <p>No findings added yet. Click "Add Finding" to document discoveries.</p>
         </div>
       </Show>
 
-      <For each={ctx.findings()}>
-        {(finding, index) => (
-          <div class="border border-border rounded-lg p-2.5 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-mono text-txt-muted">Finding {index() + 1}</span>
-              <button
-                class="text-error hover:text-error/80 text-xs"
-                onClick={() => ctx.removeFinding(index())}
-              >
-                Remove
-              </button>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2">
-              <div class="col-span-2">
-                <input
-                  type="text"
-                  class="input-sm"
-                  value={finding.title}
-                  onInput={(e) => ctx.updateFinding(index(), { title: e.currentTarget.value })}
-                  placeholder="Finding title..."
-                />
+      <Show when={count() > pageSize}>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <label>
+            Findings{" "}
+            <select class="input-sm w-32" aria-label="Findings range" value={page()}
+              onChange={e => setPage(Number(e.currentTarget.value))}>
+              <For each={ranges()}>{offset =>
+                <option value={offset / pageSize}>{offset + 1}–{Math.min(count(), offset + pageSize)}</option>
+              }</For>
+            </select>
+          </label>
+          <span>of {count()} included in this report</span>
+          <button type="button" class="btn-sm" disabled={!page()} onClick={() => setPage(p => p - 1)}>Previous findings</button>
+          <button type="button" class="btn-sm" disabled={page() >= lastPage()} onClick={() => setPage(p => p + 1)}>Next findings</button>
+        </div>
+      </Show>
+      <Index each={visible()}>
+        {(finding, position) => {
+          const index = () => start() + position;
+          return (
+            <div class="border border-border rounded-lg p-2.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-mono text-txt-muted">Finding {index() + 1}</span>
+                <button
+                  class="text-error hover:text-error/80 text-xs"
+                  onClick={() => ctx.removeFinding(index())}
+                >
+                  Remove
+                </button>
               </div>
 
-              <select
-                class="input-sm"
-                value={finding.severity}
-                onChange={(e) => ctx.updateFinding(index(), { severity: e.currentTarget.value as Severity })}
-              >
-                <For each={SEVERITIES}>
-                  {(s) => <option value={s.value}>{s.label}</option>}
-                </For>
-              </select>
-            </div>
+              <div class="grid grid-cols-3 gap-2">
+                <div class="col-span-2">
+                  <input
+                    type="text"
+                    class="input-sm"
+                    value={finding().title}
+                    onInput={(e) => ctx.updateFinding(index(), { title: e.currentTarget.value })}
+                    placeholder="Finding title..."
+                  />
+                </div>
 
-            <For each={finding.artifact_paths}>
-              {(path) => <p class="text-xs text-txt-muted break-all">Source: {path}</p>}
-            </For>
-            <textarea
-              class="textarea text-sm min-h-[64px] resize-y"
-              value={finding.description}
-              onInput={(e) => ctx.updateFinding(index(), { description: e.currentTarget.value })}
-              placeholder="Detailed description of the finding..."
-            />
-          </div>
-        )}
-      </For>
+                <select
+                  class="input-sm"
+                  value={finding().severity}
+                  onChange={(e) => ctx.updateFinding(index(), { severity: e.currentTarget.value as Severity })}
+                >
+                  <For each={SEVERITIES}>
+                    {(s) => <option value={s.value}>{s.label}</option>}
+                  </For>
+                </select>
+              </div>
+
+              <For each={finding().artifact_paths}>
+                {(path) => <p class="text-xs text-txt-muted break-all">Source: {path}</p>}
+              </For>
+              <textarea
+                class="textarea text-sm min-h-[64px] resize-y"
+                value={finding().description}
+                onInput={(e) => ctx.updateFinding(index(), { description: e.currentTarget.value })}
+                placeholder="Detailed description of the finding..."
+              />
+            </div>
+          );
+        }}
+      </Index>
     </div>
   );
 }

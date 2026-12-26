@@ -30,7 +30,7 @@ interface HexLineProps {
   navigatedRange: { offset: number; size: number } | null;
   navigatedColor: string;
   onHoverByte: (offset: number | null) => void;
-  onClearNavigation: () => void;
+  onSelectByte: (offset:number,extend:boolean)=>void;
 }
 
 export const HexLine: Component<HexLineProps> = (props) => {
@@ -52,7 +52,7 @@ export const HexLine: Component<HexLineProps> = (props) => {
   };
 
   return (
-    <div class="flex items-center gap-0 leading-tight hover:bg-bg-panel/30">
+    <div class="flex h-[20px] shrink-0 items-center gap-0 leading-tight hover:bg-bg-panel/30">
       <Show when={props.showAddress}>
         <span class="w-20 shrink-0 text-2xs text-accent/80">
           {formatOffset(props.line.offset)}
@@ -63,7 +63,7 @@ export const HexLine: Component<HexLineProps> = (props) => {
         <For each={props.line.bytes}>
           {(byteData, byteIdx) => {
             const byteOffset = props.line.offset + byteIdx();
-            const bgColor = getBgColor(byteData, byteOffset);
+            const bgColor = () => getBgColor(byteData, byteOffset);
             
             return (
               <span
@@ -73,11 +73,12 @@ export const HexLine: Component<HexLineProps> = (props) => {
                   'ring-1 ring-white/30': isHovered(byteOffset) && !isInSelectedRegion(byteOffset),
                   'font-bold': isNavigated(byteOffset)
                 }}
-                style={bgColor ? { "background-color": bgColor } : {}}
+                style={{ "background-color": bgColor() }}
                 title={byteData.region ? `${byteData.region.name}: ${byteData.region.description}` : undefined}
+                onClick={e=>props.onSelectByte(byteOffset,e.shiftKey)}
                 onMouseEnter={() => props.onHoverByte(byteOffset)}
                 onMouseLeave={() => props.onHoverByte(null)}
-                onClick={() => props.onClearNavigation()}
+
               >
                 {byteToHex(byteData.value)}
               </span>
@@ -95,7 +96,7 @@ export const HexLine: Component<HexLineProps> = (props) => {
           <For each={props.line.bytes}>
             {(byteData, byteIdx) => {
               const byteOffset = props.line.offset + byteIdx();
-              const bgColor = getBgColor(byteData, byteOffset);
+              const bgColor = () => getBgColor(byteData, byteOffset);
               
               return (
                 <span
@@ -105,8 +106,9 @@ export const HexLine: Component<HexLineProps> = (props) => {
                     'ring-1 ring-white/30': isHovered(byteOffset) && !isInSelectedRegion(byteOffset),
                     'font-bold': isNavigated(byteOffset)
                   }}
-                  style={bgColor ? { "background-color": bgColor } : {}}
-                  onMouseEnter={() => props.onHoverByte(byteOffset)}
+                  style={{ "background-color": bgColor() }}
+                  onClick={e=>props.onSelectByte(byteOffset,e.shiftKey)}
+                onMouseEnter={() => props.onHoverByte(byteOffset)}
                   onMouseLeave={() => props.onHoverByte(null)}
                 >
                   {byteToAscii(byteData.value)}

@@ -154,7 +154,9 @@ function renderBadge(props: HashBadgeProps): JSX.Element {
             e.stopPropagation();
             props.onHash?.();
           }}
-          title={`✓ Computed: ${props.fileHash?.algorithm ?? "hash"} (no stored hash to verify against)\n${totalCount()} hash(es) • Click to re-hash`}
+          title={props.fileHash?.fromProjectCache
+            ? `Saved ${props.fileHash.algorithm} hash. Click to verify the current segments.`
+            : `No current verification. Click to recompute the hash.\n${totalCount()} hash(es)`}
         >
           <span class="relative">
             <span class="font-bold">#</span>

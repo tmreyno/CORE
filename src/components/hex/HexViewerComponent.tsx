@@ -9,7 +9,7 @@
  * All state and logic live in useHexData hook.
  */
 
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { byteToHex, formatBytes } from "../../utils";
 import { HexToolbar } from "./HexToolbar";
 import { HexLine } from "./HexLine";
@@ -28,6 +28,9 @@ export function HexViewer(props: HexViewerProps) {
     onNavigatorReady: props.onNavigatorReady,
   });
 
+  // Render a bounded window. The spacer preserves the full scrollbar range.
+  const first=createMemo(()=>Math.max(0,hex.scrollRow()-12));
+  const rows=createMemo(()=>hex.hexLines().slice(first(),first()+hex.viewportRows()+24));
   return (
     <div
       class="flex flex-col h-full bg-bg text-txt font-mono text-sm"
@@ -56,6 +59,17 @@ export function HexViewer(props: HexViewerProps) {
         onSelectRegion={hex.handleSelectRegion}
       />
 
+      <div class="flex flex-wrap gap-3 items-center px-3 py-1 text-xs border-b border-border">
+        <Show when={hex.navigatedRange()} fallback={<span class="text-txt-muted">Select a byte, then Shift-click another to select a range.</span>}>{range=>
+          <>
+            <button class="text-accent" onClick={()=>void hex.navigateToOffset(range().offset,range().size)}>
+              Selection 0x{range().offset.toString(16).toUpperCase()} – 0x{(range().offset+range().size-1).toString(16).toUpperCase()}
+            </button>
+            <span>{range().size} {range().size===1?"byte":"bytes"}</span>
+            <button onClick={()=>hex.setNavigatedRange(null)}>Clear selection</button>
+          </>
+        }</Show>
+      </div>
       <Show when={hex.error()}>
         <div class="px-3 py-2 text-sm text-red-400 bg-red-900/20 border-b border-red-500/30">
           {hex.error()}
@@ -88,8 +102,8 @@ export function HexViewer(props: HexViewerProps) {
             </Show>
           </div>
 
-          <div class="flex flex-col">
-            <For each={hex.hexLines()}>
+          <div class="flex flex-col box-border" style={{height:hex.hexLines().length*20+"px","padding-top":first()*20+"px"}}>
+            <For each={rows()}>
               {(line) => (
                 <HexLine
                   line={line}
@@ -100,7 +114,7 @@ export function HexViewer(props: HexViewerProps) {
                   navigatedRange={hex.navigatedRange()}
                   navigatedColor={NAVIGATED_COLOR}
                   onHoverByte={hex.setHoveredOffset}
-                  onClearNavigation={() => hex.setNavigatedRange(null)}
+                  onSelectByte={hex.selectByte}
                 />
               )}
             </For>

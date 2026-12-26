@@ -10,12 +10,13 @@
  * Contains the IPC-heavy functions that actually compute hashes:
  *   - hashSingleFile  — hash one evidence file
  *   - hashSelectedFiles — batch-hash all selected files (parallel, with progress)
- *   - hashAllFiles — select-all + hash
+ *   - hashAllFiles — verify all without changing selection
  *
  * Extracted from useHashManager.ts to isolate computation logic
  * from state management (useHashHistory.ts).
  */
 
+import { listenForJob } from "../api/jobEvents";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -110,6 +111,10 @@ export interface UseHashComputationDeps {
 // ─── Batch Progress Types ───────────────────────────────────────────────────
 
 export interface HashBatchProgress {
+  ready?: boolean;
+  stopping?: boolean;
+  controlError?: string;
+  algorithm: string;
   /** Unique batch ID */
   id: string;
   /** Total files in this batch */
@@ -137,7 +142,6 @@ export function useHashComputation(deps: UseHashComputationDeps) {
   const {
     discoveredFiles,
     selectedFiles,
-    setSelectedFiles,
     fileInfoMap,
     setWorking,
     setOk,
@@ -157,6 +161,16 @@ export function useHashComputation(deps: UseHashComputationDeps) {
   const [activeBatches, setActiveBatches] = createSignal<HashBatchProgress[]>([]);
   let batchIdCounter = 0;
   let hashingInProgress = false;
+  let generation = 0;
+  // Closing a case detaches UI listeners immediately. In-flight reads may
+  // finish, but their callbacks must never update the next project.
+  const detachProject = () => {
+    generation++;
+    if (activeBatches().some(b => !b.done) && isTauri) {
+      void invoke("hash_queue_stop").catch(() => {});
+    }
+    setActiveBatches([]);
+  };
 
   const updateBatch = (id: string, update: Partial<HashBatchProgress>) => {
     setActiveBatches((prev) =>
@@ -168,35 +182,22 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     setActiveBatches((prev) => prev.filter((b) => b.id !== id));
   };
 
-  /** Pause hash queue — jobs in progress continue, no new jobs start */
-  const pauseHashQueue = async () => {
-    if (!isTauri) {
-      setActiveBatches((prev) => prev.map((b) => ({ ...b, paused: true })));
-      return;
-    }
-
+  const controlQueue = async (action: "pause" | "resume" | "stop") => {
+    const owner = generation;
+    const current = activeBatches().find(b => !b.done && b.ready && !b.stopping);
+    if (!current) return;
     try {
-      await invoke("hash_queue_pause");
-      setActiveBatches((prev) => prev.map((b) => ({ ...b, paused: true })));
+      await invoke("hash_queue_" + action);
+      updateBatch(current.id, { paused: action === "pause", stopping: action === "stop", controlError: undefined });
     } catch (err) {
-      log.warn(`Failed to pause hash queue: ${normalizeError(err)}`);
+      if (owner !== generation) return;
+      updateBatch(current.id, { controlError: normalizeError(err) });
+      setError("Could not " + action + " the hash queue. " + normalizeError(err));
     }
   };
-
-  /** Resume hash queue — new jobs begin processing */
-  const resumeHashQueue = async () => {
-    if (!isTauri) {
-      setActiveBatches((prev) => prev.map((b) => ({ ...b, paused: false })));
-      return;
-    }
-
-    try {
-      await invoke("hash_queue_resume");
-      setActiveBatches((prev) => prev.map((b) => ({ ...b, paused: false })));
-    } catch (err) {
-      log.warn(`Failed to resume hash queue: ${normalizeError(err)}`);
-    }
-  };
+  const pauseHashQueue = () => controlQueue("pause");
+  const resumeHashQueue = () => controlQueue("resume");
+  const stopHashQueue = () => controlQueue("stop");
 
   // ── Shared DB persistence ─────────────────────────────────────────────
 
@@ -217,6 +218,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       return;
     }
 
+    const owner = generation;
     const hashRecordId = generateId();
     try {
       await invoke("project_db_insert_hash", {
@@ -231,6 +233,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         },
       });
 
+      if (owner !== generation) return;
       if (comparisonSource === "stored" && verified !== null && verifiedAgainst) {
         await invoke("project_db_insert_verification", {
           v: {
@@ -349,6 +352,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
   // ── hashSingleFile ────────────────────────────────────────────────────
 
   const hashSingleFile = async (file: DiscoveredFile): Promise<string | undefined> => {
+    const current = generation;
     log.debug(`hashSingleFile called for ${file.filename}, path=${file.path}, size=${file.size}`);
     console.warn(`[HASH-DIAG] hashSingleFile: file=${file.filename}, container_type=${file.container_type}, path=${file.path}, size=${file.size}`);
 
@@ -371,13 +375,14 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
     const algorithm = selectedHashAlgorithm();
     log.debug(`Starting hash with algorithm=${algorithm}`);
+    if (current !== generation) return;
     clearCurrentHashes([file.path]);
     updateFileStatus(file.path, "hashing", 0);
 
     // Listen for progress events
     const unlisten = isTauri
       ? await listen<{ path: string; percent: number }>("verify-progress", (e) => {
-          if (e.payload.path === file.path) {
+          if (current === generation && e.payload.path === file.path) {
             console.warn(`[HASH-DIAG] verify-progress: path=${e.payload.path}, percent=${e.payload.percent}`);
             updateFileStatus(file.path, "hashing", e.payload.percent);
           }
@@ -385,6 +390,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       : () => {};
 
     try {
+      if (current !== generation) return;
       // Get file extension for hash routing
       const extension = file.filename.split(".").pop()?.toLowerCase() || "";
 
@@ -393,13 +399,16 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       const hash = await hashContainer(file.path, extension, algorithm);
       console.warn(`[HASH-DIAG] hashContainer returned: hash=${hash?.substring(0, 16)}...`);
 
+      if (current !== generation) return;
+      const reference = await readReferenceInfo(file);
+      if (current !== generation) return;
       // Verify, persist, and record using shared handler
       const { computedAt, verified, verifiedAgainst, comparisonSource } = handleHashCompleted(
         file.path,
         hash,
         algorithm.toUpperCase(),
         file,
-        await readReferenceInfo(file),
+        reference,
       );
       console.warn(`[HASH-DIAG] handleHashCompleted done: verified=${verified}, verifiedAgainst=${verifiedAgainst}, comparisonSource=${comparisonSource}`);
 
@@ -439,6 +448,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
       return hash;
     } catch (err) {
+      if (current !== generation) return;
       const errMsg = normalizeError(err);
       console.warn(`[HASH-DIAG] hashSingleFile ERROR: ${errMsg}`);
       log.warn(`Hash computation failed: ${errMsg}`);
@@ -455,6 +465,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     entry: SelectedEntry,
     parentFile?: DiscoveredFile | null,
   ): Promise<string | undefined> => {
+    const current = generation;
     if (entry.isDir) {
       setError("Cannot hash a directory entry");
       return;
@@ -484,17 +495,20 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     }
 
     const algorithm = selectedHashAlgorithm();
+    if (current !== generation) return;
     const initialStatusKey = `${entry.containerPath}:${entry.entryPath}`;
     updateFileStatus(initialStatusKey, "hashing", 0);
     setWorking(`# Hashing ${entry.name || entry.entryPath}...`);
 
     const unlisten = await listen<HashSourceProgressEvent>("hash-source-progress", (event) => {
+      if (current !== generation) return;
       updateFileStatus(event.payload.sourceId, "hashing", event.payload.percent);
     });
 
     try {
       const evidenceFile = evidenceFileRecordForHashTarget(parentFile, entry);
       const projectDbOpen = await invoke<boolean>("project_db_is_open").catch(() => false);
+      if (current !== generation) return;
       let hashResult: HashSourceResult;
 
       if (projectDbOpen) {
@@ -518,6 +532,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       }
 
       const computedAt = new Date().toISOString();
+      if (current !== generation) return;
       const sourceId = hashResult.sourceId;
       const hashMap = new Map(fileHashMap());
       hashMap.set(sourceId, {
@@ -553,6 +568,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
       return hashResult.hash;
     } catch (err) {
+      if (current !== generation) return;
       const errMsg = normalizeError(err);
       log.warn(`Entry hash computation failed: ${errMsg}`);
       updateFileStatus(initialStatusKey, "error", 0, errMsg);
@@ -565,15 +581,17 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
   // ── hashSelectedFiles ─────────────────────────────────────────────────
 
-  const hashSelectedFiles = async (): Promise<void> => {
+  const verifyBatch = async (scope: "selected" | "all" | "retry", retryPath?: string): Promise<void> => {
+    const current = generation;
     // Prevent concurrent invocations — two listeners on the same events
     // causes duplicate completion handling, double-counting, and race conditions.
     if (hashingInProgress) {
+      setError("A verification batch is still finishing. Try again when it completes.");
       log.warn("hashSelectedFiles already in progress — ignoring duplicate call");
       return;
     }
 
-    const files = discoveredFiles().filter((f) => selectedFiles().has(f.path));
+    const files = discoveredFiles().filter((f) => scope === "retry" ? f.path === retryPath : scope === "all" || selectedFiles().has(f.path));
     if (!files.length) {
       setError("No files selected");
       return;
@@ -584,14 +602,33 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       return;
     }
 
+    const algorithm = selectedHashAlgorithm();
+    const total = discoveredFiles().length;
     hashingInProgress = true;
+    try {
+      const confirmed = await ask(
+        `Verify ${scope === "all" ? "all" : scope === "retry" ? "this" : "selected"} evidence with ${algorithm}?\n\n${files.length} of ${total} containers • ${formatBytes(files.reduce((sum, file) => sum + file.size, 0))}\n${files.slice(0, 4).map(file => file.path).join("\n")}${files.length > 4 ? "\n…" : ""}\n\nOnly a match against a stored digest confirms verification. Your selection will stay unchanged.`,
+        { title: "Confirm verification scope", kind: "info", okLabel: "Verify", cancelLabel: "Cancel" },
+      );
+      const available = new Set(discoveredFiles().map(file => file.path));
+      if (current !== generation) { hashingInProgress = false; return; }
+      if (!confirmed || files.some(file => !available.has(file.path))) {
+        hashingInProgress = false;
+        if (confirmed) setError("Evidence changed. Review the selection and try again.");
+        return;
+      }
+    } catch (error) {
+      hashingInProgress = false;
+      if (current === generation) setError(String(error));
+      return;
+    }
     log.debug(`hashSelectedFiles starting with ${files.length} files`);
 
     // Create a batch progress entry
     const batchId = `batch-${++batchIdCounter}-${Date.now()}`;
     setActiveBatches((prev) => [
       ...prev,
-      { id: batchId, totalFiles: files.length, completedFiles: 0, percent: 0, paused: false, done: false },
+      { id: batchId, algorithm, totalFiles: files.length, completedFiles: 0, percent: 0, paused: false, done: false },
     ]);
 
     const batchPaths = new Set(files.map((file) => file.path));
@@ -600,19 +637,33 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     files.forEach((f) => updateFileStatus(f.path, "hashing", 0));
     setWorking(`# Hashing 0/${files.length} files...`);
 
+    // If the event bridge fails, release the batch so the examiner can retry.
+    const setupFailed = (error: unknown) => {
+      hashingInProgress = false;
+      removeBatch(batchId);
+      if (current !== generation) return;
+      const message = "Could not start verification. " + normalizeError(error);
+      files.forEach(file => updateFileStatus(file.path, "error", 0, message));
+      setError(message);
+    };
+
     // Listen for drive detection results (emitted before hashing starts)
     let driveInfoSummary = "";
-    const unlistenDrive = await listen<{
+    const unlistenDrive = await listenForJob<{
       drives: Array<{ mountPoint: string; storageClass: string; concurrency: number; fileCount: number }>;
       totalFiles: number;
     }>("batch-drive-info", (e) => {
+      if (current !== generation) return;
+      updateBatch(batchId, { ready: true });
       const { drives } = e.payload;
       const parts = drives.map((d) => `${d.storageClass} @ ${d.mountPoint} (${d.concurrency} concurrent, ${d.fileCount} files)`);
       driveInfoSummary = parts.join("; ");
       log.info(`Drive detection: ${driveInfoSummary}`);
       setWorking(`# Hashing 0/${files.length} files — ${parts.map((p) => p.split(" @ ")[0]).join(", ")}`);
-    });
+    }).catch(setupFailed);
+    if (!unlistenDrive) return;
 
+    if (current !== generation) { unlistenDrive(); hashingInProgress = false; return; }
     // Ensure all files have evidence_file records in .ffxdb before hashing.
     // This prevents FOREIGN KEY constraint failures when persisting hash results.
     // Uses fire-and-forget dbSync (lightweight IPC, no heavy I/O).
@@ -668,6 +719,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
     const flushProgress = () => {
       progressFlushTimer = null;
+      if (current !== generation) return;
       if (pendingProgress.size === 0) return;
       for (const [p, percent] of pendingProgress) {
         updateFileStatusThrottled(p, "hashing", percent);
@@ -682,7 +734,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     };
 
     // Listen for batch progress events
-    const unlisten = await listen<{
+    const unlisten = await listenForJob<{
       path: string;
       status: string;
       percent: number;
@@ -705,7 +757,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         error,
       } = e.payload;
 
-      if (!batchPaths.has(path) || terminatedFiles.has(path)) return;
+      if (current !== generation || !batchPaths.has(path) || terminatedFiles.has(path)) return;
       if (status === "completed" || status === "error") pendingProgress.delete(path);
       if (status === "progress" || status === "started") {
         // Buffer progress events for batched UI update
@@ -760,7 +812,8 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       if (status === "progress" || status === "started") {
         throttledSetWorking(`Hashing ${getBasename(path)} · ${Math.floor(percent)}% · ${completedCount}/${files.length} finished`);
       }
-    });
+    }).catch(setupFailed);
+    if (!unlisten) { unlistenDrive(); return; }
 
     try {
       // Build per-storage-class concurrency overrides from user preferences.
@@ -778,24 +831,28 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
       console.warn(`[HASH-DIAG] invoking batch_hash with ${files.length} files:`, files.map(f => ({ path: f.path, ct: f.container_type })));
       for (let i = 0; i < files.length; i += 4) {
+        if (current !== generation) return;
         await Promise.all(files.slice(i, i + 4).map(async file => {
           const info = await readReferenceInfo(file);
           if (info) references.set(file.path, info);
         }));
       }
+      if (current !== generation) return;
       const results = await invoke<{ path: string; algorithm: string; hash?: string; error?: string; driveKind?: string }[]>("batch_hash", {
         files: files.map((f) => ({ path: f.path, containerType: f.container_type })),
-        algorithm: selectedHashAlgorithm(),
+        algorithm,
         concurrencyOverrides: hasCustomOverrides ? concurrencyOverrides : null,
       });
       console.warn(`[HASH-DIAG] batch_hash invoke returned, terminatedFiles: ${terminatedFiles.size}/${files.length}`);
 
+      if (current !== generation) return;
       // Require agreement between this invocation and the completion event.
       const returned = new Map(results.map((result) => [result.path, result]));
       const hashMap = fileHashMap();
       let completed = 0;
       let verifiedCountFinal = 0;
       let failedCountFinal = 0;
+      let cancelled = 0;
       const failures: string[] = [];
       let noStoredCount = 0;
       let repeatMatchCountFinal = 0;
@@ -803,6 +860,11 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       for (const file of files) {
         const result = returned.get(file.path);
         const hash = hashMap.get(file.path);
+        if (result?.error === "Cancelled before verification started") {
+          cancelled++;
+          updateFileStatus(file.path, "idle", 0);
+          continue;
+        }
         if (!terminatedFiles.has(file.path) || result?.error || !result?.hash || !hash ||
             result.hash !== hash.hash || result.algorithm !== hash.algorithm) {
           invalid.add(file.path);
@@ -832,11 +894,12 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         statusMsg += ` • ${parts.join(", ")}`;
       }
 
+      if (cancelled) statusMsg += ` • ${cancelled} cancelled before starting`;
       if (failedCountFinal > 0) {
         const unavailable = invalid.size;
         const mismatched = failedCountFinal - unavailable;
         const summary = [
-          `Checked ${files.length} files`, `${verifiedCountFinal} verified`,
+          `Checked ${files.length - cancelled} files`, cancelled ? `${cancelled} cancelled` : "", `${verifiedCountFinal} verified`,
           mismatched ? `${mismatched} mismatched` : "",
           unavailable ? `${unavailable} could not be hashed` : "",
           noStoredCount ? `${noStoredCount} without reference` : "",
@@ -847,6 +910,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         setOk(statusMsg);
       }
     } catch (err) {
+      if (current !== generation) return;
       clearCurrentHashes(batchPaths);
       setError(normalizeError(err));
       files.forEach((f) => updateFileStatus(f.path, "error", 0, normalizeError(err)));
@@ -874,20 +938,22 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       setError("No files discovered");
       return;
     }
-    setSelectedFiles(new Set(files.map((f) => f.path)));
-    await hashSelectedFiles();
+    await verifyBatch("all");
   };
 
   // ── Public API ────────────────────────────────────────────────────────
 
   return {
+    detachProject,
     hashSingleFile,
     hashEntry,
-    hashSelectedFiles,
+    retryVerification: (path: string) => verifyBatch("retry", path),
+    hashSelectedFiles: () => verifyBatch("selected"),
     hashAllFiles,
     // Batch progress
     activeBatches,
     pauseHashQueue,
     resumeHashQueue,
+    stopHashQueue,
   };
 }

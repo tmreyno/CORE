@@ -11,4 +11,10 @@
  * imports do not change while the implementation lives in @core-suite/types.
  */
 
+import type { FileHashInfo as SharedFileHashInfo } from "@core-suite/types/hash";
 export * from "@core-suite/types/hash";
+
+export interface FileHashInfo extends SharedFileHashInfo {
+  /** Session-only marker. A fresh computation replaces the whole record. */
+  fromProjectCache?: boolean;
+}

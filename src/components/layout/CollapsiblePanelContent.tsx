@@ -11,7 +11,7 @@
  * scrollable view with collapsible sections. Alternative to tab-based navigation.
  */
 
-import { Show, For, lazy, createSignal, createMemo, type Component, type Accessor, type Setter } from "solid-js";
+import { Show, For, createEffect, lazy, createSignal, createMemo, type Component, type Accessor, type Setter } from "solid-js";
 import { EvidenceTree, CaseDocumentsPanel } from "../index";
 import { logger } from "../../utils/logger";
 import { ActivityPanel } from "../ActivityPanel";
@@ -49,6 +49,8 @@ interface SectionConfig {
 export interface CollapsiblePanelContentProps {
   // Evidence Tree props
   discoveredFiles: Accessor<DiscoveredFile[]>;
+  focusSection?: string;
+  docsVersion?: number;
   activeFile: Accessor<DiscoveredFile | null>;
   busy: Accessor<boolean>;
   onSelectContainer: (file: DiscoveredFile) => void;
@@ -103,6 +105,13 @@ export const CollapsiblePanelContent: Component<CollapsiblePanelContentProps> = 
   // Track which sections are expanded (default: evidence expanded)
   const [expandedSections, setExpandedSections] = createSignal<Set<SectionId>>(new Set(["evidence"]));
   
+  const headers = new Map<SectionId, HTMLButtonElement>();
+  createEffect(() => {
+    const id = props.focusSection as SectionId | undefined;
+    if (!id) return;
+    setExpandedSections(prev => new Set([...prev, id]));
+    queueMicrotask(() => headers.get(id)?.scrollIntoView?.({block: "nearest"}));
+  });
   // Section configurations with badges
   const sections = createMemo<SectionConfig[]>(() => [
     {
@@ -157,6 +166,7 @@ export const CollapsiblePanelContent: Component<CollapsiblePanelContentProps> = 
             {/* Section Header */}
             <button
               class="w-full flex items-center gap-2 px-3 py-2 bg-bg-secondary hover:bg-bg-hover transition-colors text-left"
+              ref={el => { headers.set(section.id, el); }}
               onClick={() => toggleSection(section.id)}
             >
               {/* Expand/Collapse Icon */}
@@ -231,7 +241,7 @@ export const CollapsiblePanelContent: Component<CollapsiblePanelContentProps> = 
                 </Show>
                 
                 {/* Case Documents */}
-                <Show when={section.id === "casedocs"}>
+                <Show keyed when={section.id === "casedocs" && (props.docsVersion ?? 1)}>
                   <CaseDocumentsPanel 
                     searchPath={props.caseDocumentsPath() || props.projectLocations?.case_documents_path || props.evidencePath || props.projectLocations?.evidence_path}
                     onDocumentSelect={props.onDocumentSelect}

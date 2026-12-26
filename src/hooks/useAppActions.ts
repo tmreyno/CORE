@@ -14,6 +14,7 @@
 
 import { getContainerBrowserMode } from "../components/EvidenceTree/containerDetection";
 import type { Accessor, Setter } from "solid-js";
+import type { EvidencePageRequest } from "../components/search/types";
 import type { ContextMenuItem, SearchFilter, SearchResult, TabViewMode } from "../components";
 import type { DiscoveredFile } from "../types";
 import type { useFileManager, useHashManager, useProject, BuildProjectOptions } from "./index";
@@ -92,6 +93,25 @@ function openEvidenceAfterSelection(
     });
 }
 
+export function searchEntry(result: SearchResult, containerFile: DiscoveredFile) {
+  const mode = getContainerBrowserMode(containerFile.container_type);
+  // Addressed AD1 hits can share a path. Older indexes and other
+  // containers still use path-based selection.
+  const match = mode === "ad1" && /^ad1-item:(\d+):(\d+):(\d+):/.exec(result.id);
+  const addresses = match && result.id.slice(match[0].length) === containerFile.path
+    ? match.slice(1).map(Number) : [];
+  const [itemAddr, dataAddr, metadataAddr] = addresses;
+  return {
+    ...(itemAddr && addresses.every(Number.isSafeInteger)
+      ? { itemAddr, dataAddr: dataAddr || null, metadataAddr: metadataAddr || null }
+      : {}),
+    containerPath: containerFile.path, entryPath: result.path,
+    name: result.name, size: result.size, isDir: false,
+    containerType: containerFile.container_type,
+    isVfsEntry: mode === "vfs", isArchiveEntry: mode === "archive",
+  };
+}
+
 export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 'projectManager'> & EvidenceOpenDeps) {
   const { fileManager, projectManager, onOpenEvidenceFile } = deps;
   
@@ -102,18 +122,21 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
    * Tier 2: FTS5 cross-entity search (bookmarks, notes, activity log)
    * Falls back to in-memory filename search when no index is available.
    */
-  const handleSearch = async (query: string, filters: SearchFilter): Promise<SearchResult[]> => {
+  const handleSearch = async (query: string, filters: SearchFilter, warn?: (message: string) => void, page?: EvidencePageRequest): Promise<SearchResult[]> => {
     if (!query || query.length < 1) return [];
 
     const results: SearchResult[] = [];
     let tanvitySearched = false;
+    if (query.length === 1) warn?.("Enter at least two characters to search inside evidence and project records.");
 
     // Tier 1: Tantivy index search
-    if (query.length >= 2) {
+    if (query.length >= 2 && filters.source !== "records") {
       try {
         const opts: TantivySearchOptions = {
           query,
           limit: 200,
+          cursor: page?.cursor,
+          containerPath: filters.containerPath,
           searchContent: filters.searchContent ?? true,
           includeDirs: filters.includeDirs ?? false,
         };
@@ -126,6 +149,11 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
 
         const searchResults = await searchQuery(opts);
         tanvitySearched = true;
+        page?.report({
+          totalHits: searchResults.totalHits,
+          count: searchResults.hits.length,
+          nextCursor: searchResults.nextCursor,
+        });
 
         for (const hit of searchResults.hits) {
           results.push({
@@ -142,15 +170,18 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
           });
         }
       } catch (err) {
+        if (page?.cursor) throw err;
+        if (isTauri) warn?.("Evidence index unavailable. Only top-level filenames and paths were checked for evidence.");
         log.warn("Tantivy search failed (index may not be open), falling back:", err);
       }
     }
 
     // Fallback: in-memory filename search when Tantivy not available
-    if (!tanvitySearched) {
+    if (!tanvitySearched && filters.source !== "records") {
       const lowerQuery = query.toLowerCase();
       const files = fileManager.discoveredFiles();
       for (const file of files) {
+        if (filters.containerPath && filters.containerPath !== file.path) continue;
         const name = getBasename(file.path) || file.path;
         const matchesName = name.toLowerCase().includes(lowerQuery);
         const matchesPath = file.path.toLowerCase().includes(lowerQuery);
@@ -169,7 +200,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
     }
 
     // Tier 2: FTS5 cross-entity search (bookmarks, notes, activity log, annotations, artifacts, analysis facts)
-    if (isTauri && query.length >= 2 && projectManager.project()) {
+    if (!page?.cursor && filters.source !== "evidence" && !filters.containerPath && isTauri && query.length >= 2 && projectManager.project()) {
       try {
         await commands.projectDb.rebuildFts().catch(() => {});
         const ftsResults = await commands.projectDb.searchFts(query, 30);
@@ -189,6 +220,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
           });
         }
       } catch (err) {
+        warn?.("Project records could not be searched.");
         log.error("FTS cross-entity search failed:", err);
       }
     }
@@ -215,21 +247,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
         const mode = getContainerBrowserMode(containerFile.container_type);
         if (deps.onOpenEntry && !result.isDir && result.path && result.path !== containerFile.path &&
             (mode === "ad1" || mode === "vfs" || mode === "archive")) {
-          // Addressed AD1 hits can share a path. Older indexes and other
-          // containers still use path-based selection.
-          const match = mode === "ad1" && /^ad1-item:(\d+):(\d+):(\d+):/.exec(result.id);
-          const addresses = match && result.id.slice(match[0].length) === containerFile.path
-            ? match.slice(1).map(Number) : [];
-          const [itemAddr, dataAddr, metadataAddr] = addresses;
-          deps.onOpenEntry({
-            ...(itemAddr && addresses.every(Number.isSafeInteger)
-              ? { itemAddr, dataAddr: dataAddr || null, metadataAddr: metadataAddr || null }
-              : {}),
-            containerPath: containerFile.path, entryPath: result.path,
-            name: result.name, size: result.size, isDir: false,
-            containerType: containerFile.container_type,
-            isVfsEntry: mode === "vfs", isArchiveEntry: mode === "archive",
-          });
+          deps.onOpenEntry(searchEntry(result, containerFile));
         } else {
           openEvidenceAfterSelection(fileManager.selectAndViewFile, containerFile, onOpenEvidenceFile);
         }

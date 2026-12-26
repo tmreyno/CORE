@@ -12,7 +12,9 @@
  * Must be called within a component's reactive scope (WizardProvider).
  */
 
-import { onMount } from "solid-js";
+import { bookmarkFinding } from "./utils/bookmarkFinding";
+import { revisionConfig, restoreRevision } from "./revision";
+import { onMount, untrack } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
@@ -175,6 +177,7 @@ export function useWizardActions(
         generated_at: nowISO(),
         generated_by: report.examiner?.name || "unknown",
         status: "completed",
+        config: revisionConfig(state),
       };
       dbSync.insertReport(reportRecord);
 
@@ -184,7 +187,7 @@ export function useWizardActions(
         await persistCocItemsToDb(state.cocItems());
       }
 
-      props.onGenerated?.(outputPath, state.selectedFormat());
+      props.onGenerated?.(outputPath, state.selectedFormat(), reportRecord);
       props.onClose();
     } catch (e) {
       log.error("Export failed:", e);
@@ -251,7 +254,13 @@ export function useWizardActions(
         content: JSON.stringify(reportPackage, null, 2),
       });
 
-      props.onGenerated?.(path, "json package");
+      const record: ProjectReportRecord = {
+        id: generateId(), title: report.metadata.title || "Report package",
+        report_type: "custom", format: "json", output_path: path, generated_at: nowISO(),
+        generated_by: report.examiner?.name || "unknown", status: "completed", config: revisionConfig(state),
+      };
+      dbSync.insertReport(record);
+      props.onGenerated?.(path, "json package", record);
     } catch (e) {
       log.error("Standard package export failed:", e);
       state.setExportError(String(e));
@@ -311,7 +320,10 @@ export function useWizardActions(
   // LIFECYCLE: PROJECT DATA SEEDING
   // ==========================================================================
 
-  onMount(() => {
+  // The schema form takes its initial values during render. Seed it before
+  // the first step mounts so an edit cannot replace restored revision data.
+  untrack(() => {
+    if (props.revision) return restoreRevision(state, props.revision);
     // --- Case Info: seed from project data ---
     const caseUpdates: Partial<CaseInfo> = {};
 
@@ -388,26 +400,15 @@ export function useWizardActions(
     // records document a transfer between people.
 
     // --- Findings: seed from bookmarks and notes ---
-    if (state.findings().length === 0) {
+    if (props.initialFindings?.length) state.setFindings(props.initialFindings);
+    else if (state.findings().length === 0) {
       const autoFindings: Finding[] = [];
 
       // Bookmarks with notes become findings
       const bookmarks = props.bookmarks;
       if (bookmarks && bookmarks.length > 0) {
         for (const bm of bookmarks) {
-          if (bm.notes || (bm.tags && bm.tags.length > 0)) {
-            autoFindings.push({
-              id: `finding-bm-${bm.id}`,
-              title: bm.name,
-              severity: "Informational",
-              category: bm.tags?.[0] || "Bookmark",
-              description: bm.notes || `Bookmarked: ${bm.name}`,
-              artifact_paths: [bm.target_path],
-              timestamps: [bm.created_at],
-              evidence_refs: [],
-              analysis: "",
-            });
-          }
+          if (bm.notes?.trim() || bm.tags?.some(t=>t!=="Reviewed")) autoFindings.push(bookmarkFinding(bm));
         }
       }
 
@@ -420,7 +421,7 @@ export function useWizardActions(
               id: `finding-note-${note.id}`,
               title: note.title,
               severity: note.priority === "critical" ? "Critical" : "High",
-              category: note.tags?.[0] || "Note",
+              category: note.tags?.find(t=>t!=="Reviewed") || "Note",
               description: note.content,
               artifact_paths: note.target_path ? [note.target_path] : [],
               timestamps: [note.created_at],
@@ -490,7 +491,7 @@ export function useWizardActions(
     const caseNum = state.caseInfo().case_number || undefined;
     try {
       const dbCocItems = await loadCocItemsFromDb(caseNum);
-      if (dbCocItems.length > 0) {
+      if (!props.revision && dbCocItems.length > 0) {
         state.setCocItems(dbCocItems);
         log.info(`Loaded ${dbCocItems.length} COC items from .ffxdb`);
       }

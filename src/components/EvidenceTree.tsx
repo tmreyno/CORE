@@ -95,7 +95,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     typeFilter: () => props.typeFilter,
     onSelectEntry: props.onSelectEntry,
     onOpenNestedContainer: props.onOpenNestedContainer,
-    initialExpansionState: props.initialExpansionState,
+    get initialExpansionState() { return props.initialExpansionState; },
     onExpansionStateChange: props.onExpansionStateChange,
   });
 
@@ -235,6 +235,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                         size: entry.size,
                         isDir: entry.isDir,
                         isVfsEntry: true,
+                        ntfs: entry.ntfs,
                         containerType: file.container_type.toLowerCase(),
                       });
                     }}

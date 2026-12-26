@@ -11,6 +11,7 @@
 import { Show } from "solid-js";
 import { formatBytes, formatDateByPreference } from "../../utils";
 import type { ViewerMetadata } from "../../types/viewerMetadata";
+import { NtfsDetails } from "./NtfsDetails";
 import { MetadataRow } from "./shared";
 
 export function FileInfoTab(props: { metadata: ViewerMetadata }) {
@@ -87,6 +88,8 @@ export function FileInfoTab(props: { metadata: ViewerMetadata }) {
           </Show>
         </div>
       </Show>
+
+      <Show when={info().ntfs}>{ntfs => <NtfsDetails value={ntfs()} />}</Show>
 
       {/* Container info */}
       <Show when={info().containerPath}>

@@ -17,6 +17,7 @@
  *  - All actions are logged to the COC audit trail.
  */
 
+import { currentReportHash } from "../../utils/evidenceUtils";
 import { For, Show, createSignal } from "solid-js";
 import {
   HiOutlinePlus,
@@ -261,7 +262,10 @@ export function COCFormSection() {
       const info = ctx.props.fileInfoMap.get(group.primaryFile.path);
 
       // Pull hash info if available
-      const hashEntry = ctx.props.fileHashMap.get(group.primaryFile.path);
+      const hashEntry = currentReportHash(
+        ctx.props.fileHashMap.get(group.primaryFile.path), info,
+        ctx.props.fileStatusMap?.get(group.primaryFile.path),
+      );
 
       // Get prefilled fields from container metadata
       const prefilled = prefillCocFromContainer(

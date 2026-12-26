@@ -25,6 +25,7 @@ export interface BuildSaveOptionsParams {
   fileManager: ReturnType<typeof useFileManager>;
   hashManager: ReturnType<typeof useHashManager>;
   processedDbManager: ReturnType<typeof useProcessedDatabases>;
+  reviewWorkspace?: Accessor<import("./reviewWorkspace").ReviewWorkspace>;
   /** @deprecated Use centerTabs instead */
   openTabs?: Accessor<OpenTab[]>;
   /** New: Center pane tabs (unified system) */
@@ -40,7 +41,7 @@ export interface BuildSaveOptionsParams {
   rightCollapsed: Accessor<boolean>;
   leftPanelTab: Accessor<LeftPanelTab>;
   currentViewMode: Accessor<TabViewMode>;
-  entryContentViewMode: Accessor<"auto" | "hex" | "text" | "document">;
+  entryContentViewMode: Accessor<"auto" | "hex" | "text" | "document" | "preview">;
   caseDocumentsPath: Accessor<string | null>;
   treeExpansionState: Accessor<TreeExpansionState | null>;
   caseDocuments: Accessor<CaseDocument[] | null>;
@@ -99,8 +100,11 @@ export function buildSaveOptions(params: BuildSaveOptionsParams) {
   // Also include legacy openTabs for backwards compatibility if no centerTabs
   const legacyOpenTabs = params.openTabs?.() || [];
 
+  const entryMode = params.entryContentViewMode();
+  const savedEntryMode = entryMode === "preview" ? "auto" : entryMode;
   return {
     rootPath: scanDir,
+    selectedEvidencePaths: params.fileManager.selectedFiles ? [...params.fileManager.selectedFiles()] : undefined,
     // New center tabs system
     centerTabs: centerTabs.length > 0 ? centerTabs : undefined,
     activeTabId: params.activeTabId?.() || null,
@@ -112,6 +116,7 @@ export function buildSaveOptions(params: BuildSaveOptionsParams) {
     processedDatabases: params.processedDbManager.databases(),
     selectedProcessedDb: params.processedDbManager.selectedDatabase(),
     uiState: {
+      review_workspace: params.reviewWorkspace?.(),
       left_panel_width: params.leftWidth(),
       right_panel_width: params.rightWidth(),
       left_panel_collapsed: params.leftCollapsed(),
@@ -120,7 +125,7 @@ export function buildSaveOptions(params: BuildSaveOptionsParams) {
       detail_view_mode: params.currentViewMode(),
       // New fields for improved restoration
       selected_entry: selectedEntryData,
-      entry_content_view_mode: params.entryContentViewMode(),
+      entry_content_view_mode: savedEntryMode,
       case_documents_path: params.caseDocumentsPath() || undefined,
       // Tree expansion state for restoring which containers/folders are expanded
       tree_expansion_state: params.treeExpansionState() || undefined,

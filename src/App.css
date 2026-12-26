@@ -870,6 +870,19 @@ body {
   border-top: 1px solid var(--color-border);
 }
 
+.project-setup-modal {
+  max-width: 760px;
+  max-height: 92vh;
+}
+
+.project-setup-modal .wizard-footer {
+  flex-wrap: wrap;
+}
+
+.project-setup-modal .wizard-content {
+  min-height: 120px;
+}
+
 .wizard-footer .footer-spacer {
   flex: 1;
 }

@@ -462,6 +462,25 @@ impl VirtualFileSystem for EwfVfs {
         }
     }
 
+    fn read_stream(
+        &self,
+        path: &str,
+        stream: &str,
+        offset: u64,
+        size: usize,
+    ) -> Result<Vec<u8>, VfsError> {
+        if stream.is_empty() {
+            return self.read(path, offset, size);
+        }
+        let normalized = normalize_path(path);
+        if self.mode == EwfVfsMode::Filesystem {
+            if let Some((partition, sub_path)) = find_partition(&self.partitions, &normalized) {
+                return partition.fs.read_stream(&sub_path, stream, offset, size);
+            }
+        }
+        Err(VfsError::NotFound(normalized))
+    }
+
     fn read(&self, path: &str, offset: u64, size: usize) -> Result<Vec<u8>, VfsError> {
         let normalized = normalize_path(path);
 

@@ -102,14 +102,14 @@ const getActionIcon = (iconName: string): Component<{ class?: string }> => {
 // =============================================================================
 
 const DEFAULT_ACTIONS: QuickAction[] = [
-  { id: "hash", name: "Hash Files", icon: "fingerprint", command: "hash_selected", shortcut: "⌘H" },
+  { id: "hash", name: "Verify selected", icon: "fingerprint", command: "hash_selected", shortcut: "⌘H" },
   { id: "search", name: "Search", icon: "search", command: "open_search", shortcut: "⌘F" },
-  { id: "export", name: "Export", icon: "export", command: "export_selected", shortcut: "⌘E" },
+  { id: "export", name: "Export files", icon: "export", command: "export_selected", shortcut: "⌘E" },
   { id: "verify", name: "Verify", icon: "verify", command: "verify_hashes", shortcut: null },
-  { id: "report", name: "Report", icon: "report", command: "generate_report", shortcut: "⌘P" },
+  { id: "report", name: "New report", icon: "report", command: "generate_report", shortcut: "⌘P" },
   { id: "evidence", name: "Evidence Collection", icon: "evidence", command: "evidence_collection", shortcut: null },
   { id: "dedup", name: "Deduplication", icon: "duplicate", command: "deduplication", shortcut: null },
-  { id: "bookmarks", name: "Bookmarks", icon: "bookmark", command: "show_bookmarks", shortcut: null },
+  { id: "bookmarks", name: "Findings", icon: "bookmark", command: "show_bookmarks", shortcut: null },
   { id: "settings", name: "Settings", icon: "settings", command: "open_settings", shortcut: "⌘," },
   { id: "command", name: "Commands", icon: "command", command: "command_palette", shortcut: "⌘K" },
 ];
@@ -204,7 +204,7 @@ export const QuickActionsBar: Component<QuickActionsBarProps> = (props) => {
     if (action.command === "hash_selected") {
       items.push(
         { id: "hash-sep", label: "", separator: true },
-        { id: "hash-all", label: "Hash All Files", icon: "🔐", onSelect: () => props.onAction?.({ ...action, command: "hash_all" }) },
+        { id: "hash-all", label: "Verify all evidence", icon: "🔐", onSelect: () => props.onAction?.({ ...action, command: "hash_all" }) },
       );
     } else if (action.command === "export_selected") {
       items.push(

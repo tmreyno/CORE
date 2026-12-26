@@ -248,6 +248,9 @@ pub struct VfsEntry {
     pub is_dir: bool,
     /// File size (0 for directories)
     pub size: u64,
+    /// NTFS-specific values retain exact timestamps separately for each attribute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ntfs: Option<Box<crate::common::filesystem::ntfs_driver::NtfsMetadata>>,
     /// File type hint (from extension or magic)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_type: Option<String>,
@@ -526,7 +529,7 @@ pub async fn vfs_list_dir(
 
         let dir_entries = handle.readdir_cached(&dirPath)?;
 
-        let entries: Vec<VfsEntry> = dir_entries
+        let entries: Result<Vec<VfsEntry>, String> = dir_entries
             .into_iter()
             .map(|e| {
                 let full_path = if dirPath == "/" {
@@ -535,22 +538,20 @@ pub async fn vfs_list_dir(
                     format!("{}/{}", dirPath, e.name)
                 };
 
-                let size = handle
-                    .getattr_cached(&full_path)
-                    .map(|a| a.size)
-                    .unwrap_or(0);
+                let attr = handle.getattr_cached(&full_path)?;
 
-                VfsEntry {
+                Ok(VfsEntry {
                     name: e.name,
                     path: full_path,
                     is_dir: e.is_directory,
-                    size,
+                    size: attr.size,
+                    ntfs: attr.ntfs,
                     file_type: None,
-                }
+                })
             })
             .collect();
 
-        Ok(entries)
+        entries
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?
@@ -592,6 +593,118 @@ pub async fn vfs_read_file(
     .map_err(|e| format!("Task failed: {}", e))?
 }
 
+/// Export one default stream to a new file. Never interpret an evidence name as a host path.
+#[tauri::command]
+pub async fn vfs_export_file(
+    container_path: String,
+    file_path: String,
+    destination: std::path::PathBuf,
+    operation_id: String,
+) -> Result<crate::common::vfs::export::ExportReceipt, String> {
+    use crate::common::vfs::{export::export_verified, normalize_path};
+    if !destination.is_absolute() || normalize_path(&file_path) != file_path {
+        return Err("Expected absolute destination and canonical VFS path".into());
+    }
+    let flag = super::export::register_vfs_export(&operation_id)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let handle = get_or_open_vfs(&container_path)?;
+        let attr = handle.getattr_cached(&file_path)?;
+        if attr.is_directory {
+            return Err("Cannot export a directory as a file".into());
+        }
+        export_verified(
+            &destination,
+            attr.size,
+            |offset, size| handle.read(&file_path, offset, size),
+            || flag.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    })
+    .await;
+    super::export::finish_vfs_export(&operation_id);
+    result.map_err(|e| format!("Export task failed: {e}"))?
+}
+
+/// Export the NTFS subtree and every named stream into a newly created directory.
+#[tauri::command]
+pub async fn vfs_export_ntfs_tree(
+    container_path: String,
+    root: String,
+    destination: std::path::PathBuf,
+    operation_id: String,
+) -> Result<std::path::PathBuf, String> {
+    if !destination.is_absolute() {
+        return Err("Expected absolute export parent".into());
+    }
+    let flag = super::export::register_vfs_export(&operation_id)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let handle = get_or_open_vfs(&container_path)?;
+        let image: &dyn VirtualFileSystem = match &handle.inner {
+            PooledVfsKind::Ewf(v) => v,
+            PooledVfsKind::Raw(v) => v,
+        };
+        crate::common::vfs::export::export_ntfs_tree(image, &root, &destination, || {
+            flag.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    })
+    .await;
+    super::export::finish_vfs_export(&operation_id);
+    result.map_err(|e| format!("Export task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn vfs_export_verified(
+    container_path: String,
+    root: String,
+    destination: std::path::PathBuf,
+    operation_id: String,
+    stream: Option<String>,
+    progress: tauri::ipc::Channel<crate::common::vfs::export::ExportStatus>,
+) -> Result<crate::common::vfs::export::ExportStatus, String> {
+    if !destination.is_absolute() {
+        return Err("Expected absolute export parent".into());
+    }
+    let flag = super::export::register_vfs_export(&operation_id)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let handle = get_or_open_vfs(&container_path)?;
+        let image: &dyn VirtualFileSystem = match &handle.inner {
+            PooledVfsKind::Ewf(v) => v,
+            PooledVfsKind::Raw(v) => v,
+        };
+        crate::common::vfs::export::export_ntfs_selection(
+            image,
+            &root,
+            &destination,
+            Some(&container_path),
+            stream.as_deref(),
+            || flag.load(std::sync::atomic::Ordering::Relaxed),
+            |status| {
+                let _ = progress.send(status.clone());
+            },
+        )
+    })
+    .await;
+    super::export::finish_vfs_export(&operation_id);
+    result.map_err(|e| format!("Export task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn vfs_export_status(directory: std::path::PathBuf) -> Result<String, String> {
+    if !directory.is_absolute()
+        || !directory
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().starts_with("core-export-"))
+    {
+        return Err("Invalid export directory".into());
+    }
+    if directory.join("manifest.partial").is_file() {
+        return Ok("incomplete".into());
+    }
+    if directory.join("manifest.jsonl").is_file() {
+        return Ok("complete".into());
+    }
+    Ok("unknown".into())
+}
+
 /// Close a VFS handle and remove it from the pool.
 ///
 /// Call this when the user closes a container tab or unloads evidence.
@@ -629,6 +742,122 @@ pub(super) fn clear_image_readers() -> usize {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn export_restart_marker_is_not_a_fresh_verification() {
+        let parent = tempfile::tempdir().unwrap();
+        let output = parent.path().join("core-export-audit");
+        std::fs::create_dir(&output).unwrap();
+        assert_eq!(vfs_export_status(output.clone()).unwrap(), "unknown");
+        let partial = output.join("manifest.partial");
+        std::fs::write(&partial, b"unfinished").unwrap();
+        assert_eq!(vfs_export_status(output.clone()).unwrap(), "incomplete");
+        std::fs::write(output.join("manifest.jsonl"), b"{}").unwrap();
+        assert_eq!(vfs_export_status(output.clone()).unwrap(), "incomplete");
+        std::fs::remove_file(partial).unwrap();
+        assert_eq!(vfs_export_status(output).unwrap(), "complete");
+        assert!(vfs_export_status(parent.path().to_owned()).is_err());
+    }
+
+    #[test]
+    fn ntfs_tree_roundtrip() {
+        let fixture = tempfile::tempdir().unwrap();
+        let (image, root, dest, expected) = if let Ok(image) = std::env::var("CORE_TREE_IMAGE") {
+            (
+                image,
+                std::env::var("CORE_TREE_ROOT").unwrap(),
+                std::path::PathBuf::from(std::env::var("CORE_TREE_DEST").unwrap()),
+                std::env::var("CORE_TREE_EXPECT").unwrap(),
+            )
+        } else {
+            // A real FAT partition must never be reported as a successful NTFS export.
+            let [raw, _] = crate::test_fixtures::image_pair(fixture.path());
+            let image = raw.to_str().unwrap().to_owned();
+            let vfs = raw::vfs::RawVfs::open_with_physical_fallback(&image).unwrap();
+            let (file, _) = find_first_seed_vfs_file(&vfs, "/", 0).unwrap();
+            let root = file.rsplit_once('/').unwrap().0.to_owned();
+            let dest = fixture.path().join("export");
+            std::fs::create_dir(&dest).unwrap();
+            (image, root, dest, "Missing NTFS metadata".into())
+        };
+        tauri::async_runtime::block_on(async {
+            let result =
+                vfs_export_ntfs_tree(image.clone(), root, dest.clone(), "fixture-tree".into())
+                    .await;
+            if expected == "ok" {
+                let path = result.unwrap();
+                assert!(path.join("manifest.jsonl").is_file());
+                assert!(!path.join("manifest.partial").exists());
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains(&expected), "{error}");
+                assert_eq!(std::fs::read_dir(dest).unwrap().count(), 0);
+            }
+            vfs_close_container(image).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn verified_export_and_preview_roundtrip() {
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let (container, entry, expected, size) =
+            if let Ok(image) = std::env::var("CORE_AUDIT_IMAGE") {
+                (
+                    image,
+                    std::env::var("CORE_AUDIT_ENTRY").unwrap(),
+                    std::env::var("CORE_AUDIT_SHA256").unwrap(),
+                    std::env::var("CORE_AUDIT_SIZE")
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap(),
+                )
+            } else {
+                let [_, ewf] = crate::test_fixtures::image_pair(dir.path());
+                let image = ewf.to_str().unwrap().to_owned();
+                let vfs = ewf::vfs::EwfVfs::open(&image).unwrap();
+                let (entry, _) = find_first_seed_vfs_file(&vfs, "/", 0).unwrap();
+                let bytes = crate::test_fixtures::SAMPLE;
+                (
+                    image,
+                    entry,
+                    hex::encode(Sha256::digest(bytes)),
+                    bytes.len() as u64,
+                )
+            };
+        let output = dir.path().join("output");
+        tauri::async_runtime::block_on(async {
+            let export = || {
+                vfs_export_file(
+                    container.clone(),
+                    entry.clone(),
+                    output.clone(),
+                    "audit-entry".into(),
+                )
+            };
+            let receipt = export().await.unwrap();
+            assert_eq!(receipt.sha256, expected);
+            assert_eq!(receipt.size, size);
+            assert!(export().await.is_err());
+            let digest = |p: &Path| format!("{:x}", Sha256::digest(std::fs::read(p).unwrap()));
+            assert_eq!(digest(&output), expected);
+            let preview = |n| {
+                crate::commands::container_extract_entry_to_temp(
+                    container.clone(),
+                    entry.clone(),
+                    n,
+                    true,
+                    false,
+                    None,
+                )
+            };
+            assert!(preview(size + 1).await.is_err());
+            let path = preview(size).await.unwrap();
+            assert_eq!(digest(Path::new(&path)), expected);
+            std::fs::remove_file(path).unwrap();
+            vfs_close_container(container.clone()).await.unwrap();
+        });
+    }
 
     #[test]
     fn checked_vfs_read_size_clamps_to_remaining_file_bytes() {

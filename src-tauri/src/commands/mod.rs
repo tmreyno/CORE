@@ -51,6 +51,7 @@ mod ewf_helpers;
 pub mod ewf_read; // EWF image info reader (libewf-ffi)
 pub mod export;
 pub mod hash;
+pub(crate) mod hash_queue;
 pub mod l01_export; // L01 logical evidence export (pure-Rust writer)
 pub mod lazy_loading;
 pub mod memory_capture; // Live RAM capture (Linux /proc/kcore, Windows WinPmem)

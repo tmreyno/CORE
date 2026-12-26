@@ -180,7 +180,9 @@ impl DocxGenerator {
 
         // Examiner section
         let docx = docx.add_paragraph(
-            Paragraph::new().add_run(Run::new().add_text("Examiner").bold().size(24)),
+            Paragraph::new()
+                .keep_next(true)
+                .add_run(Run::new().add_text("Examiner").bold().size(24)),
         );
 
         let mut examiner_rows = vec![("Name", report.examiner.name.clone())];
@@ -425,7 +427,9 @@ impl DocxGenerator {
             // Finding title
             let title = format!("{}: {}", finding.finding_id, finding.title);
             docx = docx.add_paragraph(
-                Paragraph::new().add_run(Run::new().add_text(&title).bold().size(22)),
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text(&title).bold().size(22)),
             );
 
             // Severity and category
@@ -435,7 +439,9 @@ impl DocxGenerator {
                 finding.category.as_str()
             );
             docx = docx.add_paragraph(
-                Paragraph::new().add_run(Run::new().add_text(&meta).italic().size(18)),
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text(&meta).italic().size(18)),
             );
 
             // Description
@@ -686,12 +692,20 @@ impl DocxGenerator {
 
     fn add_section_header(&self, docx: Docx, title: &str) -> Docx {
         docx.add_paragraph(
-            Paragraph::new().add_run(Run::new().add_text(title).bold().size(28)), // 14pt
+            Paragraph::new()
+                .keep_next(true)
+                .add_run(Run::new().add_text(title).bold().size(28)), // 14pt
         )
     }
 
     fn add_info_table(&self, docx: Docx, rows: &[(&str, String)]) -> Docx {
-        let mut table = Table::new(vec![]);
+        // Some readers infer the entire table width from the first cell
+        // if the value column has no width, splitting ordinary words.
+        const LABEL: usize = 2300;
+        const VALUE: usize = 6400;
+        let mut table = Table::new(vec![])
+            .width(LABEL + VALUE, WidthType::Dxa)
+            .set_grid(vec![LABEL, VALUE]);
 
         for (label, value) in rows {
             table = table.add_row(TableRow::new(vec![
@@ -699,9 +713,10 @@ impl DocxGenerator {
                     .add_paragraph(
                         Paragraph::new().add_run(Run::new().add_text(*label).bold().size(20)),
                     )
-                    .width(2000, WidthType::Dxa),
+                    .width(LABEL, WidthType::Dxa),
                 TableCell::new()
-                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(value).size(20))),
+                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(value).size(20)))
+                    .width(VALUE, WidthType::Dxa),
             ]));
         }
 

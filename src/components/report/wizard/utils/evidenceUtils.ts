@@ -12,6 +12,37 @@ import type { DiscoveredFile, ContainerInfo } from "../../../../types";
 import { getDirname } from "../../../../utils/pathUtils";
 import type { EvidenceType } from "../../types";
 import type { EvidenceGroup } from "../types";
+import type { FileHashInfo } from "../../../../types/hash";
+
+type ReportStatus = { status: string; error?: string };
+
+/** Metadata reads can fail before hashing starts. Successful reads must not erase a failed verification. */
+export function reportErrors(
+  verification: ReadonlyMap<string, ReportStatus>,
+  rows: ReadonlyMap<string, ReportStatus>,
+): ReadonlyMap<string, ReportStatus> {
+  const errors = new Map(verification);
+  for (const [path, row] of rows) {
+    if (row.status === "error" && row.error) errors.set(path, row);
+  }
+  return errors;
+}
+
+/** Compressed EWF bytes on disk do not give the size of the acquired media. */
+export function hasOnlyStoredSize(group: EvidenceGroup, info?: ContainerInfo): boolean {
+  return /\.[el]x?01$/i.test(group.primaryFile.filename) && !(info?.e01?.total_size || info?.l01?.total_size);
+}
+
+/** A completed comparison may report a mismatch. Failed reads have no current digest. */
+export function currentReportHash(
+  result: FileHashInfo | undefined,
+  info: ContainerInfo | undefined,
+  status?: { status: string; error?: string },
+): FileHashInfo | undefined {
+  if (!result || result.fromProjectCache || info?.ad1?.missing_segments?.length) return;
+  if (status?.status === "error" && !(result.verified === false && status.error === "Hash mismatch")) return;
+  return result;
+}
 
 // =============================================================================
 // EVIDENCE GROUPING

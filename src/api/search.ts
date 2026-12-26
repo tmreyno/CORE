@@ -14,8 +14,9 @@
  * - Index statistics
  */
 
+import { listenForJob } from "./jobEvents";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauri } from "../utils/platform";
 
 // =============================================================================
@@ -45,6 +46,7 @@ export interface SearchHit {
 export interface TantivySearchOptions {
   query: string;
   limit?: number;
+  cursor?: string;
   containerTypes?: string[];
   extensions?: string[];
   categories?: string[];
@@ -59,6 +61,7 @@ export interface TantivySearchOptions {
 export interface SearchResults {
   hits: SearchHit[];
   totalHits: number;
+  nextCursor?: string | null;
   elapsedMs: number;
   categoryCounts: FacetCount[];
   containerTypeCounts: FacetCount[];
@@ -141,6 +144,11 @@ export async function openSearchIndex(ffxdbPath: string): Promise<IndexStats> {
   }
 
   return invoke<IndexStats>("search_open_index", { ffxdbPath });
+}
+
+/** Control only the active indexing job for this window. */
+export function controlSearchIndex(action: "pause" | "resume" | "cancel"): Promise<void> {
+  return invoke("search_control_index", { action });
 }
 
 /** Close the search index for the current window. */
@@ -246,7 +254,7 @@ export async function onIndexProgress(
     return () => {};
   }
 
-  return listen<IndexProgress>("search-index-progress", (event) => {
+  return listenForJob<IndexProgress>("search-index-progress", (event) => {
     callback(event.payload);
   });
 }

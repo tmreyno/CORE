@@ -112,6 +112,18 @@ export function useProcessedDatabases() {
     }
   };
 
+  const refreshDatabases = async (results: ProcessedDatabase[]) => {
+    const latest = new Map(results.map(db => [db.path,db]));
+    setDatabases(prev => prev.map(db => latest.get(db.path) ?? db));
+    addDatabases(results);
+    const current = selectedDatabase();
+    if (current && latest.has(current.path)) {
+      setAxiomCaseInfo(prev => { const next = {...prev}; delete next[current.path]; return next; });
+      setArtifactCategories(prev => { const next = {...prev}; delete next[current.path]; return next; });
+      await selectDatabase(latest.get(current.path)!);
+    }
+  };
+
   /** Remove a database from the list */
   const removeDatabase = (path: string) => {
     detailsEpoch += 1;
@@ -286,6 +298,7 @@ export function useProcessedDatabases() {
     selectDatabase,
     addDatabase,
     addDatabases,
+    refreshDatabases,
     removeDatabase,
     clearAll,
     restoreFromProject,

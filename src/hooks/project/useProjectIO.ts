@@ -557,7 +557,7 @@ export function createProjectIO(
         view_mode: viewMode,
       } : undefined,
       file_selection: {
-        selected_paths: uniqueProjectFilePaths(tabs),
+        selected_paths: options.selectedEvidencePaths ?? uniqueProjectFilePaths(tabs),
         active_path: computedActiveTabPath,
         timestamp: now,
       },

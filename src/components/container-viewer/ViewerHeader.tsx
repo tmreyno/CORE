@@ -11,6 +11,7 @@
 
 import { Show, type Accessor } from "solid-js";
 import { HiOutlineBookmark, HiOutlineDocument, HiOutlineArrowLeft, HiOutlineEye } from "../icons";
+import { getBasename, getDirname } from "../../utils/pathUtils";
 import { formatBytes } from "../../utils";
 import type { SelectedEntry } from "../EvidenceTree";
 import type { ContentDetectResult, EntryViewMode } from "./types";
@@ -136,6 +137,16 @@ export function ViewerHeader(props: ViewerHeaderProps) {
               Text
             </button>
           </div>
+        </div>
+      </Show>
+      <Show when={props.entry.containerPath && props.entry.containerPath !== props.entry.entryPath}>
+        <div class="basis-full min-w-0 flex gap-2 items-center text-xs text-txt-muted select-text"
+          title={`${props.entry.containerPath}::${props.entry.entryPath}`}>
+          <span class="truncate max-w-[45%] text-txt-secondary font-medium">{getBasename(props.entry.containerPath)}</span>
+          <Show when={getDirname(props.entry.entryPath)}>
+            <span aria-hidden="true">›</span>
+            <span class="truncate" dir="rtl"><bdi dir="ltr">{getDirname(props.entry.entryPath)}</bdi></span>
+          </Show>
         </div>
       </Show>
     </div>

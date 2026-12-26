@@ -76,7 +76,8 @@ export interface BuildProjectOptions {
   hashHistory: Map<string, HashHistoryEntry[]>;
   processedDatabases?: ProcessedDatabase[];
   selectedProcessedDb?: ProcessedDatabase | null;
-  uiState?: Partial<ProjectUIState>;
+  selectedEvidencePaths?: string[];
+  uiState?: Partial<ProjectUIState> & { review_workspace?: import("./reviewWorkspace").ReviewWorkspace };
   filterState?: FilterState;
   /** Evidence cache to avoid re-scanning/re-loading on project open */
   evidenceCache?: {

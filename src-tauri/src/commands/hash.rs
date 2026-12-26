@@ -7,7 +7,7 @@
 //! Parallel batch hashing operations for multiple files.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::Emitter;
 use tracing::{debug, info, instrument, warn};
@@ -25,11 +25,6 @@ use ffx_aff4::Aff4Reader;
 // Global Queue State
 // =============================================================================
 
-/// Global pause flag for hash queue operations.
-/// When set to true, the `batch_hash_smart` worker loop will wait before
-/// starting new jobs, effectively pausing the queue.
-static QUEUE_PAUSED: AtomicBool = AtomicBool::new(false);
-
 const MAX_HASH_SOURCE_FIELD_CHARS: usize = 4096;
 const MAX_HASH_SOURCE_CONTAINER_TYPE_CHARS: usize = 128;
 const MAX_HASH_SOURCE_ID_CHARS: usize = 16_384;
@@ -37,11 +32,6 @@ const MAX_BATCH_HASH_FILES: usize = 50_000;
 const MAX_BATCH_HASH_OVERRIDE_ENTRIES: usize = 16;
 const MAX_BATCH_HASH_CONCURRENCY_OVERRIDE: usize = 128;
 const MAX_EFFECTIVE_BATCH_HASH_CONCURRENCY: usize = 64;
-
-/// Check if the queue is currently paused
-pub fn is_queue_paused() -> bool {
-    QUEUE_PAUSED.load(Ordering::Relaxed)
-}
 
 // Batch hashing result for a single file
 #[derive(Clone, serde::Serialize)]
@@ -833,7 +823,7 @@ fn validate_batch_hash_overrides(
 /// the operation is alive. For large batches (>50 files), the poll interval
 /// and minimum percent change are increased to reduce IPC flood on Windows.
 fn spawn_progress_reporter(
-    app: tauri::AppHandle,
+    app: tauri::Window,
     path: String,
     idx: usize,
     num_files: usize,
@@ -865,7 +855,8 @@ fn spawn_progress_reporter(
         };
 
         // Emit immediate 0% so the UI shows activity right away
-        let _ = app.emit(
+        let _ = app.emit_to(
+            app.label(),
             "batch-progress",
             BatchProgress {
                 path: path.clone(),
@@ -897,7 +888,8 @@ fn spawn_progress_reporter(
                     || last_emit.elapsed() >= heartbeat_interval;
 
                 if should_emit {
-                    let _ = app.emit(
+                    let _ = app.emit_to(
+                        app.label(),
                         "batch-progress",
                         BatchProgress {
                             path: path.clone(),
@@ -919,7 +911,8 @@ fn spawn_progress_reporter(
                 // Total not yet set — still emit heartbeat so frontend knows we're alive
                 // Use shorter interval during startup (file open phase)
                 if last_emit.elapsed() >= startup_heartbeat {
-                    let _ = app.emit(
+                    let _ = app.emit_to(
+                        app.label(),
                         "batch-progress",
                         BatchProgress {
                             path: path.clone(),
@@ -1253,13 +1246,12 @@ struct DriveDetection {
 /// "ssd", "hdd", "nvme", "raid", "network", "removable", "unknown").
 /// Value 0 means "use default". Missing keys also use default.
 #[tauri::command]
-#[instrument(skip(files, app), fields(num_files = files.len(), algorithm = %algorithm))]
+#[instrument(skip(files, window), fields(num_files = files.len(), algorithm = %algorithm))]
 pub async fn batch_hash(
     files: Vec<BatchFileInput>,
     algorithm: String,
     concurrency_overrides: Option<HashMap<String, usize>>,
     window: tauri::Window,
-    app: tauri::AppHandle,
 ) -> Result<Vec<BatchHashResult>, String> {
     let cmd_start = std::time::Instant::now();
     debug!("batch_hash command started");
@@ -1271,6 +1263,8 @@ pub async fn batch_hash(
     }
     let (display_algorithm, worker_algorithm, overrides) =
         validate_batch_hash_request(&files, &algorithm, concurrency_overrides)?;
+
+    let queue = super::hash_queue::begin(window.label())?;
 
     // ── Drive detection ────────────────────────────────────────────────
     // Detect the storage type for each file and create per-drive semaphores.
@@ -1323,7 +1317,8 @@ pub async fn batch_hash(
     }
 
     // Emit drive detection summary to frontend
-    let _ = app.emit(
+    let _ = window.emit_to(
+        window.label(),
         "batch-drive-info",
         BatchDriveInfo {
             drives: drive_classes
@@ -1363,14 +1358,15 @@ pub async fn batch_hash(
         let container_type = file.container_type.to_lowercase();
         let algo = worker_algorithm.clone();
         let display_algo = display_algorithm.clone();
-        let app_clone = app.clone();
+        let app_clone = window.clone();
         let file_mount = file_mounts[idx].clone();
         let drive_label = file_drive_labels[idx].clone();
         let sems = drive_semaphores.clone();
 
         // Emit progress: queued (only for small batches to avoid IPC flood)
         if emit_queued {
-            let _ = app.emit(
+            let _ = window.emit_to(
+                window.label(),
                 "batch-progress",
                 BatchProgress {
                     path: path.clone(),
@@ -1387,19 +1383,16 @@ pub async fn batch_hash(
             );
         }
 
+        let queue = queue.clone();
         let handle = tauri::async_runtime::spawn(async move {
-            // Wait while the queue is paused
-            while QUEUE_PAUSED.load(Ordering::Relaxed) {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            }
-
             // Acquire per-drive semaphore permit (limits concurrent files on same drive)
             let sem = sems[&file_mount].clone();
             let _permit = match sem.acquire_owned().await {
                 Ok(p) => p,
                 Err(e) => {
                     let err_msg = format!("Semaphore error: {}", e);
-                    let _ = app_clone.emit(
+                    let _ = app_clone.emit_to(
+                        app_clone.label(),
                         "batch-progress",
                         BatchProgress {
                             path: path.clone(),
@@ -1426,10 +1419,28 @@ pub async fn batch_hash(
                 }
             };
 
+            // Every task starts before the user can press Pause. Check only
+            // after getting a drive slot and before reading the next file.
+            while queue.paused() {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            if queue.stopped() {
+                return BatchHashResult {
+                    path,
+                    algorithm: display_algo,
+                    hash: None,
+                    error: Some("Cancelled before verification started".into()),
+                    duration_ms: None,
+                    throughput_mbs: None,
+                    drive_kind: Some(drive_label),
+                };
+            }
+
             debug!(idx = idx + 1, total = num_files, path = %path, "File started");
 
             // Emit progress: started
-            let _ = app_clone.emit(
+            let _ = app_clone.emit_to(
+                app_clone.label(),
                 "batch-progress",
                 BatchProgress {
                     path: path.clone(),
@@ -1519,7 +1530,8 @@ pub async fn batch_hash(
                 Err(e) => {
                     let err_msg = format!("Internal hash error: {}", e);
                     debug!(error = %err_msg, "spawn_blocking failed");
-                    let _ = app_clone.emit(
+                    let _ = app_clone.emit_to(
+                        app_clone.label(),
                         "batch-progress",
                         BatchProgress {
                             path: path_for_error.clone(),
@@ -1550,7 +1562,8 @@ pub async fn batch_hash(
             let batch_result = match result {
                 Ok(hash) => {
                     info!(idx = idx + 1, path = %path, hash_prefix = %&hash[..8.min(hash.len())], algorithm = %algo, "[HASH-DIAG] File completed — emitting batch-progress completed");
-                    let _ = app_clone.emit(
+                    let _ = app_clone.emit_to(
+                        app_clone.label(),
                         "batch-progress",
                         BatchProgress {
                             path: path.clone(),
@@ -1577,7 +1590,8 @@ pub async fn batch_hash(
                 }
                 Err(e) => {
                     info!(idx = idx + 1, path = %path, error = %e, "[HASH-DIAG] File error — emitting batch-progress error");
-                    let _ = app_clone.emit(
+                    let _ = app_clone.emit_to(
+                        app_clone.label(),
                         "batch-progress",
                         BatchProgress {
                             path: path.clone(),
@@ -1626,32 +1640,22 @@ pub async fn batch_hash(
     Ok(results)
 }
 
-/// Pause queue processing
-///
-/// Sets a global pause flag that prevents batch operations from starting
-/// new jobs. Jobs already in progress will continue to completion.
 #[tauri::command]
-pub async fn hash_queue_pause() -> Result<(), String> {
-    QUEUE_PAUSED.store(true, Ordering::Relaxed);
-    info!("Hash queue paused");
-    Ok(())
+pub async fn hash_queue_stop(window: tauri::Window) -> Result<(), String> {
+    super::hash_queue::stop(window.label())
 }
 
-/// Resume queue processing
-///
-/// Clears the global pause flag, allowing `batch_hash_smart` to resume
-/// dispatching new jobs from the queue.
+/// Pause pending files in the current window. Active reads finish.
 #[tauri::command]
-pub async fn hash_queue_resume() -> Result<(), String> {
-    QUEUE_PAUSED.store(false, Ordering::Relaxed);
-    info!("Hash queue resumed");
-    Ok(())
+pub async fn hash_queue_pause(window: tauri::Window) -> Result<(), String> {
+    super::hash_queue::set_paused(window.label(), true)
 }
 
-/// Clear completed items from queue
-///
-/// Resets the global queue metrics counters (completed/failed counts,
-/// throughput tracking). Active and pending jobs are unaffected.
+#[tauri::command]
+pub async fn hash_queue_resume(window: tauri::Window) -> Result<(), String> {
+    super::hash_queue::set_paused(window.label(), false)
+}
+
 #[tauri::command]
 pub async fn hash_queue_clear_completed() -> Result<(), String> {
     // Reset the completed/failed counters while preserving active state

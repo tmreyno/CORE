@@ -239,7 +239,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::
                 .item(&MenuItem::with_id(
                     app,
                     "show-bookmarks",
-                    "Bookmarks",
+                    "Findings",
                     false,
                     None::<&str>,
                 )?);
@@ -319,7 +319,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::
             builder = builder.item(&MenuItem::with_id(
                 app,
                 "generate-report",
-                "Generate Report…",
+                "New report…",
                 false,
                 Some("CmdOrCtrl+P"),
             )?);
@@ -347,7 +347,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::
                 .item(&MenuItem::with_id(
                     app,
                     "search-evidence",
-                    "Search Evidence…",
+                    "Search evidence and project records…",
                     false,
                     Some("CmdOrCtrl+F"),
                 )?)
@@ -358,14 +358,14 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::
             .item(&MenuItem::with_id(
                 app,
                 "hash-all",
-                "Hash All Evidence",
+                "Verify all evidence",
                 false,
                 None::<&str>,
             )?)
             .item(&MenuItem::with_id(
                 app,
                 "hash-selected",
-                "Hash Selected Files",
+                "Verify selected evidence",
                 false,
                 None::<&str>,
             )?)

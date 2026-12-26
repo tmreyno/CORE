@@ -321,7 +321,9 @@ function syncInsertReport(report: ProjectReportRecord): void {
     generatedBy: report.generated_by,
     status: report.status,
     error: report.error,
-    config: report.config ? JSON.stringify(report.config) : undefined,
+    config: report.config?.projectOnly
+      ? JSON.stringify({ projectOnly: true })
+      : report.config ? JSON.stringify(report.config) : undefined,
   };
   syncInvoke("project_db_insert_report", { report: dbReport });
 }

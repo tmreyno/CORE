@@ -61,27 +61,17 @@ export const Sidebar: Component<SidebarProps> = (props) => {
   const mod = (m: import("../../preferences").FeatureModule) =>
     !props.isModuleEnabled || props.isModuleEnabled(m);
 
-  const visibleTab = () => !props.collapsed?.() && props.viewMode() === "tabs" && props.activeTab();
+  const visibleTab = () =>
+    !props.collapsed?.() && !props.reportsActive && props.activeTab();
   const contextMenu = createContextMenu();
 
   return (
-    <nav aria-label="Main navigation" class="workspace-nav flex flex-col items-center gap-0.5 py-2 px-1 overflow-y-auto overflow-x-hidden shrink-0 bg-bg-secondary border-r border-border h-full w-[72px]">
-      {/* View Mode Toggle */}
-      <SidebarButton
-        label={props.viewMode() === "tabs" ? "Unified" : "Tabs"}
-        onClick={toggleViewMode}
-        onContextMenu={(e) => contextMenu.open(e, viewModeMenuItems(props))}
-        title={props.viewMode() === "tabs" ? "Switch to Unified View" : "Switch to Tab View"}
-      >
-        <Show when={props.viewMode() === "tabs"} fallback={<HiOutlineSquares2x2 class="w-4 h-4" />}>
-          <HiOutlineQueueList class="w-4 h-4" />
-        </Show>
-      </SidebarButton>
-
-      <SectionDivider />
-
-      {/* Choosing a destination also leaves unified view. */}
-      <Show when={isFullEdition() && mod("caseManagement")}>
+    <nav
+      aria-label="Main navigation"
+      class="workspace-nav flex flex-col items-center gap-0.5 py-2 px-1 overflow-y-auto overflow-x-hidden shrink-0 bg-bg-secondary border-r border-border h-full w-[72px]"
+    >
+      {/* Investigation destinations */}
+      <Show when={isFullEdition()}>
         <SidebarButton
           label="Project"
           active={visibleTab() === "dashboard"}
@@ -93,7 +83,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
         </SidebarButton>
       </Show>
 
-      <Show when={mod("forensicExplorer")}>
+      <Show when={isFullEdition() || mod("forensicExplorer")}>
         <SidebarButton
           label="Evidence"
           active={visibleTab() === "evidence"}
@@ -105,6 +95,99 @@ export const Sidebar: Component<SidebarProps> = (props) => {
         </SidebarButton>
       </Show>
 
+      <Show when={isFullEdition()}>
+        <SidebarButton
+          label="Search"
+          onClick={props.onSearch}
+          onContextMenu={(e) => {
+            if (props.hasProject?.())
+              contextMenu.open(e, searchMenuItems(props));
+          }}
+          disabled={!props.hasProject?.()}
+          title={
+            props.hasProject?.() ? "Search" : "Search (open a project first)"
+          }
+          shortcut="⌘F"
+        >
+          <HiOutlineMagnifyingGlass class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
+
+      <Show when={isFullEdition()}>
+        <SidebarButton
+          label="Findings"
+          active={visibleTab() === "bookmarks"}
+          onClick={() => props.onTabChange("bookmarks")}
+          onContextMenu={(e) => contextMenu.open(e, bookmarkMenuItems(props))}
+          title="Findings · Bookmarks and notes"
+          badge={
+            (props.bookmarkCount?.() || 0) + (props.noteCount?.() || 0) ||
+            undefined
+          }
+          badgeColor="accent"
+        >
+          <HiOutlineBookmark class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
+
+      <Show when={isFullEdition()}>
+        <SidebarButton
+          label="Reports"
+          active={props.reportsActive}
+          onClick={props.onHistory ?? props.onReport}
+          onContextMenu={(e) => {
+            if (props.hasProject?.())
+              contextMenu.open(e, reportMenuItems(props));
+          }}
+          disabled={!props.hasProject?.()}
+          title={
+            props.hasProject?.()
+              ? "Report history and new reports"
+              : "Reports (open a project first)"
+          }
+        >
+          <HiOutlineClipboardDocumentList class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
+      <Show when={isFullEdition()}>
+        <SidebarButton
+          label="Activity"
+          active={visibleTab() === "activity"}
+          onClick={() => props.onTabChange("activity")}
+          onContextMenu={(e) => contextMenu.open(e, activityMenuItems(props))}
+          title="Activity Timeline"
+        >
+          <HiOutlineClock class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
+
+      <SectionDivider />
+      <Show when={props.collectionMode}>
+        <SidebarButton
+          label="Collect"
+          title="New collection"
+          disabled={!props.hasProject?.()}
+          onClick={props.onEvidenceCollection}
+        >
+          <HiOutlineArchiveBox class="w-4 h-4" />
+        </SidebarButton>
+        <SidebarButton
+          label="Collections"
+          title="Existing collections"
+          disabled={!props.hasProject?.()}
+          onClick={props.onEvidenceCollectionList}
+        >
+          <HiOutlineQueueList class="w-4 h-4" />
+        </SidebarButton>
+        <SidebarButton
+          label="Custody"
+          title="Chain of custody"
+          disabled={!props.hasProject?.()}
+          onClick={() => props.onReportType?.("chain_of_custody")}
+        >
+          <HiOutlineClipboardDocumentList class="w-4 h-4" />
+        </SidebarButton>
+      </Show>
       <Show when={isFullEdition() && mod("searchAnalysis")}>
         <SidebarButton
           label="Databases"
@@ -119,39 +202,13 @@ export const Sidebar: Component<SidebarProps> = (props) => {
 
       <Show when={isFullEdition() && mod("documentReview")}>
         <SidebarButton
-          label="Docs"
+          label="Case documents"
           active={visibleTab() === "casedocs"}
           onClick={() => props.onTabChange("casedocs")}
           onContextMenu={(e) => contextMenu.open(e, caseDocsMenuItems(props))}
           title="Case Documents"
         >
           <HiOutlineClipboardDocumentList class="w-4 h-4" />
-        </SidebarButton>
-      </Show>
-
-      <Show when={isFullEdition() && mod("caseManagement")}>
-        <SidebarButton
-          label="Activity"
-          active={visibleTab() === "activity"}
-          onClick={() => props.onTabChange("activity")}
-          onContextMenu={(e) => contextMenu.open(e, activityMenuItems(props))}
-          title="Activity Timeline"
-        >
-          <HiOutlineClock class="w-4 h-4" />
-        </SidebarButton>
-      </Show>
-
-      <Show when={isFullEdition()}>
-        <SidebarButton
-          label="Bookmarks"
-          active={visibleTab() === "bookmarks"}
-          onClick={() => props.onTabChange("bookmarks")}
-          onContextMenu={(e) => contextMenu.open(e, bookmarkMenuItems(props))}
-          title="Bookmarks & Notes"
-          badge={(props.bookmarkCount?.() || 0) + (props.noteCount?.() || 0) || undefined}
-          badgeColor="accent"
-        >
-          <HiOutlineBookmark class="w-4 h-4" />
         </SidebarButton>
       </Show>
 
@@ -172,20 +229,9 @@ export const Sidebar: Component<SidebarProps> = (props) => {
       {/* Tools */}
       <SectionDivider />
 
-      <Show when={isFullEdition()}>
-        <SidebarButton
-          label="Search"
-          onClick={props.onSearch}
-          onContextMenu={(e) => { if (props.hasProject?.()) contextMenu.open(e, searchMenuItems(props)); }}
-          disabled={!props.hasProject?.()}
-          title={props.hasProject?.() ? "Search" : "Search (open a project first)"}
-          shortcut="⌘F"
-        >
-          <HiOutlineMagnifyingGlass class="w-4 h-4" />
-        </SidebarButton>
-      </Show>
-
-      <Show when={isFullEdition() && props.onDeduplication && mod("searchAnalysis")}>
+      <Show
+        when={isFullEdition() && props.onDeduplication && mod("searchAnalysis")}
+      >
         <SidebarButton
           label="Dedup"
           onClick={props.onDeduplication}
@@ -212,28 +258,43 @@ export const Sidebar: Component<SidebarProps> = (props) => {
       {/* Project Actions */}
       <Show when={mod("reportExport")}>
         <SidebarButton
-          label="Export"
+          label="Export files"
           onClick={props.onExport}
-          onContextMenu={(e) => { if (props.hasProject?.()) contextMenu.open(e, exportMenuItems(props)); }}
+          onContextMenu={(e) => {
+            if (props.hasProject?.())
+              contextMenu.open(e, exportMenuItems(props));
+          }}
           disabled={!props.hasProject?.()}
-          title={props.hasProject?.() ? "Export Files" : "Export Files (open a project first)"}
+          title={
+            props.hasProject?.()
+              ? "Export Files"
+              : "Export Files (open a project first)"
+          }
         >
           <HiOutlineArrowUpTray class="w-4 h-4" />
         </SidebarButton>
-
-        <Show when={isFullEdition()}>
-          <SidebarButton
-            label="Report"
-            onClick={props.onReport}
-            onContextMenu={(e) => { if (props.hasProject?.()) contextMenu.open(e, reportMenuItems(props)); }}
-            disabled={!props.hasProject?.()}
-            title={props.hasProject?.() ? "Generate Report" : "Generate Report (open a project first)"}
-            shortcut="⌘P"
-          >
-            <HiOutlineClipboardDocumentList class="w-4 h-4" />
-          </SidebarButton>
-        </Show>
       </Show>
+
+      <SectionDivider />
+
+      {/* View Mode Toggle */}
+      <SidebarButton
+        label="View"
+        onClick={toggleViewMode}
+        onContextMenu={(e) => contextMenu.open(e, viewModeMenuItems(props))}
+        title={
+          props.viewMode() === "tabs"
+            ? "Switch to Unified View"
+            : "Switch to Tab View"
+        }
+      >
+        <Show
+          when={props.viewMode() === "tabs"}
+          fallback={<HiOutlineSquares2x2 class="w-4 h-4" />}
+        >
+          <HiOutlineQueueList class="w-4 h-4" />
+        </Show>
+      </SidebarButton>
 
       <SectionDivider />
 
@@ -260,8 +321,7 @@ export const Sidebar: Component<SidebarProps> = (props) => {
           label="Help"
           onClick={props.onHelp}
           onContextMenu={(e) => contextMenu.open(e, helpMenuItems(props))}
-          title="Help & Shortcuts"
-          shortcut="?"
+          title="User guide"
         >
           <HiOutlineQuestionMarkCircle class="w-4 h-4" />
         </SidebarButton>

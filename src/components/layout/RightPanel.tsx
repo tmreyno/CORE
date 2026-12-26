@@ -80,6 +80,10 @@ export const RightPanel: Component<RightPanelProps> = (props) => {
   return (
     <Show when={!props.collapsed()}>
       <aside class="right-panel" style={{ width: `${props.width()}px` }}>
+        <h2 class="px-3 py-2 border-b border-border text-xs font-medium">
+          Inspector · {props.currentViewMode() === "export" ? "Running jobs" : isCollectionTab() ? "Linked records" :
+            isViewerTab() ? "File metadata" : props.currentViewMode() === "hex" ? "Hex metadata" : "Evidence details"}
+        </h2>
         {/* Activity View */}
         <Show when={props.currentViewMode() === "export"}>
           <SimpleActivityPanel

@@ -75,24 +75,38 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
 
   const evidenceCount = createMemo(() => props.discoveredFiles().length);
   const totalEvidenceSize = createMemo(() =>
-    props.discoveredFiles().reduce((sum, f) => sum + (f.size || 0), 0),
+    props.discoveredFiles().reduce((sum, f) => sum + (f.total_segment_size ?? f.size ?? 0), 0),
   );
   // Hash history also includes nested entries and files outside the current scan.
   const progress = createMemo(() => {
     const hashes = props.fileHashMap();
     let hashed = 0;
     let verified = 0;
+    let saved = 0;
+    const issues = [];
+    const metadata = props.fileInfoMap?.();
+    const rows = props.fileStatusMap?.();
+    const failures = props.verificationErrors?.();
     for (const file of props.discoveredFiles()) {
       const info = hashes.get(file.path);
-      if (info?.hash) hashed++;
-      if (info?.verified === true) verified++;
+      const row = rows?.get(file.path);
+      const missing = metadata?.get(file.path)?.ad1?.missing_segments;
+      const warning = missing?.length ? `Missing ${missing.join(", ")}`
+        : (row?.status === "error" && row.error) || failures?.get(file.path)?.error;
+      if (warning) issues.push({ file, warning });
+      else if (info?.fromProjectCache) saved++;
+      else if (info?.hash) {
+        hashed++;
+        if (info.verified === true) verified++;
+        if (info.verified === false) issues.push({ file, warning: "Hash mismatch" });
+      }
     }
-    return { hashed, verified };
+    return { hashed, verified, saved, issues };
   });
 
   const sessionCount = createMemo(() => props.project()?.sessions?.length ?? 0);
   const tagCount = createMemo(() => props.project()?.tags?.length ?? 0);
-  const reportCount = createMemo(() => props.project()?.reports?.length ?? 0);
+  const reportCount = createMemo(() => Math.max(dbStats()?.totalReports ?? 0, props.project()?.reports?.length ?? 0));
   const activityCount = createMemo(() => props.project()?.activity_log?.length ?? 0);
 
   const currentUser = createMemo(() => props.project()?.current_user ?? "—");
@@ -156,10 +170,11 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
           </Show>
           <div class="flex flex-wrap items-center gap-x-2 text-2xs text-txt-muted">
             <span>Created {createdAt()}</span>
-            <span>Saved {savedAt()}</span>
+            <span>{props.modified ? "Unsaved changes" : `Saved ${savedAt()}`}</span>
           </div>
         </div>
 
+        {props.health}
         <section class="space-y-2 text-xs">
           <div class="flex items-center justify-between">
             <h3 class="font-semibold text-txt">Evidence progress</h3>
@@ -175,6 +190,50 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
             </div>
           </Show>
         </section>
+
+        <Show when={progress().saved}>
+          <p class="text-xs text-txt-muted">{progress().saved} saved {progress().saved === 1 ? "hash needs" : "hashes need"} rechecking.</p>
+        </Show>
+        <Show when={progress().issues.length}>
+          <section class="rounded-lg border border-warning/40 p-2 space-y-1 text-xs">
+            <h3 class="font-semibold text-warning">Needs review ({progress().issues.length})</h3>
+            <div class="max-h-32 overflow-auto">
+              <For each={progress().issues}>{({file, warning}) => (
+                <button class="w-full text-left rounded p-1 hover:bg-bg-hover" title={file.path}
+                  disabled={!props.onReview || props.canBrowseEvidence === false}
+                  onClick={() => props.onReview?.(file)}>
+                  <span class="block truncate font-medium text-txt">{file.filename}</span>
+                  <span class="block break-words text-txt-secondary">{warning}</span>
+                </button>
+              )}</For>
+            </div>
+          </section>
+        </Show>
+        <Show when={props.onSearch && evidenceCount()}>
+          <button class="btn btn-secondary btn-sm w-full flex-wrap" onClick={() => props.onSearch?.()}>
+            Search evidence
+            <Show when={props.indexStatus?.()}><span class="text-xs text-txt-muted">{props.indexStatus?.()}</span></Show>
+          </button>
+        </Show>
+
+        <div class="grid grid-cols-2 gap-2">
+          <StatCard icon={HiOutlineBookmark} label="Bookmarks" value={props.bookmarkCount()} onClick={() => props.onNavigateTab?.("bookmarks")} />
+          <StatCard icon={HiOutlineDocumentText} label="Notes" value={props.noteCount()} onClick={props.onOpenNotes} />
+          <StatCard icon={HiOutlineTag} label="Tags" value={tagCount()} />
+          <StatCard icon={HiOutlineUser} label="Sessions" value={sessionCount()} />
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <Show when={props.onReport}>
+            <button class="btn btn-secondary btn-sm" onClick={props.onReport}>
+              <HiOutlineClipboardDocumentList class="w-4 h-4" /> Reports {reportCount() ? "("+reportCount()+")" : ""}
+            </button>
+          </Show>
+          <Show when={props.onExport}>
+            <button class="btn btn-secondary btn-sm" onClick={props.onExport}>
+              <HiOutlineArrowUpTray class="w-4 h-4" /> Export files
+            </button>
+          </Show>
+        </div>
 
         {/* === Recent Activity === */}
         <Show when={recentActivity().length > 0}>
@@ -206,25 +265,6 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
             </div>
           </div>
         </Show>
-
-        <div class="grid grid-cols-2 gap-2">
-          <StatCard icon={HiOutlineBookmark} label="Bookmarks" value={props.bookmarkCount()} onClick={() => props.onNavigateTab?.("bookmarks")} />
-          <StatCard icon={HiOutlineDocumentText} label="Notes" value={props.noteCount()} onClick={props.onOpenNotes} />
-          <StatCard icon={HiOutlineTag} label="Tags" value={tagCount()} />
-          <StatCard icon={HiOutlineUser} label="Sessions" value={sessionCount()} />
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <Show when={props.onReport}>
-            <button class="btn btn-secondary btn-sm" onClick={props.onReport}>
-              <HiOutlineClipboardDocumentList class="w-4 h-4" /> New report ({reportCount()} existing)
-            </button>
-          </Show>
-          <Show when={props.onExport}>
-            <button class="btn btn-secondary btn-sm" onClick={props.onExport}>
-              <HiOutlineArrowUpTray class="w-4 h-4" /> Export files
-            </button>
-          </Show>
-        </div>
 
         {/* === Evidence Summary === */}
         <Show when={evidenceByType().length > 0}>
@@ -260,8 +300,8 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
         {/* === DB Stats (if available) === */}
         <Show when={dbStats()}>
           {(stats) => (
-            <div class="space-y-2">
-              <h3 class="text-xs font-semibold text-txt-secondary uppercase tracking-wider">Database</h3>
+            <details class="space-y-2">
+              <summary class="text-xs font-semibold text-txt-secondary cursor-pointer">Database diagnostics</summary>
               <div class="grid grid-cols-2 gap-1 text-2xs">
                 <div class="flex justify-between px-2 py-1 bg-bg-secondary rounded">
                   <span class="text-txt-muted">Schema</span>
@@ -295,7 +335,7 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
                   </div>
                 )}
               </Show>
-            </div>
+            </details>
           )}
         </Show>
       </Show>

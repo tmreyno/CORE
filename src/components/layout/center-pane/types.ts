@@ -49,6 +49,8 @@ export interface ProjectActions {
   onSelect: (file: DiscoveredFile) => void;
   onBrowse?: () => void;
   onActivity?: () => void;
+  onSearch?: () => void;
+  onReport?: () => void;
   onSaved?: () => void;
 }
 

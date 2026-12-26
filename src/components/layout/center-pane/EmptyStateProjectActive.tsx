@@ -54,7 +54,7 @@ export function EmptyStateProjectActive(props: EmptyStateProjectActiveProps) {
             </div>
           }>
             <input type="search" class="w-full bg-bg-secondary text-txt border border-border rounded-md px-3 py-2"
-              aria-label="Find evidence by name or path" placeholder="Find evidence by name or path"
+              aria-label="Find evidence by name or path" placeholder="Filter container names and paths"
               value={query()} onInput={event => setQuery(event.currentTarget.value)} />
             <div class="border border-border rounded-lg overflow-hidden divide-y divide-border">
               <For each={matches().slice(0, 5)} fallback={<p class="p-3">No matching files. Try another name or path.</p>}>
@@ -78,6 +78,12 @@ export function EmptyStateProjectActive(props: EmptyStateProjectActiveProps) {
         </section>
       </Show>
       <div class="flex flex-wrap gap-2">
+        <Show when={props.actions?.onSearch && props.evidenceCount?.()}>
+          <button class="btn btn-primary btn-sm" onClick={() => props.actions?.onSearch?.()}>Search evidence</button>
+        </Show>
+        <Show when={props.actions?.onReport}>
+          <button class="btn btn-secondary btn-sm" onClick={() => props.actions?.onReport?.()}>New report</button>
+        </Show>
         <Show when={props.actions?.onSaved}>
           <button class="btn btn-secondary btn-sm" onClick={() => props.actions?.onSaved?.()}>
             <HiOutlineBookmark class="w-4 h-4" /> Bookmarks &amp; notes

@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+tempfile = "3"
 # Internal crates
 ffx-errors = { workspace = true }
 
@@ -49,9 +50,6 @@ thiserror = { workspace = true }
 ntfs = "0.4"
 fatfs = "0.3"
 apple-dmg = "0.5"
-
-[dev-dependencies]
-tempfile = "3"
 
 [[bench]]
 name = "blake3_dispatch"

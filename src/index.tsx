@@ -8,5 +8,6 @@
 import { render } from "solid-js/web";
 import { AppRouter } from "./AppRouter";
 import "./index.css";
+import { VerifiedExportDialog } from "./components/EvidenceTree/VerifiedExport";
 
-render(() => <AppRouter />, document.getElementById("root") as HTMLElement);
+render(() => <><AppRouter /><VerifiedExportDialog /></>, document.getElementById("root") as HTMLElement);

@@ -9,7 +9,7 @@
  * keyboard navigation, filters, history, and result list.
  */
 
-import { createSignal, createEffect, Show, For, onMount } from "solid-js";
+import { createSignal, createEffect, Show, For, onMount, on, untrack } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import {
@@ -24,35 +24,55 @@ import { SearchHistory } from "./SearchHistory";
 import { SearchResultItem } from "./SearchResultItem";
 import { SearchEmptyStates } from "./SearchEmptyStates";
 import { useSearch } from "./useSearch";
-import type { IndexProgress } from "../../api/search";
-import type { SearchPanelProps } from "./types";
+import { IndexControls, indexingLabel } from "./IndexControls";
+import type { EvidencePage, SearchPanelProps } from "./types";
 import { logger } from "../../utils/logger";
 
 const log = logger.scope("SearchPanel");
 
-function indexingLabel(progress: IndexProgress | null) {
-  const name = progress?.containerPath?.split(/[\\/]/).pop() || "evidence";
-  if (!progress || progress.phase === "done") return "Updating search index…";
-  if (progress.phase === "scanning") {
-    const found = progress.filesIndexed;
-    return `Scanning ${name}… ${found > 0 ? found.toLocaleString() + " entries indexed" : ""}`;
-  }
-  if (progress.currentFile?.startsWith("Container ")) return `Scanning ${name}…`;
-  const action = progress.phase === "extractingContent" ? "Indexing content" : "Indexing names";
-  return `${action} in ${name} · ${progress.filesIndexed.toLocaleString()} of ${progress.filesTotal.toLocaleString()} entries`;
-}
-
 export function SearchPanel(props: SearchPanelProps) {
+  let resultsRef: HTMLDivElement | undefined;
   let inputRef: HTMLInputElement | undefined;
-  const search = useSearch();
+  const search = useSearch({ storageKey: props.projectKey ? "core-search-" + props.projectKey : undefined });
+  const [checked, setChecked] = createSignal(new Set<string>());
+  let scroll = 0;
+  let cached = "";
+  const [sourceVersion, setSourceVersion] = createSignal(0);
+  createEffect(() => { void props.sources; setSourceVersion(version => version + 1); });
+  const scope = () => search.filters().containerPath ?? search.filters().source ?? "all";
+  const [coverageWarning, setCoverageWarning] = createSignal("");
+  const [queryFailed, setQueryFailed] = createSignal(false);
+  const [retry, setRetry] = createSignal(0);
   const [showFilters, setShowFilters] = createSignal(false);
   const [showHistory, setShowHistory] = createSignal(false);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
 
+  let resume = untrack(() => props.resumeSearch && {...props.resumeSearch});
+  if (resume) {
+    search.setFilters(resume.filters);
+    search.setQuery(resume.query);
+    setShowFilters(resume.expanded);
+  }
+  const missingScope = () => !!search.filters().containerPath && !!props.sources &&
+    !props.sources.includes(search.filters().containerPath!);
+  props.registerSearch?.(() => ({
+    query: search.query(), filters: search.filters(), expanded: showFilters(),
+    pages: resume?.pages?.length ? resume.pages : [...previous,position()].filter(p=>p.cursor).slice(-50),
+    scroll: resume?.scroll ?? scroll,
+    resultId: resume?.resultId ?? search.results()[selectedIndex()]?.id,
+  }));
+  createEffect(on([search.query, search.filters,showFilters], () => {
+    resume = undefined;
+    props.onSearchChange?.();
+  }, {defer:true}));
+
   // Focus input when opened
   createEffect(() => {
     if (props.isOpen) {
-      setTimeout(() => inputRef?.focus(), 50);
+      queueMicrotask(() => {
+        inputRef?.focus();
+        if (resultsRef) resultsRef.scrollTop = scroll;
+      });
     }
   });
 
@@ -68,30 +88,102 @@ export function SearchPanel(props: SearchPanelProps) {
 
   // Perform search when debounced query changes
   let request = 0;
+  // Keep only the current page of hits. Prior cursors allow backward navigation.
+  type Position = { cursor?: string; start: number };
+  const [position, setPosition] = createSignal<Position>({ start: 0 });
+  const [page, setPage] = createSignal<EvidencePage>();
+  const previous: Position[] = [];
+  let scopeKey = "";
+  let restarted = false;
+  function advance() {
+    const current = page();
+    if (!current?.nextCursor) return;
+    previous.push(position());
+    setPosition({ cursor: current.nextCursor, start: position().start + current.count });
+  }
   createEffect(async () => {
     const id = ++request;
     const q = search.debouncedQuery();
-    if (!props.isOpen || waitingForIndex() || !q.trim()) {
+    const waiting = waitingForIndex();
+    const scope = JSON.stringify([q, search.filters(), retry(), sourceVersion()]);
+    if (scopeKey !== scope || waiting) {
+      scopeKey = scope;
+      previous.length = 0;
+      if (untrack(position).cursor) setPosition({ start: 0 });
+    }
+    if (props.isOpen && !waiting && q && q===resume?.query && resume.pages?.length && !missingScope()) {
+      const pages = resume.pages;
+      resume.pages = [];
+      previous.push({start:0},...pages.slice(0,-1));
+      setPosition(pages[pages.length-1]);
+    }
+    const current = position();
+    const key = JSON.stringify([scope, current.cursor]);
+    if (waiting) cached = "";
+    if (!props.isOpen) return;
+    if (cached === key && search.query() === q) return;
+    cached = "";
+    scroll = 0;
+    setChecked(new Set<string>());
+    setQueryFailed(false);
+    setCoverageWarning("");
+    setPage(undefined);
+    if (missingScope() || waiting || !q.trim() || search.query() !== q) {
       search.setIsSearching(false);
       search.setResults([]);
       return;
     }
 
+    search.setResults([]);
+    setSelectedIndex(0);
     search.setIsSearching(true);
     try {
-      const results = await props.onSearch(q, search.filters());
+      const warnings: string[] = [];
+      let evidence: EvidencePage | undefined;
+      const results = await props.onSearch(q, search.filters(), message => warnings.push(message), {
+        cursor: current.cursor,
+        report: value => { evidence = value; },
+      });
       if (id !== request) return;
+      setPage(evidence);
+      if (restarted) warnings.push("Saved results changed. Search restarted on the first page.");
+      restarted=false;
+      setCoverageWarning(warnings.join(" "));
+      cached = key;
       search.setResults(results);
+      const saved = resume;
+      resume = undefined;
+      const index = saved?.resultId ? results.findIndex(r => r.id === saved.resultId) : -1;
+      scroll = saved && (!saved.resultId || index >= 0) ? saved.scroll : 0;
+      setSelectedIndex(Math.max(0,index));
+      queueMicrotask(() => {
+        if (id === request && resultsRef) resultsRef.scrollTop = scroll;
+      });
       search.addToHistory(q);
-      setSelectedIndex(0);
     } catch (e) {
       if (id !== request) return;
+      if (current.cursor && resume && /cursor|index or filters changed/i.test(String(e))) {
+        resume=undefined;
+        previous.length=0;
+        restarted=true;
+        setPosition({start:0});
+        return;
+      }
       log.error("Search failed:", e);
+      setQueryFailed(true);
       search.setResults([]);
     } finally {
       if (id === request) search.setIsSearching(false);
     }
   });
+
+  const moveSelection = (delta: number) => {
+    const last = search.results().length - 1;
+    if (last < 0) return;
+    const next = Math.max(0, Math.min(last, selectedIndex() + delta));
+    setSelectedIndex(next);
+    resultsRef?.children[next]?.scrollIntoView?.({ block: "nearest" });
+  };
 
   // Keyboard navigation
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -100,11 +192,11 @@ export function SearchPanel(props: SearchPanelProps) {
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        setSelectedIndex((i) => Math.min(i + 1, results.length - 1));
+        moveSelection(1);
         break;
       case "ArrowUp":
         e.preventDefault();
-        setSelectedIndex((i) => Math.max(i - 1, 0));
+        moveSelection(-1);
         break;
       case "Enter":
         e.preventDefault();
@@ -135,10 +227,37 @@ export function SearchPanel(props: SearchPanelProps) {
   return (
     <Show when={props.isOpen}>
       <div class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-start justify-center pt-16 animate-fade-in">
-        <div class="search-panel w-[640px] max-h-[75vh] flex flex-col bg-bg-panel border border-border rounded-2xl shadow-2xl overflow-hidden animate-slide-up"
+        <div class="search-panel w-[640px] max-w-[95vw] max-h-[75vh] flex flex-col bg-bg-panel border border-border rounded-2xl shadow-2xl overflow-hidden animate-slide-up"
           style={{ "box-shadow": "0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(var(--color-accent-rgb), 0.1)" }}
           role="dialog" aria-modal="true" aria-label="Search files and content"
         >
+          <div class="flex gap-2 flex-wrap items-center px-4 py-2 text-xs">
+            <label>Search in <select class="bg-bg-secondary max-w-56" value={scope()} onChange={event => {
+              const value = event.currentTarget.value;
+              search.setFilters(prev => ({...prev,
+                source: value === "records" ? "records" : value === "all" ? undefined : "evidence",
+                containerPath: ["all","records","evidence"].includes(value) ? undefined : value }));
+            }}>
+              <Show when={missingScope()}><option value={search.filters().containerPath}>Unavailable · {search.filters().containerPath}</option></Show>
+              <option value="all">Evidence and project records</option>
+              <option value="records">Project records</option>
+              <option value="evidence">All evidence</option>
+              <For each={props.sources}>{path => <option value={path}>{path}</option>}</For>
+            </select></label>
+            <button class="text-accent" disabled={!search.query().trim()} onClick={() => search.saveSearch(search.query())}>Save search</button>
+            <Show when={search.savedSearches().length}>
+              <select aria-label="Saved searches" class="bg-bg-secondary max-w-32" onChange={e => {
+                const saved = search.savedSearches().find(s => s.id === e.currentTarget.value);
+                if (saved) search.loadSavedSearch(saved);
+                e.currentTarget.value = "";
+              }}>
+                <option value="">Saved searches</option>
+                <For each={search.savedSearches()}>{s => <option value={s.id}>{s.name}</option>}</For>
+              </select>
+            </Show>
+            <button class="text-accent" onClick={() => setRetry(n => n+1)}>Refresh</button>
+          </div>
+          <Show when={missingScope()}><p role="alert" class="px-4 py-2 text-xs text-warning">Saved evidence source unavailable. Choose another search scope above.</p></Show>
           {/* Search Input */}
           <div class="flex items-center gap-2.5 px-4 py-3 border-b border-border/50 bg-bg-secondary/30">
             <div class="p-1.5 rounded-md bg-accent/10 text-accent">
@@ -146,8 +265,9 @@ export function SearchPanel(props: SearchPanelProps) {
             </div>
             <input
               ref={inputRef}
+              aria-label="Search evidence and project records"
               type="text"
-              class="flex-1 bg-transparent border-none outline-none text-txt text-sm placeholder-txt-muted"
+              class="min-w-0 flex-1 bg-transparent border-none outline-none text-txt text-sm placeholder-txt-muted"
               placeholder={props.placeholder ?? "Search files and content..."}
               value={search.query()}
               onInput={(e) => search.setQuery(e.currentTarget.value)}
@@ -158,9 +278,9 @@ export function SearchPanel(props: SearchPanelProps) {
             <Show when={search.isSearching()}>
               <CoreSpinner size={20} />
             </Show>
-            <Show when={search.query() && !waitingForIndex() && !search.isSearching()}>
+            <Show when={search.query().trim() && search.query() === search.debouncedQuery() && !missingScope() && !queryFailed() && !waitingForIndex() && !search.isSearching()}>
               <span class="text-xs text-txt-muted px-2 py-1 bg-bg-secondary rounded-md">
-                {search.results().length} found
+                {search.results().length} shown
               </span>
             </Show>
             <button
@@ -186,27 +306,47 @@ export function SearchPanel(props: SearchPanelProps) {
             <div class="px-4 py-2 text-xs text-txt-muted" role="status">Opening saved search index…</div>
           </Show>
           <Show when={props.searchIndex && !props.searchIndex.indexReady() && props.searchIndex.indexError()}>
-            <div class="px-4 py-2 text-xs text-warning" role="status">{props.searchIndex?.indexError()}</div>
+            <div class="px-4 py-2 text-xs text-warning" role="status">{props.searchIndex?.indexError()}
+              <IndexControls index={props.searchIndex!} />
+            </div>
           </Show>
           <Show when={props.searchIndex?.indexReady() && !props.searchIndex.opening() && props.searchIndex}>
             {(index) => (
-              <div class="flex items-center justify-between gap-3 px-4 py-2 border-b border-border text-xs text-txt-muted">
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-b border-border text-xs text-txt-muted">
                 <span role="status" class="break-words min-w-0 max-h-24 overflow-auto" classList={{ "text-warning": !!index().indexError() }}>
                   {index().indexing()
-                    ? indexingLabel(index().indexProgress())
+                    ? (index().paused() ? "Indexing paused · " : "") + indexingLabel(index().indexProgress())
                     : index().indexError() || (index().stats()?.contentIndexedDocs
                       ? `Files with indexed text or metadata: ${index().stats()?.contentIndexedDocs}`
                       : "Search names now. Index contents to search inside supported files.")}
                 </span>
-                <button class="btn-sm whitespace-nowrap" disabled={index().indexing()}
+                <IndexControls index={index()} />
+                <Show when={!index().indexing()}>
+                <button class="btn-sm whitespace-nowrap"
                   onClick={() => {
                     search.updateFilter("searchContent", true);
                     void index().rebuildIndex(true);
                   }}>
                   {index().stats()?.contentIndexedDocs ? "Rebuild content index" : "Index file contents"}
                 </button>
+                </Show>
               </div>
             )}
+          </Show>
+
+          <Show when={page()}>{(info) => (
+            <div class="flex items-center gap-2 px-4 py-2 text-xs" role="status">
+              <span class="flex-1">
+                Indexed evidence {info().count ? position().start + 1 : 0}–{position().start + info().count} of {info().totalHits}
+              </span>
+              <button class="btn-sm" disabled={!position().cursor} onClick={() => setPosition(previous.pop()!)}>
+                Previous page
+              </button>
+              <button class="btn-sm" disabled={!info().nextCursor} onClick={advance}>Next page</button>
+            </div>
+          )}</Show>
+          <Show when={coverageWarning()}>
+            <div class="px-4 py-2 text-xs text-warning" role="status">{coverageWarning()}</div>
           </Show>
 
           {/* Filters */}
@@ -228,27 +368,45 @@ export function SearchPanel(props: SearchPanelProps) {
           </Show>
 
           {/* Results */}
-          <div class="flex-1 overflow-y-auto">
+          <div ref={resultsRef} onScroll={e => { scroll = e.currentTarget.scrollTop; }} class="flex-1 overflow-y-auto">
             <Show when={search.results().length > 0}>
               <For each={search.results()}>
                 {(result, index) => (
+                  <div class="flex items-center">
+                    <Show when={props.onBookmarkResults && !result.isDir && !result.id.startsWith("fts:")}>
+                      <input type="checkbox" class="ml-3" aria-label={"Select " + result.name} checked={checked().has(result.id)}
+                        onChange={e => {
+                          const next = new Set(checked());
+                          if (e.currentTarget.checked) next.add(result.id); else next.delete(result.id);
+                          setChecked(next);
+                        }} />
+                    </Show>
                   <SearchResultItem
                     result={result}
                     isSelected={selectedIndex() === index()}
                     onSelect={() => {
+                      setSelectedIndex(index());
                       props.onSelectResult(result);
                       props.onClose();
                     }}
                     onMouseEnter={() => setSelectedIndex(index())}
                   />
+                  </div>
                 )}
               </For>
             </Show>
 
             {/* No results or empty states */}
-            <Show when={search.debouncedQuery() && !waitingForIndex() && !search.isSearching() && search.results().length === 0}>
+            <Show when={queryFailed()}>
+              <div class="flex items-center justify-center gap-3 py-12" role="alert">
+                <span class="text-warning">Search could not finish.</span>
+                <button class="btn-sm" onClick={() => setRetry(n => n + 1)}>Retry search</button>
+              </div>
+            </Show>
+            <Show when={search.query() === search.debouncedQuery() && search.debouncedQuery() && !missingScope() && !queryFailed() && !waitingForIndex() && !search.isSearching() && search.results().length === 0}>
               <SearchEmptyStates
                 query={search.debouncedQuery()}
+                limitedCoverage={!!props.searchIndex?.indexError() || !!coverageWarning()}
                 showFilters={showFilters()}
                 resetFilters={search.resetFilters}
               />
@@ -267,8 +425,14 @@ export function SearchPanel(props: SearchPanelProps) {
           <Show when={search.results().length > 0}>
             <div class="px-4 py-2.5 border-t border-border/50 bg-bg-secondary/30 flex items-center justify-between">
               <span class="text-xs text-txt-secondary">
-                {search.results().length} result{search.results().length !== 1 ? "s" : ""} found
+                {selectedIndex() + 1} of {search.results().length} result{search.results().length !== 1 ? "s" : ""}
               </span>
+              <button class="btn-sm" disabled={selectedIndex() === 0} onClick={() => moveSelection(-1)}>Previous</button>
+              <button class="btn-sm" disabled={selectedIndex() >= search.results().length - 1} onClick={() => moveSelection(1)}>Next</button>
+              <Show when={checked().size}><button class="btn-sm" onClick={() => {
+                props.onBookmarkResults?.(search.results().filter(r => checked().has(r.id)), search.debouncedQuery());
+                setChecked(new Set<string>());
+              }}>Bookmark ({checked().size})</button></Show>
               <span class="text-xs text-txt-muted flex items-center gap-1.5">
                 <HiOutlineClock class="w-3.5 h-3.5" />
                 <Kbd keys={ModifierKeys.enter} muted /> to open

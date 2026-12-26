@@ -29,7 +29,8 @@ export const CompleteStep: Component<CompleteStepProps> = (props) => {
           <div class="col gap-3">
             <div class="p-3 rounded-lg bg-bg-secondary border border-border">
               <div class="text-sm text-txt-secondary mb-1">Merged project:</div>
-              <div class="text-sm font-medium text-txt truncate">{result().cffxPath}</div>
+              <div class="text-sm font-medium text-txt break-all select-text">{result().cffxPath}</div>
+              <p class="text-xs text-txt-muted">Open or reload this project to review the merged records. Close leaves the current workspace in place.</p>
             </div>
 
             <Show when={result().stats}>

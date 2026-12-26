@@ -715,6 +715,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".to_string(),
             modified_at: "2026-01-01T00:00:00Z".to_string(),
             tags: vec![],
+            context: None,
             priority: Some("normal".to_string()),
         }
     }

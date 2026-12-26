@@ -32,6 +32,32 @@ pub fn project_db_insert_report(
     with_project_db(window.label(), |db| db.insert_report(&report))
 }
 
+/// Open only existing report documents. Do not grant general opener access.
+#[tauri::command]
+pub fn open_report_document(window: tauri::Window, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let file = std::path::Path::new(&path)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let ext = file
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !file.is_file()
+        || !matches!(
+            ext.as_str(),
+            "pdf" | "docx" | "html" | "md" | "txt" | "json" | "csv"
+        )
+    {
+        return Err("Reveal this output in its folder to inspect it.".into());
+    }
+    window
+        .opener()
+        .open_path(file.to_string_lossy().to_string(), None::<String>)
+        .map_err(|e| e.to_string())
+}
+
 /// Get all reports.
 #[tauri::command]
 pub fn project_db_get_reports(window: tauri::Window) -> Result<Vec<DbReportRecord>, String> {

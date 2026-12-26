@@ -35,7 +35,7 @@ export const GettingStartedContent: Component = () => (
       </h4>
       <div class="text-txt-secondary text-sm ml-5 space-y-1">
         <p>
-          During project setup, specify your evidence directory. CORE-FFX will recursively scan for supported forensic containers (E01, AD1, L01, UFED, archives, raw images, and more).
+          During setup, check the folder paths and counts before creating the project. To add images later, choose Evidence → Add evidence and select each first segment. CORE-FFX will recursively scan for supported forensic containers (E01, AD1, L01, UFED, archives, raw images, and more).
         </p>
         <p class="text-xs text-txt-muted">
           You can also set a Processed Database path (for AXIOM/Cellebrite/Autopsy output) and a Case Documents path during setup.
@@ -66,7 +66,7 @@ export const GettingStartedContent: Component = () => (
           Generate reports and export evidence in forensically sound formats (E01, L01, 7z).
         </p>
         <p class="text-xs text-txt-muted">
-          Hash algorithms supported: MD5, SHA-1, SHA-256, SHA-512. E01 and L01 containers include embedded hashes that are verified automatically.
+          Choose Verify selected or Verify all. Confirm the algorithm and container count. A stored value alone does not establish a match.
         </p>
       </div>
     </div>
@@ -74,8 +74,8 @@ export const GettingStartedContent: Component = () => (
     <div class="p-3 bg-info/10 border border-info/20 rounded-lg text-sm">
       <p class="text-info font-medium mb-1">Quick Start Workflow</p>
       <p class="text-txt-secondary text-xs">
-        <strong>New case?</strong> <Kbd keys="Cmd+Shift+N" muted /> → Set paths → Scan → Hash all → Browse → Bookmark findings → Generate report.<br />
-        <strong>Returning to a case?</strong> <Kbd keys="Cmd+O" muted /> → All tabs, tree state, and analysis are restored.
+        <strong>New case?</strong> <Kbd keys="Cmd+Shift+N" muted /> → Review folders → Verify evidence → Search → Bookmark → Findings → Reports.<br />
+        <strong>Returning to a case?</strong> <Kbd keys="Cmd+O" muted /> → Resume your review or open Reports for earlier outputs.
       </p>
     </div>
 

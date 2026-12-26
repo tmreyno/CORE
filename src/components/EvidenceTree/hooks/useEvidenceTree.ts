@@ -11,7 +11,7 @@
  * a single unified API for the EvidenceTree component.
  */
 
-import { createSignal, createMemo, Accessor, onMount, createEffect, on } from "solid-js";
+import { createSignal, createMemo, Accessor, onCleanup, createEffect, on } from "solid-js";
 import { useAd1Tree } from "./useAd1Tree";
 import { useVfsTree } from "./useVfsTree";
 import { useArchiveTree } from "./useArchiveTree";
@@ -147,7 +147,10 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
   };
   
   // Toggle container expansion - dispatches to appropriate handler
-  const toggleContainer = async (file: DiscoveredFile): Promise<void> => {
+  let restoreGeneration = 0;
+  onCleanup(() => { restoreGeneration++; });
+  const toggleContainer = async (file: DiscoveredFile, restoring = false): Promise<void> => {
+    const generation = restoreGeneration;
     const path = file.path;
     
     // Guard against concurrent toggles on the same container
@@ -162,7 +165,7 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
       
       log.debug(' path:', path, 'currently expanded:', expanded.has(path), 'set size:', expanded.size);
       
-      if (expanded.has(path)) {
+      if (!restoring && expanded.has(path)) {
         expanded.delete(path);
         setExpandedContainers(new Set(expanded));
         log.debug(' COLLAPSED - new size:', expandedContainers().size);
@@ -187,8 +190,8 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
       setLoadingState(path, true);
       try {
         await lazy.loadLazySummary(path);
-        expanded.add(path);
-        setExpandedContainers(new Set(expanded));
+        if (generation !== restoreGeneration) return;
+        setExpandedContainers(prev => new Set(prev).add(path));
 
         const rootKey = `${path}::lazy::root`;
         if (!lazy.lazyChildrenCache().has(rootKey)) {
@@ -225,8 +228,8 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
       setLoadingState(path, true);
       try {
         await archive.loadArchiveMetadata(path);
-        expanded.add(path);
-        setExpandedContainers(new Set(expanded));
+        if (generation !== restoreGeneration) return;
+        setExpandedContainers(prev => new Set(prev).add(path));
 
         if (!archive.archiveTreeCache().has(path)) {
           await archive.loadArchiveTree(path);
@@ -268,8 +271,42 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
     setExpandedContainers(new Set(expanded));
     } finally {
       pendingToggles.delete(path);
+      if (generation === restoreGeneration && expandedContainers().has(path)) {
+        await loadExpandedChildren(file, generation);
+      }
     }
   };
+
+  async function loadExpandedChildren(file: DiscoveredFile, generation: number) {
+    const path = file.path;
+    const current = () => generation === restoreGeneration && expandedContainers().has(path);
+    // Recover AD1 offsets from the current parent listing. Never read a raw
+    // address taken directly from a saved project.
+    if (isAd1Container(file.container_type.toLowerCase())) {
+      const queue = [...(ad1.childrenCache().get(path + "::root") ?? [])];
+      const seen = new Set<number>();
+      for (const entry of queue) {
+        if (!current()) return;
+        const address = entry.item_addr;
+        if (!entry.is_dir || !address || seen.has(address) || !ad1.isDirExpanded(path, entry)) continue;
+        seen.add(address);
+        const children = await ad1.loadChildrenByAddr(path, address, entry.path);
+        for (const child of children) if (child.is_dir) queue.push(child);
+      }
+      return;
+    }
+    const mode = getContainerBrowserMode(file.container_type.toLowerCase());
+    if (mode !== "lazy" && mode !== "vfs") return;
+    const prefix = path + "::" + mode + "::";
+    const keys = mode === "vfs" ? vfs.expandedVfsPaths() : lazy.expandedLazyPaths();
+    for (const key of keys) {
+      if (!current()) return;
+      if (!key.startsWith(prefix)) continue;
+      const dir = key.slice(prefix.length);
+      if (mode === "vfs") await vfs.loadVfsChildren(path, dir);
+      else await lazy.loadLazyChildren(path, dir);
+    }
+  }
   
   // Expand all containers and their internal directories (parallel loading)
   const expandAllContainers = async (): Promise<void> => {
@@ -473,43 +510,42 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
     };
   };
   
-  /**
-   * Restore expansion state from project load.
-   * Note: This only restores UI state - cached data must be reloaded separately.
-   */
-  const restoreExpansionState = (state: TreeExpansionState): void => {
-    log.debug(' Restoring tree expansion state:', {
-      containers: state.containers.length,
-      vfs: state.vfs.length,
-      archive: state.archive.length,
-      lazy: state.lazy.length,
-      ad1: state.ad1.length,
-      selectedKey: state.selectedKey,
-    });
-    
-    // Restore container-level expansion
-    setExpandedContainers(new Set(state.containers));
-    
-    // Restore sub-tree expansions
+  let emitted: TreeExpansionState | undefined;
+  let lastState = "";
+  const restoreExpansionState = (state: TreeExpansionState) => {
+    const generation = ++restoreGeneration;
+    const wanted = new Set(state.containers);
+    const files = props.discoveredFiles().filter(file => wanted.has(file.path));
+    setExpandedContainers(new Set(files.map(file => file.path)));
     vfs.restoreExpandedPaths(state.vfs);
     archive.restoreExpandedPaths(state.archive);
     lazy.restoreExpandedPaths(state.lazy);
     ad1.restoreExpandedDirs(state.ad1);
-    
-    // Restore selection
-    if (state.selectedKey) {
-      setSelectedEntryKey(state.selectedKey);
+    setSelectedEntryKey(state.selectedKey ?? null);
+    lastState = JSON.stringify(getExpansionState());
+
+    let index = 0;
+    async function worker() {
+      while (generation === restoreGeneration && index < files.length) {
+        const file = files[index++];
+        if (!expandedContainers().has(file.path)) continue;
+        try { await toggleContainer(file,true); }
+        catch (error) { log.warn("Could not restore expanded container", file.path, error); }
+      }
     }
+    for (let i=0; i<Math.min(2,files.length); i++) void worker();
   };
-  
-  // Initialize from props.initialExpansionState if provided
-  onMount(() => {
-    if (props.initialExpansionState) {
-      log.debug(' Restoring initial expansion state');
-      restoreExpansionState(props.initialExpansionState);
+
+  // Project loading can finish after this component mounts. Ignore our own
+  // state notifications so expanding a folder never remounts the whole tree.
+  createEffect(on(() => props.initialExpansionState, (state, previous) => {
+    if (state && state !== emitted) restoreExpansionState(state);
+    if (!state && previous) {
+      emitted = undefined;
+      restoreExpansionState({containers:[],vfs:[],archive:[],lazy:[],ad1:[],selectedKey:null});
     }
-  });
-  
+  }));
+
   // Auto-expand containers when new files are discovered (if preference enabled)
   // Track which containers we've auto-expanded to avoid repeated expansion
   const autoExpandedContainers = new Set<string>();
@@ -547,12 +583,13 @@ export function useEvidenceTree(props: UseEvidenceTreeProps): UseEvidenceTreeRet
       ad1: ad1.expandedDirs(),
       selectedKey: selectedEntryKey(),
     }),
-    (_current, prev) => {
-      // Skip the first run (initialization) and if no callback provided
-      if (!props.onExpansionStateChange || prev === undefined) return;
-      
-      // Emit the new state
+    () => {
+      if (!props.onExpansionStateChange) return;
       const state = getExpansionState();
+      const serialized = JSON.stringify(state);
+      if (serialized === lastState) return;
+      lastState = serialized;
+      emitted = state;
       props.onExpansionStateChange(state);
     },
     { defer: true } // Don't run on first render

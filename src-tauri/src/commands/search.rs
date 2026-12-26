@@ -23,10 +23,19 @@ use crate::search::indexer::{IndexPhase, IndexProgress, IndexingState};
 use crate::search::query::{SearchOptions, SearchResults};
 use crate::search::IndexStats;
 
-fn window_index_state(window: tauri::Window) -> IndexingState {
+fn window_index_state(window: tauri::Window, idx: &search::SearchIndex) -> IndexingState {
+    let closed = idx.closed.clone();
     IndexingState::with_progress(move |progress| {
-        let _ = window.emit("search-index-progress", progress);
+        if !closed.load(Ordering::Acquire) {
+            let _ = window.emit_to(window.label(), "search-index-progress", progress);
+        }
     })
+}
+
+#[tauri::command]
+pub fn search_control_index(window: tauri::Window, action: String) -> Result<(), String> {
+    let index = search::get_search_index(window.label()).ok_or("No open project index")?;
+    index.control_job(&action)
 }
 
 // =============================================================================
@@ -67,7 +76,9 @@ pub async fn search_open_index(
 #[tauri::command]
 pub async fn search_close_index(window: tauri::Window) -> Result<(), String> {
     let label = window.label().to_string();
-    search::remove_search_index(&label);
+    tauri::async_runtime::spawn_blocking(move || search::remove_search_index(&label))
+        .await
+        .map_err(|err| format!("Closing search index failed: {err}"))?;
     Ok(())
 }
 
@@ -125,10 +136,14 @@ pub async fn search_index_container(
     let container = containerPath.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let state = window_index_state(window_clone.clone());
+        let state = idx.begin_job(window_index_state(window_clone.clone(), &idx))?;
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
+        }
 
         // Emit initial progress
-        let _ = window_clone.emit(
+        let _ = window_clone.emit_to(
+            window_clone.label(),
             "search-index-progress",
             state.progress(&container, IndexPhase::Scanning, ""),
         );
@@ -137,19 +152,22 @@ pub async fn search_index_container(
         idx.delete_container(&container)?;
         idx.commit()?;
 
-        let result = search::indexer::index_container(&idx, &container, indexContent, &state);
+        let mut issues = Vec::new();
+        let result =
+            search::indexer::index_with_issues(&idx, &container, indexContent, &state, &mut issues);
 
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
+        }
         // Emit done
-        let _ = window_clone.emit(
+        let _ = window_clone.emit_to(
+            window_clone.label(),
             "search-index-progress",
             state.progress(&container, IndexPhase::Done, ""),
         );
 
-        let errors = state.content_errors.load(Ordering::Relaxed);
-        if result.is_ok() && errors > 0 {
-            return Err(format!(
-                "Partial index. Could not read content for {errors} entries."
-            ));
+        if result.is_ok() && !issues.is_empty() {
+            return Err(format!("Partial index. {}", issues.join(" · ")));
         }
         result
     })
@@ -173,7 +191,10 @@ pub async fn search_index_all(
     let window_clone = window.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let state = window_index_state(window_clone.clone());
+        let state = idx.begin_job(window_index_state(window_clone.clone(), &idx))?;
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
+        }
         let stamp = search::inventory::inventory(&containerPaths, indexContent);
         if stamp
             .as_deref()
@@ -185,8 +206,12 @@ pub async fn search_index_all(
         // the prior set so those hits cannot survive a rescan.
         let result = search::indexer::rebuild_index(&idx, &containerPaths, indexContent, &state);
 
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
+        }
         // Emit done
-        let _ = window_clone.emit(
+        let _ = window_clone.emit_to(
+            window_clone.label(),
             "search-index-progress",
             IndexProgress {
                 container_path: String::new(),
@@ -218,9 +243,13 @@ pub async fn search_rebuild_index(
     let window_clone = window.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let state = window_index_state(window_clone.clone());
+        let state = idx.begin_job(window_index_state(window_clone.clone(), &idx))?;
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
+        }
 
-        let _ = window_clone.emit(
+        let _ = window_clone.emit_to(
+            window_clone.label(),
             "search-index-progress",
             IndexProgress {
                 container_path: String::new(),
@@ -234,8 +263,12 @@ pub async fn search_rebuild_index(
         );
 
         let result = search::indexer::rebuild_index(&idx, &containerPaths, indexContent, &state);
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
+        }
 
-        let _ = window_clone.emit(
+        let _ = window_clone.emit_to(
+            window_clone.label(),
             "search-index-progress",
             IndexProgress {
                 container_path: String::new(),

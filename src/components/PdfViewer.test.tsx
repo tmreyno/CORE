@@ -299,3 +299,24 @@ describe("PdfViewer", () => {
     });
   });
 });
+
+import { ViewerContext, ViewerMemory, documentKey } from "./investigation/viewerMemory";
+it("opens the saved PDF page on a mounted canvas and serializes rapid navigation",async()=>{
+ const memory=new ViewerMemory(vi.fn());
+ memory.put(documentKey("/test.pdf"),{page:2,zoom:1.5});
+ const doc=createMockPdfDoc(6);
+ mockLoadPdfDocument.mockResolvedValue(doc);
+ let release!:()=>void;
+ mockRenderPdfPage.mockReset().mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve;})).mockResolvedValue(undefined);
+ const {container,dispose}=renderComponent(()=><ViewerContext.Provider value={memory}><PdfViewer path="/test.pdf"/></ViewerContext.Provider>);
+ try{
+  await vi.waitFor(()=>expect(mockRenderPdfPage).toHaveBeenCalledOnce());
+  expect(doc.getPage).toHaveBeenCalledWith(2);
+  expect(mockRenderPdfPage.mock.calls[0][1]).toBe(container.querySelector("canvas"));
+  expect(mockRenderPdfPage.mock.calls[0][3]).toBe(1.5);
+  const next=container.querySelector<HTMLButtonElement>('button[title^="Next page"]')!;
+  next.click();next.click();release();
+  await vi.waitFor(()=>expect(doc.getPage).toHaveBeenCalledWith(4));
+  expect(memory.get(documentKey("/test.pdf"))?.page).toBe(4);
+ }finally{dispose();}
+});

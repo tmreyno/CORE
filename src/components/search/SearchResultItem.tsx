@@ -7,7 +7,7 @@
 import { Component, Show } from "solid-js";
 import { HiOutlineFolder, HiOutlineDocument, HiOutlineBookmark, HiOutlineDocumentText, HiOutlineClock } from "../icons";
 import { formatBytes } from "../../utils";
-import { getBasename } from "../../utils/pathUtils";
+
 import type { SearchResult } from "./types";
 
 interface SearchResultItemProps {
@@ -84,8 +84,8 @@ export const SearchResultItem: Component<SearchResultItemProps> = (props) => {
             <span class="px-1 py-0.5 bg-accent/20 rounded text-2xs uppercase">
               {props.result.containerType || "container"}
             </span>
-            <span class="truncate">
-              {getBasename(props.result.containerPath || "")}
+            <span class="truncate" title={props.result.containerPath}>
+              {props.result.containerPath}
             </span>
             <span class="text-txt-muted">→</span>
             <span class="truncate text-txt-secondary">{props.result.path}</span>

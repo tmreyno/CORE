@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { buildForensicReport } from "../reportBuilder";
-import { groupEvidenceFiles } from "../evidenceUtils";
+import { groupEvidenceFiles, reportErrors } from "../evidenceUtils";
 import type { ReportBuilderParams } from "../reportBuilder";
 import type { TimelineEvent } from "../../../types";
 import type { ProjectDbReportEvidence } from "../../../../../report/api";
@@ -56,6 +56,26 @@ function makeMinimalParams(
 }
 
 describe("buildForensicReport", () => {
+  it("excludes saved digests until the evidence has been rechecked", () => {
+    const file = { path: "/case/image.ad1", filename: "image.ad1", container_type: "AD1", size: 1024 };
+    const hashes = new Map([[file.path, {
+      algorithm: "MD5", hash: "c".repeat(32), verified: null as boolean | null, fromProjectCache: true,
+    }]]);
+    const params = makeMinimalParams({
+      groupedEvidence: () => groupEvidenceFiles([file]),
+      selectedEvidence: () => new Set([file.path]),
+      fileHashMap: hashes,
+    });
+    const reopened = buildForensicReport(params);
+    expect(reopened.hash_records).toEqual([]);
+    expect(reopened.evidence_items[0].acquisition_hashes).toEqual([]);
+    expect(reopened.evidence_items[0].notes).toContain("Saved hash excluded");
+    hashes.set(file.path, { algorithm: "MD5", hash: "d".repeat(32), verified: true, fromProjectCache: false });
+    expect(buildForensicReport(params).hash_records).toEqual([
+      expect.objectContaining({ value: "d".repeat(32), verified: true }),
+    ]);
+  });
+
   it("retains FTK omissions and drops a cached match after a segment disappears", () => {
     const file = {
       path: "/case/volume.ad1", filename: "volume.ad1", size: 1024,
@@ -84,6 +104,7 @@ describe("buildForensicReport", () => {
     missing.push(".ad10");
     const incomplete = buildForensicReport(params);
     expect(incomplete.hash_records).toEqual([]);
+    expect(incomplete.evidence_items[0].capacity).toBeUndefined();
     expect(incomplete.evidence_items[0].notes).toContain("Missing segments: .ad10");
     missing.pop();
     params.fileStatusMap = new Map([[file.path, { status: "error", error: "Damaged block" }]]);
@@ -102,7 +123,10 @@ describe("buildForensicReport", () => {
     const report = buildForensicReport(makeMinimalParams({
       groupedEvidence: () => groupEvidenceFiles([disk, logical]),
       selectedEvidence: () => new Set([disk.path, logical.path]),
-      fileStatusMap: new Map([[disk.path, { status: "error", error: "Missing segment 3" }]]),
+      fileStatusMap: new Map([
+        [disk.path, { status: "error", error: "Missing segment 3" }],
+        [logical.path, { status: "error", error: "Hash mismatch" }],
+      ]),
       fileHashMap: new Map([[logical.path, {
         algorithm: "MD5", hash: "b".repeat(32), verified: false, computedAt: "2026-01-01T00:00:00Z",
       }]]),
@@ -110,14 +134,45 @@ describe("buildForensicReport", () => {
     expect(report.evidence_items).toHaveLength(2);
     expect(report.evidence_items).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        description: disk.filename, capacity: "840000000",
+        description: disk.filename, capacity: undefined,
         notes: "4 segments. Evidence warning — Missing segment 3",
       }),
-      expect.objectContaining({ description: logical.filename, notes: "5 segments" }),
+      expect.objectContaining({ description: logical.filename, notes: "5 segments. Evidence warning — Hash mismatch" }),
     ]));
     expect(report.hash_records).toEqual([
       expect.objectContaining({ item_reference: logical.filename, verified: false }),
     ]);
+  });
+
+  it("keeps EWF storage bytes out of capacity and carries metadata errors through a retry", () => {
+    const file = { path: "/case/pc.E01", filename: "pc.E01", container_type: "EnCase (E01)",
+      size: 5677756470, segment_count: 3, total_segment_size: 5677756470 };
+    const error = "Incomplete EWF image: missing segment 2 after segment 1";
+    const rows = new Map([[file.path, { status: "error", error }]]);
+    const verification = new Map<string, { status: string; error: string }>();
+    const params = makeMinimalParams({
+      groupedEvidence: () => groupEvidenceFiles([file]),
+      selectedEvidence: () => new Set([file.path]),
+      fileStatusMap: reportErrors(verification, rows),
+      fileHashMap: new Map([[file.path, { algorithm: "MD5", hash: "c".repeat(32), verified: true }]]),
+    });
+    const partial = buildForensicReport(params);
+    expect(partial.evidence_items[0].capacity).toBeUndefined();
+    expect(partial.evidence_items[0].notes).toContain(error);
+    expect(partial.hash_records).toEqual([]);
+    rows.set(file.path, { status: "loaded", error: "" });
+    verification.set(file.path, { status: "error", error: "Read failed" });
+    expect(reportErrors(verification, rows).get(file.path)?.error).toBe("Read failed");
+    verification.clear();
+    params.fileStatusMap = reportErrors(verification, rows);
+    params.fileInfoMap.set(file.path, { container: file.path, e01: {
+      format_version: "EWF1", segment_count: 4, sector_count: 41943040, bytes_per_sector: 512,
+      total_size: 21474836480, chunk_count: 655360, sectors_per_chunk: 64, compression: "Good (Fast)",
+    } });
+    const restored = buildForensicReport(params);
+    expect(restored.evidence_items[0].capacity).toBe("21474836480");
+    expect(restored.evidence_items[0].notes).toContain("4 segments");
+    expect(restored.hash_records[0].verified).toBe(true);
   });
 
   it("reports only selected hashes and preserves unknown verification", () => {

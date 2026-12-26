@@ -106,7 +106,7 @@ export function useAppLifecycle(deps: UseAppLifecycleDeps) {
       log.debug("Close confirmation: onSave triggered");
       const options = getSaveOptions();
       if (options) {
-        const result = await projectManager.saveProject(options);
+        const result = await projectManager.saveProject(options, projectManager.projectPath() ?? undefined);
         return result.success;
       }
       return false;

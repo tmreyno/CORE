@@ -1,3 +1,4 @@
+import { availableSelection, readWorkspace } from "./reviewWorkspace";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -58,7 +59,7 @@ export interface HandleLoadProjectParams {
   setRightCollapsed: (collapsed: boolean) => void;
   setLeftPanelTab: Setter<LeftPanelTab>;
   setCurrentViewMode: Setter<TabViewMode>;
-  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document">;
+  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document" | "preview">;
   setCaseDocumentsPath: Setter<string | null>;
   setTreeExpansionState: Setter<TreeExpansionState | null>;
   setSelectedContainerEntry: Setter<SelectedEntry | null>;
@@ -502,7 +503,10 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
     // STEP 2: Restore evidence cache (discovered files, container info, hashes)
     // ===========================================================================
     const cache = project.evidence_cache;
-    if (cache && cache.valid && cache.discovered_files.length > 0) {
+    if (cache?.valid && !cache.discovered_files.length && project.locations?.evidence_file_count === 0) {
+      // An explicitly empty saved selection must not become an implicit directory import.
+      log.debug("Restoring project without evidence");
+    } else if (cache && cache.valid && cache.discovered_files.length > 0) {
       log.debug("Using cached evidence state");
 
       fileManager.restoreDiscoveredFiles(
@@ -594,6 +598,13 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
     // ===========================================================================
     // STEP 4: Restore filter state (type filter for evidence tree)
     // ===========================================================================
+    // Legacy selected_paths described open tabs. Never turn those into checked evidence.
+    if (readWorkspace(project.ui_state)) {
+      const files = fileManager.discoveredFiles();
+      fileManager.setSelectedFiles(availableSelection(project.file_selection?.selected_paths, files));
+      const active = files.find(file => file.path === project.file_selection?.active_path);
+      if (active) fileManager.setActiveFile(active);
+    }
     if (project.filter_state?.type_filter) {
       fileManager.setTypeFilter(project.filter_state.type_filter);
       log.debug(

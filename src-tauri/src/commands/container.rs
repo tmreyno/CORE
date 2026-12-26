@@ -346,18 +346,6 @@ pub async fn container_extract_entry_to_temp(
             .and_then(|n| n.to_str())
             .unwrap_or("preview");
 
-        // Add unique prefix to avoid collisions
-        let unique_name = format!(
-            "{}_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0),
-            entry_filename
-        );
-
-        let output_path = temp_dir.join(&unique_name);
-
         let container_type =
             infer_preview_container_type(&containerPath, isVfsEntry, isArchiveEntry)?;
         let source = HashSourceInput {
@@ -366,18 +354,30 @@ pub async fn container_extract_entry_to_temp(
             entry_path: Some(entryPath.clone()),
             nested_archive_path: None,
             container_type: Some(container_type),
-            size: (entrySize > 0).then_some(entrySize),
+            size: (!isVfsEntry && entrySize > 0).then_some(entrySize),
             data_addr: dataAddr,
             item_addr: None,
         };
         let byte_source = open_hash_source(&source)?;
 
-        // Write to temp file
-        let mut file = std::fs::File::create(&output_path)
-            .map_err(|e| format!("Failed to create temp file: {}", e))?;
+        // Keep a private, randomly named file only after a complete extraction.
+        // Avoid treating caller-provided size hints as evidence of a successful copy.
+        let mut file = tempfile::Builder::new()
+            .prefix("core-preview-")
+            .suffix(&format!("_{entry_filename}"))
+            .tempfile_in(&temp_dir)
+            .map_err(|e| format!("Failed to create temp file: {e}"))?;
         let copied = copy_container_preview_source_to_writer(byte_source.as_ref(), &mut file)?;
+        if isVfsEntry && entrySize != 0 && copied != entrySize {
+            return Err(format!(
+                "VFS preview size mismatch: expected {entrySize}, copied {copied}"
+            ));
+        }
         file.flush()
-            .map_err(|e| format!("Failed to flush temp file: {}", e))?;
+            .map_err(|e| format!("Failed to flush temp file: {e}"))?;
+        let (_, output_path) = file
+            .keep()
+            .map_err(|e| format!("Failed to keep preview: {e}"))?;
 
         debug!("Extracted {} bytes to: {:?}", copied, output_path);
 

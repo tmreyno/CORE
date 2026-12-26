@@ -86,6 +86,7 @@ mod project_tests {
             created_at: chrono::Utc::now().to_rfc3339(),
             modified_at: chrono::Utc::now().to_rfc3339(),
             tags: vec!["important".to_string()],
+            context: None,
             priority: None,
         });
         project.tags.push(ProjectTag {

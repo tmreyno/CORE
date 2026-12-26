@@ -389,6 +389,8 @@ pub struct ProjectBookmark {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectNote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<HashMap<String, serde_json::Value>>,
     pub id: String,
     pub target_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -552,11 +554,15 @@ pub struct TreeExpansionState {
     pub ad1: Vec<String>,
     /// Currently selected entry key
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "selectedKey", alias = "selected_key")]
     pub selected_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectUIState {
+    /// Optional, versioned display state. The UI validates the version on load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_workspace: Option<serde_json::Value>,
     #[serde(default = "default_panel_width")]
     pub left_panel_width: u32,
     #[serde(default = "default_panel_width")]
@@ -615,6 +621,7 @@ impl Default for ProjectUIState {
             preferences: None,
             tree_expansion_state: None,
             selected_entry: None,
+            review_workspace: None,
             entry_content_view_mode: None,
             case_documents_path: None,
         }

@@ -21,13 +21,14 @@ pub mod query;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use tantivy::directory::MmapDirectory;
 use tantivy::schema::*;
 use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
-use tracing::{info, warn};
+use tracing::info;
 
 // =============================================================================
 // Global Search Index Registry (per-window, keyed by window label)
@@ -53,14 +54,18 @@ pub fn set_search_index(window_label: &str, index: Arc<SearchIndex>) {
 
 /// Remove and close the search index for a window.
 pub fn remove_search_index(window_label: &str) {
-    if let Ok(mut map) = SEARCH_INDEXES.lock() {
-        if let Some(idx) = map.remove(window_label) {
-            // Commit any pending writes before dropping
-            if let Err(e) = idx.commit() {
-                warn!("Failed to commit search index on close: {}", e);
-            }
-            info!("Search index closed for window '{}'", window_label);
-        }
+    let removed = SEARCH_INDEXES
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(window_label));
+    if let Some(idx) = removed {
+        // Each completed container is already committed. An empty commit here
+        // erases the reusable inventory, and a partial one can expose stale hits.
+        idx.closed.store(true, Ordering::Release);
+        let _ = idx.control_job("cancel");
+        let writer = idx.writer.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(writer);
+        info!("Search index closed for window '{}'", window_label);
     }
 }
 
@@ -165,12 +170,42 @@ pub struct SearchIndex {
     pub index: Index,
     pub fields: SearchFields,
     pub schema: Schema,
+    pub(crate) closed: Arc<AtomicBool>,
+    job: Mutex<std::sync::Weak<indexer::IndexingState>>,
     writer: Mutex<Option<IndexWriter>>,
     reader: IndexReader,
     index_path: PathBuf,
 }
 
 impl SearchIndex {
+    // Each index owns at most one writer job. A weak handle expires on
+    // every return path, including an inventory cache hit or a read error.
+    pub(crate) fn begin_job(
+        &self,
+        state: indexer::IndexingState,
+    ) -> Result<Arc<indexer::IndexingState>, String> {
+        let mut slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return Err("Project closed".into());
+        }
+        if slot.upgrade().is_some() {
+            return Err("Indexing already in progress".into());
+        }
+        let state = Arc::new(state);
+        *slot = Arc::downgrade(&state);
+        Ok(state)
+    }
+
+    pub(crate) fn control_job(&self, action: &str) -> Result<(), String> {
+        let state = self
+            .job
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade()
+            .ok_or("No active indexing job")?;
+        state.control(action)
+    }
+
     /// Open or create a search index at the given directory path.
     ///
     /// The `index_dir` is typically `<project>.ffxdb-index/`.
@@ -208,6 +243,8 @@ impl SearchIndex {
             index,
             fields,
             schema,
+            closed: Arc::new(AtomicBool::new(false)),
+            job: Default::default(),
             writer: Mutex::new(Some(writer)),
             reader,
             index_path: index_dir.to_path_buf(),
@@ -1147,6 +1184,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: "vacation".to_string(),
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1203,6 +1241,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: "warehouse midnight".to_string(),
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1260,6 +1299,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: "report".to_string(),
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec!["pdf".to_string()],
             categories: vec![],
@@ -1316,6 +1356,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: String::new(), // All docs
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec![],
             categories: vec!["email".to_string()],
@@ -1386,6 +1427,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: String::new(),
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1433,6 +1475,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: String::new(),
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1473,6 +1516,7 @@ mod tests {
         let opts = query::SearchOptions {
             query: String::new(),
             limit: 10,
+            cursor: None,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1546,6 +1590,45 @@ mod tests {
 
         remove_search_index(label);
         assert!(get_search_index(label).is_none());
+    }
+
+    #[test]
+    fn close_preserves_completed_inventory_and_releases_writer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let idx = Arc::new(SearchIndex::open_or_create(tmp.path()).unwrap());
+        idx.commit_with_inventory(Some("completed")).unwrap();
+        let label = "closing-index";
+        set_search_index(label, idx.clone());
+        remove_search_index(label);
+        assert!(idx.closed.load(Ordering::Acquire));
+        assert!(idx.matches_inventory("completed"));
+        // A worker can still hold an Arc when the same case is opened again.
+        let reopened = SearchIndex::open_or_create(tmp.path()).unwrap();
+        assert!(reopened.matches_inventory("completed"));
+    }
+
+    #[test]
+    fn controls_are_scoped_to_a_single_job_and_close_wakes_paused_workers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let idx = Arc::new(SearchIndex::open_or_create(tmp.path()).unwrap());
+        let job = idx.begin_job(indexer::IndexingState::new()).unwrap();
+        assert!(idx.begin_job(indexer::IndexingState::new()).is_err());
+        idx.control_job("pause").unwrap();
+        let worker = std::thread::spawn(move || job.is_cancelled());
+        idx.control_job("resume").unwrap();
+        assert!(!worker.join().unwrap());
+        assert!(idx.control_job("cancel").is_err());
+        let next = idx.begin_job(indexer::IndexingState::new()).unwrap();
+        idx.control_job("cancel").unwrap();
+        assert!(next.is_cancelled());
+        drop(next);
+        let last = idx.begin_job(indexer::IndexingState::new()).unwrap();
+        assert!(!last.is_cancelled());
+        idx.control_job("pause").unwrap();
+        set_search_index("paused-job", idx.clone());
+        remove_search_index("paused-job");
+        assert!(last.is_cancelled());
+        assert!(idx.begin_job(indexer::IndexingState::new()).is_err());
     }
 
     #[test]

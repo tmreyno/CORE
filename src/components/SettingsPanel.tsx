@@ -162,6 +162,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
     { id: "shortcuts", label: "Shortcuts" },
   ];
 
+  const [filter, setFilter] = createSignal("");
+  const groups = [
+    { name: "General", tabs: ["behavior"], terms: "startup confirmation autosave" },
+    { name: "Workspace", tabs: ["workspace","appearance","activity"], terms: "theme mode panels layout display colors font" },
+    { name: "Investigation", tabs: ["defaults"], terms: "hash evidence algorithm verification search processing" },
+    { name: "Reporting", tabs: ["reports","users"], terms: "examiner template export profile" },
+    { name: "Storage & security", tabs: ["paths","security"], terms: "backup recovery folders directories" },
+    { name: "Advanced", tabs: ["performance","shortcuts"], terms: "keyboard diagnostics memory cache" },
+  ];
   const tabs = isFullEdition()
     ? allTabs
     : allTabs.filter(t => !FULL_ONLY_TABS.has(t.id));
@@ -194,8 +203,17 @@ export function SettingsPanel(props: SettingsPanelProps) {
           {/* Tabs + Content */}
           <div class="flex flex-1 overflow-hidden">
             {/* Tab sidebar */}
-            <div class="w-44 shrink-0 border-r border-border bg-bg-panel p-2 flex flex-col gap-0.5">
-              <For each={tabs}>
+            <div class="w-48 shrink-0 border-r border-border bg-bg-panel p-2 flex flex-col gap-0.5 overflow-y-auto">
+              <input type="search" class="input w-full text-xs" placeholder="Search settings" aria-label="Search settings" value={filter()} onInput={e => setFilter(e.currentTarget.value)} />
+              <Show when={isFullEdition() && props.preferences.workspaceMode !== "full"}>
+                <button class="text-xs text-accent py-1" onClick={() => props.onUpdatePreference("workspaceMode", "full")}>Return to Full Suite</button>
+              </Show>
+              <For each={groups}>{group => {
+                const matches = () => tabs.filter(tab => group.tabs.includes(tab.id) &&
+                  [tab.label,group.name,group.terms].join(" ").toLowerCase().includes(filter().trim().toLowerCase()));
+                return <Show when={matches().length}>
+                <h3 class="text-2xs uppercase text-txt-muted mt-2 px-2">{group.name}</h3>
+              <For each={matches()}>
                 {(tab) => (
                   <button
                     class={`flex items-center gap-2 px-2.5 py-1.5 rounded text-xs transition-colors cursor-pointer ${
@@ -211,6 +229,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 )}
               </For>
 
+                </Show>;
+              }}</For>
               {/* Reset button at bottom */}
               <div class={`mt-auto pt-1.5 border-t border-border/50`}>
                 <button

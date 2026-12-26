@@ -6,7 +6,7 @@
 
 import { lazy, Show, Suspense, type Component, type Accessor, type Setter } from "solid-js";
 import { CommandPalette, KeyboardShortcutsModal, DEFAULT_SHORTCUT_GROUPS, ContextMenu, WelcomeModal, TourOverlay, DEFAULT_TOUR_STEPS, ProjectSetupWizard, SearchPanel, type RecentProjectInfo } from "../index";
-import type { CommandAction, ContextMenuItem, SearchFilter, SearchResult, ProjectLocations } from "../index";
+import type { CommandAction, ContextMenuItem, SearchPanelProps, SearchResult, ProjectLocations } from "../index";
 import { CompactErrorBoundary } from "../ErrorBoundary";
 import { isFullEdition } from "../../utils/edition";
 
@@ -61,7 +61,9 @@ export interface AppModalsProps {
   showSearchPanel: Accessor<boolean>;
   searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;
   setShowSearchPanel: Setter<boolean>;
-  onSearch: (query: string, filters: SearchFilter) => Promise<SearchResult[]>;
+  onSearch: SearchPanelProps["onSearch"];
+  sources?: string[];
+  onBookmarkResults?: (results: SearchResult[], query: string) => void;
   onSelectSearchResult: (result: SearchResult) => void;
   /** Pre-filled search query (e.g., from text selection in viewers) */
   searchInitialQuery?: Accessor<string | undefined>;
@@ -92,6 +94,12 @@ export interface AppModalsProps {
   tour: TourState;
   
   // Project Setup Wizard
+  projectKey?: string;
+  resumeSearch?: import("../../hooks/project/reviewWorkspace").SearchResume;
+  registerSearch?: (get: () => import("../../hooks/project/reviewWorkspace").SearchResume) => void;
+  onSearchChange?: () => void;
+  onCancelSetup?: () => void;
+  pendingPaths?: string[];
   showProjectWizard: Accessor<boolean>;
   setShowProjectWizard: Setter<boolean>;
   pendingProjectRoot: Accessor<string | null>;
@@ -147,7 +155,14 @@ export const AppModals: Component<AppModalsProps> = (props) => {
       
       {/* Search Panel (full edition only) */}
       <Show when={isFullEdition()}>
+        <Show keyed when={props.projectKey || "no-project"}>
         <SearchPanel
+          sources={props.sources}
+          projectKey={props.projectKey}
+          resumeSearch={props.resumeSearch}
+          registerSearch={props.registerSearch}
+          onSearchChange={props.onSearchChange}
+          onBookmarkResults={props.onBookmarkResults}
           searchIndex={props.searchIndex}
           isOpen={props.showSearchPanel()}
           onClose={() => props.setShowSearchPanel(false)}
@@ -157,6 +172,7 @@ export const AppModals: Component<AppModalsProps> = (props) => {
           initialQuery={props.searchInitialQuery?.()}
           onInitialQueryConsumed={props.onSearchInitialQueryConsumed}
         />
+        </Show>
       </Show>
       
       {/* Deduplication Panel (full edition only) */}
@@ -220,8 +236,10 @@ export const AppModals: Component<AppModalsProps> = (props) => {
       {/* Project Setup Wizard */}
       <ProjectSetupWizard
         projectRoot={props.pendingProjectRoot() || ''}
+        pendingPaths={props.pendingPaths}
         isOpen={props.showProjectWizard()}
         onClose={() => {
+          props.onCancelSetup?.();
           props.setShowProjectWizard(false);
           props.setPendingProjectRoot(null);
         }}

@@ -1,3 +1,4 @@
+import { getSourceKey } from "../../hooks";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -44,8 +45,22 @@ export function TextViewer(props: TextViewerProps) {
       <Show when={!tv.loading() && tv.content()}>
         <TextContent
           tv={tv}
-          contentRef={(el) => (contentRef = el)}
-          onScroll={() => contentRef && tv.handleScroll(contentRef)}
+          contentRef={(el) => {
+            contentRef = el;
+            const saved = props.textPositions?.get(getSourceKey(props.file, props.entry) ?? "");
+            if (saved) requestAnimationFrame(() => {
+              if (!el.isConnected || el !== contentRef) return;
+              el.scrollTop = saved.top;
+              el.scrollLeft = saved.left;
+            });
+          }}
+          onScroll={() => {
+            if (!contentRef?.isConnected || tv.loading()) return;
+            props.textPositions?.set(getSourceKey(props.file,props.entry) ?? "", {
+              top: contentRef.scrollTop, left: contentRef.scrollLeft, bytes: tv.loadedBytes()
+            });
+            tv.handleScroll(contentRef);
+          }}
         />
       </Show>
 

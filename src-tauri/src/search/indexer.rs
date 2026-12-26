@@ -63,7 +63,10 @@ pub struct IndexingState {
     pub files_total: AtomicU64,
     pub content_extracted: AtomicU64,
     pub content_errors: AtomicU64,
-    pub cancel: AtomicBool,
+    unreadable_paths: std::sync::Mutex<Vec<String>>,
+    pub cancel: std::sync::Arc<AtomicBool>,
+    paused: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
     emit: Option<Box<dyn Fn(IndexProgress) + Send + Sync>>,
 }
 
@@ -74,7 +77,10 @@ impl Default for IndexingState {
             files_total: AtomicU64::new(0),
             content_extracted: AtomicU64::new(0),
             content_errors: AtomicU64::new(0),
-            cancel: AtomicBool::new(false),
+            unreadable_paths: Default::default(),
+            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            paused: Default::default(),
+            wake: Default::default(),
             emit: None,
         }
     }
@@ -92,6 +98,47 @@ impl IndexingState {
         }
     }
 
+    fn record_read_error(&self, path: &str) {
+        self.content_errors.fetch_add(1, Ordering::Relaxed);
+        let mut examples = self
+            .unreadable_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if examples.len() < 3 {
+            // Keep the filename visible even for deeply nested evidence.
+            let start = path.char_indices().rev().nth(159).map_or(0, |(i, _)| i);
+            let tail: String = path[start..]
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            examples.push(if start == 0 {
+                tail
+            } else {
+                format!("…{tail}")
+            });
+        }
+    }
+
+    fn take_read_warning(&self, count: u64) -> String {
+        let examples = std::mem::take(
+            &mut *self
+                .unreadable_paths
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        let noun = if count == 1 { "entry" } else { "entries" };
+        let more = count.saturating_sub(examples.len() as u64);
+        let suffix = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        format!(
+            "could not read content for {count} {noun} ({}){suffix}",
+            examples.join(", ")
+        )
+    }
+
     fn scan_progress(&self, path: &str, discovered: usize) {
         if let Some(emit) = &self.emit {
             let mut progress = self.progress(path, IndexPhase::Scanning, "");
@@ -104,8 +151,32 @@ impl IndexingState {
         }
     }
 
+    pub(crate) fn control(&self, action: &str) -> Result<(), String> {
+        let mut paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        if self.cancel.load(Ordering::Acquire) {
+            return Err("Indexing has stopped".into());
+        }
+        match action {
+            "pause" => *paused = true,
+            "resume" => *paused = false,
+            "cancel" => {
+                self.cancel.store(true, Ordering::Release);
+                *paused = false;
+            }
+            _ => return Err("Unknown indexing action".into()),
+        }
+        self.wake.notify_all();
+        Ok(())
+    }
+
+    // Only the background worker waits here, between entries and outside
+    // the writer lock. The command thread can always resume or cancel it.
     pub fn is_cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        let mut paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        while *paused && !self.cancel.load(Ordering::Acquire) {
+            paused = self.wake.wait(paused).unwrap_or_else(|e| e.into_inner());
+        }
+        self.cancel.load(Ordering::Acquire)
     }
 
     pub fn progress(
@@ -594,13 +665,13 @@ const MAX_SEARCH_CRAWLED_ENTRIES: usize = 250_000;
 /// MAX_CONTENT_SIZE. This keeps non-text artifacts such as images searchable by
 /// type and header metadata without requiring a full file read.
 fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) -> String {
-    extract_content_tracking_errors(container_path, entry, &AtomicU64::new(0))
+    extract_content_tracking_errors(container_path, entry, &IndexingState::new())
 }
 
 fn extract_content_tracking_errors(
     container_path: &str,
     entry: &CrawledEntry,
-    errors: &AtomicU64,
+    state: &IndexingState,
 ) -> String {
     if entry.is_dir {
         return String::new();
@@ -609,7 +680,7 @@ fn extract_content_tracking_errors(
     let source = match open_entry_byte_source(container_path, entry) {
         Ok(source) => source,
         Err(e) => {
-            errors.fetch_add(1, Ordering::Relaxed);
+            state.record_read_error(&entry.entry_path);
             debug!(
                 "Artifact source open failed for {}: {}",
                 entry.entry_path, e
@@ -621,7 +692,7 @@ fn extract_content_tracking_errors(
     let mut artifact = match extract_index_artifact(source.as_ref()) {
         Ok(artifact) => artifact,
         Err(e) => {
-            errors.fetch_add(1, Ordering::Relaxed);
+            state.record_read_error(&entry.entry_path);
             debug!("Artifact extraction failed for {}: {}", entry.entry_path, e);
             return String::new();
         }
@@ -643,7 +714,7 @@ fn extract_content_tracking_errors(
     let read_size = match bounded_entry_read_size(source.as_ref(), entry.size) {
         Ok(size) => size,
         Err(e) => {
-            errors.fetch_add(1, Ordering::Relaxed);
+            state.record_read_error(&entry.entry_path);
             debug!("Content read sizing failed for {}: {}", entry.entry_path, e);
             return truncate_index_content(content_parts.join("\n"));
         }
@@ -657,7 +728,7 @@ fn extract_content_tracking_errors(
         Ok(extracted_text) if !extracted_text.is_empty() => content_parts.push(extracted_text),
         Ok(_) => {}
         Err(e) => {
-            errors.fetch_add(1, Ordering::Relaxed);
+            state.record_read_error(&entry.entry_path);
             debug!("Content read failed for {}: {}", entry.entry_path, e);
         }
     }
@@ -1470,8 +1541,7 @@ pub fn index_container(
         }
         // Extract content if requested and eligible
         let content = if index_content && !entry.is_dir && !entry.empty_stream {
-            let text =
-                extract_content_tracking_errors(container_path, entry, &state.content_errors);
+            let text = extract_content_tracking_errors(container_path, entry, state);
             if !text.is_empty() {
                 state.content_extracted.fetch_add(1, Ordering::Relaxed);
             }
@@ -1646,10 +1716,7 @@ pub(crate) fn index_with_issues(
     };
     let errors = state.content_errors.load(Ordering::Relaxed) - before;
     if errors > 0 {
-        let noun = if errors == 1 { "entry" } else { "entries" };
-        issues.push(format!(
-            "{name} — could not read content for {errors} {noun}"
-        ));
+        issues.push(format!("{name} — {}", state.take_read_warning(errors)));
     }
     Ok(count)
 }
@@ -1662,6 +1729,9 @@ pub fn rebuild_index(
     state: &IndexingState,
 ) -> Result<u64, String> {
     let stamp = super::inventory::inventory(container_paths, index_content);
+    if state.is_cancelled() {
+        return Err("Indexing cancelled".into());
+    }
     // Clear the entire index
     {
         let mut writer_guard = search_index
@@ -1701,6 +1771,25 @@ mod tests {
     use super::*;
     use crate::common::{EvidenceSourceError, EvidenceSourceRef, EvidenceSourceResult};
     use std::io::{Cursor, Write};
+
+    #[test]
+    fn content_warnings_are_bounded_and_scoped_to_one_container() {
+        let state = IndexingState::new();
+        state.record_read_error(&format!("{}/bad.txt", "文".repeat(170)));
+        state.record_read_error("two\nlines");
+        state.record_read_error("third");
+        state.record_read_error("fourth");
+        let warning = state.take_read_warning(4);
+        assert!(warning.contains("4 entries"));
+        assert!(warning.contains("/bad.txt, two lines, third"));
+        assert!(warning.ends_with("and 1 more"));
+        assert_eq!(warning.matches('文').count(), 152);
+        state.record_read_error("next.ini");
+        assert_eq!(
+            state.take_read_warning(1),
+            "could not read content for 1 entry (next.ini)"
+        );
+    }
 
     #[test]
     fn ad1_same_path_records_have_distinct_search_ids() {

@@ -17,6 +17,12 @@ const BROWSER_PREVIEW_MESSAGE = "Report preview is available in the desktop app.
 
 function createState() {
   return {
+    caseInfo: () => ({}),
+    setCaseInfo: vi.fn(),
+    examiner: () => ({}),
+    selectedEvidence: () => new Set(),
+    findings: () => [],
+    chainOfCustody: () => [],
     activeSteps: () => [{ id: "export" }],
     currentStep: () => "export",
     setCurrentStep: vi.fn(),

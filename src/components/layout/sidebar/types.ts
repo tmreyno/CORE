@@ -58,6 +58,10 @@ export interface SidebarProps {
   // Optional new actions
   onDeduplication?: () => void;
   onCommandPalette?: () => void;
+  onHistory?: () => void;
+  reportsActive?: boolean;
+  collectionMode?: boolean;
+  onShortcuts?: () => void;
   onHelp?: () => void;
   onEvidenceCollection?: () => void;
   onEvidenceCollectionList?: () => void;

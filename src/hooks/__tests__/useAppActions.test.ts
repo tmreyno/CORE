@@ -195,6 +195,24 @@ describe("createSearchHandlers", () => {
       expect(containerResult!.name).toBe("secret.txt");
     });
 
+    it("forwards evidence cursors, reports the full count and propagates continuation errors", async () => {
+      const { handleSearch } = createSearchHandlers({
+        fileManager: mockFileManager([makeFile("/case/match.e01")]) as any,
+        projectManager: mockProjectManager() as any,
+      });
+      const report = vi.fn();
+      mockSearchQuery.mockResolvedValueOnce({
+        hits: [], totalHits: 0, elapsedMs: 0, categoryCounts: [], containerTypeCounts: [],
+      });
+      await handleSearch("match", { source: "evidence" }, undefined, { report });
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ count: 0, totalHits: 0 }));
+      mockSearchQuery.mockRejectedValueOnce(new Error("Search index or filters changed"));
+      await expect(handleSearch("match", {}, undefined, { cursor: "page2", report }))
+        .rejects.toThrow("Search index or filters changed");
+      expect(mockSearchQuery).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "page2" }));
+      expect(report).toHaveBeenCalledTimes(1);
+    });
+
     it("does not search containers for single-char queries", async () => {
       const fm = mockFileManager([makeFile("/evidence/a.zip", "zip")]);
       const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: mockProjectManager() as any });
@@ -208,7 +226,9 @@ describe("createSearchHandlers", () => {
       // searchQuery rejects by default (from beforeEach) — falls back to in-memory
 
       const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: mockProjectManager() as any });
-      const results = await handleSearch("test", {} as any);
+      const warn = vi.fn();
+      const results = await handleSearch("test", {}, warn);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Evidence index unavailable"));
 
       // Should still return file-level results (empty in this case since "test" doesn't match "archive.zip")
       expect(results).toEqual([]);
@@ -282,7 +302,9 @@ describe("createSearchHandlers", () => {
         .mockRejectedValueOnce(new Error("fts error")); // fts_search fails
 
       const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: pm as any });
-      const results = await handleSearch("test", {} as any);
+      const warn = vi.fn();
+      const results = await handleSearch("test", {}, warn);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Project records could not be searched"));
 
       // Should still return empty (no file matches), no crash
       expect(results).toEqual([]);

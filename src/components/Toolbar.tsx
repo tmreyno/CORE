@@ -224,8 +224,8 @@ export function Toolbar(props: ToolbarProps) {
           class={`${btnSecondary} relative ${hasSelection() ? 'pr-8' : ''}`}
           onClick={props.onHashSelected} 
           disabled={!hasSelection()} 
-          title={hasSelection() ? `Hash ${props.selectedCount} selected file${props.selectedCount > 1 ? 's' : ''}` : "Select files to hash"}
-          aria-label={`Hash ${props.selectedCount} selected files`}
+          title={hasSelection() ? `Verify ${props.selectedCount} selected file${props.selectedCount > 1 ? 's' : ''}` : "Select evidence to verify"}
+          aria-label={`Verify ${props.selectedCount} selected files`}
         >
           <HiOutlineFingerPrint class="w-4 h-4" />
           <Show when={hasSelection()}>

@@ -56,7 +56,7 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
       <div class="wizard-overlay" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
         <div
           ref={modalRef}
-          class="wizard-modal"
+          class="wizard-modal project-setup-modal"
           role="dialog"
           aria-modal="true"
           aria-labelledby="project-wizard-title"
@@ -146,7 +146,23 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
           </div>
 
           {/* Footer */}
+          <Show when={state.step() === 1}>
+            <div class="px-4 py-2 text-xs break-all border-t border-border max-h-36 overflow-auto" aria-live="polite">
+              <button class="text-accent mr-3" disabled={state.scanning()} onClick={state.useRecommendedFolders}>Use recommended folders</button>
+              <strong>{state.discoveredEvidence().length} evidence files · {state.discoveredDatabases().length} databases</strong>
+              <Show when={props.pendingPaths?.length}>
+                <details><summary>Also include dropped images ({props.pendingPaths?.length})</summary>
+                  <pre class="max-h-24 overflow-auto">{props.pendingPaths?.join("\n")}</pre>
+                </details>
+              </Show>
+              <div>Evidence — {state.evidencePath()}</div>
+              <div>Processed — {state.processedDbPath()}</div>
+              <div>Case documents — {state.caseDocumentsPath()}</div>
+              <div>Exports — {state.exportsPath() || "Standard project exports folder"}</div>
+            </div>
+          </Show>
           <WizardFooter
+            onBack={() => state.setStep(-1)}
             step={state.step}
             scanning={state.scanning}
             onClose={props.onClose}

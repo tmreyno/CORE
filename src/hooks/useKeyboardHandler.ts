@@ -41,6 +41,8 @@ export interface KeyboardHandlerDeps {
   // Modal controls - simple setters
   setShowCommandPalette: Setter<boolean>;
   setShowSettingsPanel: Setter<boolean>;
+  onSearch?: () => void;
+  onReport?: () => void;
   setShowSearchPanel: Setter<boolean>;
   setShowPerformancePanel: Setter<boolean>;
   setShowShortcutsModal: Setter<boolean>;
@@ -105,6 +107,7 @@ export function useKeyboardHandler(deps: KeyboardHandlerDeps) {
   const { 
     setShowCommandPalette, 
     setShowSettingsPanel, 
+    onSearch, onReport,
     setShowSearchPanel, 
     setShowPerformancePanel, 
     setShowShortcutsModal,
@@ -164,7 +167,7 @@ export function useKeyboardHandler(deps: KeyboardHandlerDeps) {
     if (meta && key === "f") {
       e.preventDefault();
       if (projectManager.hasProject()) {
-        setShowSearchPanel(true);
+        if (onSearch) onSearch(); else setShowSearchPanel(true);
       }
       return;
     }
@@ -173,7 +176,7 @@ export function useKeyboardHandler(deps: KeyboardHandlerDeps) {
     if (meta && !e.shiftKey && key === "p") {
       e.preventDefault();
       if (setShowReportWizard && projectManager.hasProject()) {
-        setShowReportWizard(true);
+        if (onReport) onReport(); else setShowReportWizard(true);
         announce("Report wizard opened");
       }
       return;

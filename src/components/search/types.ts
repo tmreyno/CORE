@@ -9,6 +9,8 @@
  */
 
 export interface SearchFilter {
+  source?: "records" | "evidence";
+  containerPath?: string;
   /** Filter by file type extension */
   fileTypes?: string[];
   /** Filter by size range (in bytes) */
@@ -69,14 +71,31 @@ export interface UseSearchOptions {
   storageKey?: string;
 }
 
+export interface EvidencePage {
+  totalHits: number;
+  count: number;
+  nextCursor?: string | null;
+}
+
+export interface EvidencePageRequest {
+  cursor?: string;
+  report: (page: EvidencePage) => void;
+}
+
 export interface SearchPanelProps {
+  projectKey?: string;
+  resumeSearch?: import("../../hooks/project/reviewWorkspace").SearchResume;
+  registerSearch?: (get: () => import("../../hooks/project/reviewWorkspace").SearchResume) => void;
+  onSearchChange?: () => void;
+  sources?: string[];
+  onBookmarkResults?: (results: SearchResult[], query: string) => void;
   searchIndex?: ReturnType<typeof import("../../hooks/useSearchIndex").useSearchIndex>;
   /** Whether the panel is open */
   isOpen: boolean;
   /** Close handler */
   onClose: () => void;
   /** Search function - called with query and filters, should return results */
-  onSearch: (query: string, filters: SearchFilter) => Promise<SearchResult[]>;
+  onSearch: (query: string, filters: SearchFilter, warn?: (message: string) => void, page?: EvidencePageRequest) => Promise<SearchResult[]>;
   /** Called when a result is selected */
   onSelectResult: (result: SearchResult) => void;
   /** Placeholder text */

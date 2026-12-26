@@ -550,3 +550,17 @@ describe("HexViewer", () => {
     });
   });
 });
+
+import { ViewerMemory,ViewerContext } from "./investigation/viewerMemory";
+it("restores an exact byte range and limits rendered lines for a large window",async()=>{
+ const memory=new ViewerMemory(vi.fn());
+ mockGetSourceKey.mockReturnValue("large");
+ mockReadBytesFromSource.mockResolvedValue({bytes:createMockBytes(65536),totalSize:65536});
+ memory.restore([["hex:large",{firstByte:320,offset:333,size:17}]]);
+ const {container,dispose}=renderComponent(()=><ViewerContext.Provider value={memory}><HexViewer file={mockDiskFile}/></ViewerContext.Provider>);
+ try {
+   await vi.waitFor(()=>expect(container.textContent).toContain("0x14D"));
+   expect(container.textContent).toContain("0x15D");
+   expect(container.querySelectorAll('[data-testid="hex-line"]').length).toBeLessThan(100);
+ }finally{dispose();}
+});

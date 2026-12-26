@@ -14,6 +14,7 @@
 import { For, Show, JSX, createMemo, createSignal } from "solid-js";
 import { 
   HiOutlineCircleStack,
+  HiOutlineArrowDownTray,
   HiOutlineServerStack,
   HiOutlineRectangleStack,
   HiOutlineCommandLine,
@@ -30,6 +31,17 @@ import {
 import { formatBytes } from "../../../utils";
 import type { VfsEntry, VfsPartitionInfo, NestedContainerEntry } from "../../../types";
 import { isNestedContainerFile, getNestedContainerType } from "../containerDetection";
+
+import { requestVerifiedExport } from "../VerifiedExport";
+
+function ExportButton(props: { run: () => void }) {
+  return <button type="button" class="shrink-0 p-1 rounded text-txt-muted hover:bg-bg-hover hover:text-accent"
+    title="Verified export…" aria-label="Verified export"
+    onKeyDown={e => e.stopPropagation()}
+    onClick={e => {e.stopPropagation(); props.run();}}>
+    <HiOutlineArrowDownTray class="w-3.5 h-3.5" />
+  </button>;
+}
 
 const VFS_RENDER_CAP = 100;
 const VFS_RENDER_CAP_STEP = 100;
@@ -52,8 +64,13 @@ export interface VfsEntryRowProps {
  * VFS Entry Row - displays a single VFS file/folder entry
  */
 export function VfsEntryRow(props: VfsEntryRowProps): JSX.Element {
+  const startExport = () => requestVerifiedExport(props.containerPath, props.entry);
   return (
     <TreeRow
+      badge={<Show when={props.entry.ntfs}><ExportButton run={startExport} /></Show>}
+      onContextMenu={event => {
+        if (props.entry.ntfs) {event.preventDefault();event.stopPropagation();startExport();}
+      }}
       name={props.entry.name}
       path={props.entry.path}
       isDir={props.entry.isDir}
@@ -373,6 +390,10 @@ export function PartitionNode(props: PartitionNodeProps): JSX.Element {
   const [renderLimit, setRenderLimit] = createSignal(VFS_RENDER_CAP);
   const visibleChildren = createMemo(() => children().slice(0, renderLimit()));
 
+  const isNtfs = () => props.partition.fsType?.toLowerCase().includes("ntfs");
+  const exportPartition = () => requestVerifiedExport(props.containerPath, {
+    path: partitionRootPath(), name: props.partition.mountName ?? partitionRootPath(), isDir: true, size: 0,
+  });
   const togglePartition = () => props.onToggle(props.containerPath, partitionRootPath());
 
   // Get filesystem icon based on type
@@ -391,6 +412,7 @@ export function PartitionNode(props: PartitionNodeProps): JSX.Element {
       <div 
         class={`${TREE_ROW_BASE_CLASSES} ${TREE_ROW_NORMAL_CLASSES}`}
         onClick={togglePartition}
+        onContextMenu={e => {if (isNtfs()) {e.preventDefault();e.stopPropagation();exportPartition();}}}
         style={{ "padding-left": getTreeIndent(0) }}
         role="treeitem"
         aria-expanded={isExpanded()}
@@ -405,6 +427,7 @@ export function PartitionNode(props: PartitionNodeProps): JSX.Element {
         <span class="text-xs text-txt-muted">
           {props.partition.fsType ?? 'Unknown'} • {formatBytes(props.partition.size ?? 0)}
         </span>
+        <Show when={isNtfs()}><ExportButton run={exportPartition} /></Show>
       </div>
       <Show when={isExpanded()}>
         <div>

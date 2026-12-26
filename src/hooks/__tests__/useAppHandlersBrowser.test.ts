@@ -92,3 +92,21 @@ describe("useAppHandlers browser runtime guards", () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 });
+
+it("routes Verify to the selected image and all only when selection is empty", () => {
+  const deps = createDeps();
+  const selected = new Set(["two"]);
+  Object.assign(deps.fileManager,{selectedFiles:()=>selected,discoveredFiles:()=>["one","two","three"]});
+  const handlers = useAppHandlers(deps as any);
+  const verify = { id:"verify", name:"Verify", icon:"verify", command:"verify_hashes", shortcut:null };
+  handlers.handleQuickAction(verify);
+  expect(deps.hashManager.hashSelectedFiles).toHaveBeenCalledOnce();
+  expect(deps.hashManager.hashAllFiles).not.toHaveBeenCalled();
+  selected.clear();
+  handlers.handleQuickAction(verify);
+  expect(deps.hashManager.hashAllFiles).toHaveBeenCalledOnce();
+  deps.projectManager.hasProject.mockReturnValue(false);
+  handlers.commands.hash_all.run();
+  expect(deps.hashManager.hashAllFiles).toHaveBeenCalledOnce();
+  expect(deps.toast.info).toHaveBeenCalledWith("Verify all evidence","Open a project first");
+});

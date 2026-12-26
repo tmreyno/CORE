@@ -32,9 +32,9 @@ export const HashVerificationContent: Component = () => (
           </p>
         </div>
         <div class="p-3 bg-bg-secondary rounded-lg border border-border/50">
-          <div class="font-medium text-txt text-sm">Hash All Files</div>
+          <div class="font-medium text-txt text-sm">Verify all evidence</div>
           <p class="text-xs text-txt-muted mt-1">
-            Use <strong>Tools → Hash All Files</strong> to compute hashes for every discovered evidence file.
+            Use <strong>Tools → Verify all evidence</strong> to compute hashes for every discovered evidence file.
             Results are saved to the project database.
           </p>
         </div>
@@ -51,7 +51,7 @@ export const HashVerificationContent: Component = () => (
       <h4 class="font-semibold text-txt text-sm">Step-by-Step: Verify Evidence on Intake</h4>
       <div class="text-txt-secondary text-sm space-y-1 ml-1">
         <p><strong>1.</strong> Select the hash algorithm in the toolbar dropdown (SHA-256 recommended for new cases).</p>
-        <p><strong>2.</strong> Click the hash button → <strong>Hash All Files</strong> to compute hashes for all evidence.</p>
+        <p><strong>2.</strong> Click the hash button → <strong>Verify all evidence</strong> to compute hashes for all evidence.</p>
         <p><strong>3.</strong> For E01 containers, also right-click → <strong>Verify Container</strong> to check the embedded acquisition hash.</p>
         <p><strong>4.</strong> Compare computed values against your intake documentation (chain of custody form, acquisition notes).</p>
         <p><strong>5.</strong> All hash results are automatically stored in the project database (<code class="text-accent">.ffxdb</code>).</p>

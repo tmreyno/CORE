@@ -67,6 +67,11 @@ export const HelpPanel: Component = () => {
       {/* Content Area */}
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-3xl mx-auto p-5">
+          <nav aria-label="Common tasks" class="flex gap-3 flex-wrap text-xs text-accent mb-4">
+            <For each={[["tutorial","Start a case"],["hash-verification","Verify images"],["search","Search files"],["bookmarks-notes","Save findings"],["reports","Write a report"],["keyboard-shortcuts","Keyboard shortcuts"]]}>
+              {item => <button class="hover:underline" onClick={() => setActiveSection(item[0])}>{item[1]}</button>}
+            </For>
+          </nav>
           <For each={HELP_SECTIONS}>
             {(section) => (
               <Show when={activeSection() === section.id}>

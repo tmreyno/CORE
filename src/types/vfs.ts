@@ -8,6 +8,20 @@
  * VFS (Virtual Filesystem) types for mounting disk images
  */
 
+/** Exact 100 ns ticks since 1601 UTC, preserved as decimal strings over IPC. */
+export type NtfsTimes = Record<"created" | "modified" | "accessed" | "changed", string>;
+
+export interface NtfsMetadata {
+  record: number;
+  sequence: number;
+  referenceCount: number;
+  standardInformation: NtfsTimes | null;
+  fileName: NtfsTimes | null;
+  namespace: number | null;
+  reparsePoint: boolean;
+  streams: { name: string; size: number; resident: boolean; allocatedBytes: number | null }[];
+}
+
 /** Entry in a mounted virtual filesystem */
 export type VfsEntry = {
   /** Entry name */
@@ -20,6 +34,7 @@ export type VfsEntry = {
   size: number;
   /** File type hint */
   fileType?: string;
+  ntfs?: NtfsMetadata;
 };
 
 /** Information about a partition in a mounted disk image */

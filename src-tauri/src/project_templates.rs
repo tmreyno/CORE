@@ -676,6 +676,7 @@ impl TemplateManager {
                 created_at: chrono::Utc::now().to_rfc3339(),
                 modified_at: chrono::Utc::now().to_rfc3339(),
                 tags: bookmark_template.tags.clone(),
+                context: None,
                 priority: Some(bookmark_template.category.clone()),
             });
         }
@@ -692,6 +693,7 @@ impl TemplateManager {
                 created_at: chrono::Utc::now().to_rfc3339(),
                 modified_at: chrono::Utc::now().to_rfc3339(),
                 tags: note_template.tags.clone(),
+                context: None,
                 priority: Some(note_template.category.clone()),
             });
         }

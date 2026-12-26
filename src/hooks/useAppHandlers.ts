@@ -76,7 +76,7 @@ export interface AppHandlers {
 // Hook implementation
 // ---------------------------------------------------------------------------
 
-export function useAppHandlers(deps: UseAppHandlersDeps): AppHandlers {
+export function useAppHandlers(deps: UseAppHandlersDeps) {
   const {
     processedDbManager,
     fileManager,
@@ -109,6 +109,7 @@ export function useAppHandlers(deps: UseAppHandlersDeps): AppHandlers {
       }
 
       // Scan for processed databases and sync to ffxdb
+      const projectId = projectManager.project()?.project_id;
       log.info(`Scanning for processed databases at: ${path}`);
       try {
         const results = await invoke<ProcessedDatabase[]>(
@@ -116,9 +117,12 @@ export function useAppHandlers(deps: UseAppHandlersDeps): AppHandlers {
           { path, recursive: true }
         );
 
+        if (projectId !== projectManager.project()?.project_id) return;
         if (results.length > 0) {
           // Add to in-memory manager
-          processedDbManager.addDatabases(results);
+          await processedDbManager.refreshDatabases(results);
+          if (projectId !== projectManager.project()?.project_id) return;
+          projectManager.markModified();
 
           // Sync each to ffxdb
           for (const db of results) {
@@ -152,28 +156,41 @@ export function useAppHandlers(deps: UseAppHandlersDeps): AppHandlers {
     }
   };
 
-  /** Quick action dispatch — maps QuickAction.command to handler calls */
-  const handleQuickAction = (action: QuickAction) => {
-    switch (action.command) {
-      case "bookmark_add": deps.onBookmarkActive(); break;
-      case "hash_selected": hashManager.hashSelectedFiles(); break;
-      case "hash_all": hashManager.hashAllFiles(); break;
-      case "open_search": setShowSearchPanel(true); break;
-      case "export_selected": centerPaneTabs.openExportTab(); setLeftCollapsed(false); setLeftPanelTab("drives"); break;
-      case "verify_hashes": hashManager.hashAllFiles(); break;
-      case "generate_report":
-        if (projectManager.hasProject()) setShowReportWizard(true);
-        break;
-      case "evidence_collection":
-        if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollection();
-        break;
-      case "deduplication": setShowDedupPanel(true); break;
-      case "show_bookmarks": setLeftCollapsed(false); setLeftPanelTab("bookmarks"); break;
-      case "open_settings": setShowSettingsPanel(true); break;
-      case "command_palette": setShowCommandPalette(true); break;
-      default: toast.info("Action", action.name);
-    }
+  const project = () => !projectManager.hasProject() ? "Open a project first" : "";
+  const evidence = () => project() || (!fileManager.discoveredFiles().length ? "Add evidence first" : "");
+  const selection = () => evidence() || (!fileManager.selectedFiles().size ? "Select evidence first" : "");
+  const command = (label: string, execute: () => void, reason: () => string = project) => ({
+    label, disabled: () => Boolean(reason()),
+    run: () => {
+      const message = reason();
+      if (message) return toast.info(label, message);
+      execute();
+    },
+  });
+  const commands = {
+    hash_selected: command("Verify selected evidence", () => hashManager.hashSelectedFiles(), selection),
+    hash_all: command("Verify all evidence", () => hashManager.hashAllFiles(), evidence),
+    verify_hashes: command("Verify evidence", () => fileManager.selectedFiles().size
+      ? hashManager.hashSelectedFiles() : hashManager.hashAllFiles(), evidence),
+    open_search: command("Search evidence and project records", () => setShowSearchPanel(true)),
+    generate_report: command("New report", () => setShowReportWizard(true)),
+    export_selected: command("Export files", () => {
+      centerPaneTabs.openExportTab();
+      setLeftCollapsed(false);
+      setLeftPanelTab("drives");
+    }),
+    bookmark_add: command("Bookmark active file", deps.onBookmarkActive),
+    evidence_collection: command("New collection", () => centerPaneTabs.openEvidenceCollection()),
+    collection_list: command("Existing collections", () => centerPaneTabs.openEvidenceCollectionList()),
+    deduplication: command("File deduplication", () => setShowDedupPanel(true), evidence),
+    show_bookmarks: command("Findings", () => setLeftPanelTab("bookmarks")),
+    select_all: command("Select all evidence", () => fileManager.setSelectedFiles(new Set(fileManager.discoveredFiles().map(file => file.path))), evidence),
+    open_settings: command("Settings", () => setShowSettingsPanel(true), () => ""),
+    command_palette: command("Commands", () => setShowCommandPalette(true), () => ""),
   };
-
-  return { handleLocationSelect, handleQuickAction };
+  const handleQuickAction = (action: QuickAction) => {
+    if (Object.prototype.hasOwnProperty.call(commands, action.command)) commands[action.command as keyof typeof commands].run();
+    else toast.info("Action unavailable", action.name);
+  };
+  return { handleLocationSelect, handleQuickAction, commands };
 }

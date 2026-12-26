@@ -1,3 +1,4 @@
+import { documentKey, useDocumentPosition } from "../investigation/viewerMemory";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -101,6 +102,7 @@ export function OfficeViewer(props: OfficeViewerProps) {
     loadDocument();
   });
 
+  const positionRef=useDocumentPosition(()=>documentKey(props.path,props.source),()=>!loading()&&!error()&&!!info());
   return (
     <div class={`flex flex-col h-full bg-bg ${props.class ?? ""}`}>
       {/* Header bar */}
@@ -137,7 +139,7 @@ export function OfficeViewer(props: OfficeViewerProps) {
 
       {/* Content */}
       <Show when={!loading() && !error() && info()}>
-        <div class="flex-1 overflow-y-auto bg-bg">
+        <div ref={positionRef} class="flex-1 overflow-y-auto bg-bg">
           {/* Warnings */}
           <Show when={hasWarnings()}>
             <div class="max-w-[816px] mx-auto mt-3 px-3">

@@ -77,8 +77,8 @@ export interface ViewState {
   setHexMetadata: Setter<ParsedMetadata | null>;
   selectedContainerEntry: Accessor<SelectedEntry | null>;
   setSelectedContainerEntry: Setter<SelectedEntry | null>;
-  entryContentViewMode: Accessor<"auto" | "hex" | "text" | "document">;
-  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document">;
+  entryContentViewMode: Accessor<"auto" | "hex" | "text" | "document" | "preview">;
+  setEntryContentViewMode: Setter<"auto" | "hex" | "text" | "document" | "preview">;
   requestViewMode: Accessor<"info" | "hex" | "text" | "pdf" | "export" | null>;
   setRequestViewMode: Setter<"info" | "hex" | "text" | "pdf" | "export" | null>;
   hexNavigator: Accessor<((offset: number, size?: number) => void) | null>;
@@ -156,7 +156,7 @@ export function useAppState(): AppState {
     return "hex";
   })();
   
-  const [entryContentViewMode, setEntryContentViewMode] = createSignal<"auto" | "hex" | "text" | "document">(initialViewMode);
+  const [entryContentViewMode, setEntryContentViewMode] = createSignal<"auto" | "hex" | "text" | "document" | "preview">(initialViewMode);
   const [requestViewMode, setRequestViewMode] = createSignal<"info" | "hex" | "text" | "pdf" | "export" | null>(null);
   const [hexNavigator, setHexNavigator] = createSignal<((offset: number, size?: number) => void) | null>(null);
   const [treeExpansionState, setTreeExpansionState] = createSignal<TreeExpansionState | null>(null);

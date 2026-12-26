@@ -8,6 +8,7 @@ import type { DiscoveredFile } from "../../types";
 import type { SelectedEntry } from "../EvidenceTree/types";
 
 export interface TextViewerProps {
+  textPositions?: Map<string, { top: number; left: number; bytes: number }>;
   /** Regular disk file */
   file?: DiscoveredFile | null;
   /** Container entry (file inside AD1/E01/etc.) */

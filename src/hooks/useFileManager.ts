@@ -336,7 +336,7 @@ export function useFileManager() {
 
   // Scan for files
   // If skipHashLoading is true, don't auto-load hashes (they were pre-loaded elsewhere)
-  const scanForFiles = async (dir?: string, preloadedInfo?: Map<string, ContainerInfo>, skipHashLoading = false): Promise<void> => {
+  const scanForFiles = async (dir?: string, preloadedInfo?: Map<string, ContainerInfo>, skipHashLoading = false, approvedPaths?: ReadonlySet<string>): Promise<void> => {
     const targetDir = dir || scanDir();
     log.debug(`scanForFiles called, dir=${targetDir}, recursive=${recursiveScan()}, skipHashLoading=${skipHashLoading}`);
     
@@ -393,6 +393,7 @@ export function useFileManager() {
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listen<DiscoveredFile>("scan-file-found", (e) => {
+        if (approvedPaths && !approvedPaths.has(e.payload.path)) return;
         scanBuffer.push(e.payload);
         if (scanFlushTimer === null) {
           scanFlushTimer = setTimeout(() => {
@@ -403,9 +404,10 @@ export function useFileManager() {
       });
 
       log.debug("Invoking scan_directory_streaming");
-      const count = await invoke<number>("scan_directory_streaming", { dirPath: targetDir, recursive: recursiveScan() });
+      const found = await invoke<number>("scan_directory_streaming", { dirPath: targetDir, recursive: !!approvedPaths || recursiveScan() });
       // Short scans can finish before the first scheduled batch.
       flushScanBuffer();
+      const count = approvedPaths ? discoveredFiles().length : found;
       log.debug(`Scan complete, found ${count} files`);
       setOk(`Found ${count} evidence file(s) • ${formatBytes(discoveredFiles().reduce((s, f) => s + f.size, 0))}`);
       
@@ -772,6 +774,21 @@ export function useFileManager() {
     setupSystemStatsListener,
     cancelLoading,
     /** Add a discovered file (e.g., for nested containers) */
+    addEvidenceBatch: (files: DiscoveredFile[]) => {
+      const known = new Set(discoveredFiles().map(file => file.path));
+      const additions = files.filter(file => {
+        if (known.has(file.path)) return false;
+        known.add(file.path);
+        return true;
+      });
+      if (!additions.length) return;
+      setDiscoveredFiles(previous => [...previous, ...additions]);
+      const discoveredAt = new Date().toISOString();
+      dbSync.batchUpsertEvidenceFiles(additions.map(file => ({
+        id: file.path, path: file.path, filename: file.filename, containerType: file.container_type,
+        totalSize: file.size, segmentCount: file.segment_count ?? 1, discoveredAt,
+      })));
+    },
     addDiscoveredFile: (file: DiscoveredFile) => {
       // Check if file already exists
       const exists = discoveredFiles().some(f => f.path === file.path);

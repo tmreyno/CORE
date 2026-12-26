@@ -16,6 +16,10 @@ use super::traits::{FilesystemDriver, FilesystemInfo, FilesystemType, SeekableBl
 use crate::vfs::{normalize_path, DirEntry, FileAttr, VfsError};
 use ntfs::NtfsReadSeek;
 
+mod metadata;
+mod record;
+pub use metadata::{NtfsMetadata, NtfsStream, NtfsTimes};
+
 /// Minimum number of boot-sector bytes needed for the NTFS signature and BPB fields we read.
 const NTFS_BOOT_SECTOR_MIN_LEN: usize = 48;
 
@@ -27,21 +31,37 @@ const NTFS_BOOT_SECTOR_MIN_LEN: usize = 48;
 // Keep active ancestors available as a depth-first traversal enters new folders.
 #[derive(Default)]
 struct DirectoryRecords {
-    children: HashMap<String, HashMap<String, u64>>,
+    children: HashMap<String, HashMap<String, (u64, u16)>>,
     count: usize,
 }
 
 impl DirectoryRecords {
     fn get(&self, path: &str) -> Option<u64> {
+        self.reference(path).map(|v| v.0)
+    }
+
+    fn reference(&self, path: &str) -> Option<(u64, u16)> {
         let (parent, name) = path.rsplit_once('/')?;
         self.children.get(parent)?.get(name).copied()
     }
 
+    #[cfg(test)]
     fn insert(&mut self, parent: &str, entries: &[DirEntry]) {
         self.insert_bounded(parent, entries, 262_144);
     }
 
+    #[cfg(test)]
     fn insert_bounded(&mut self, parent: &str, entries: &[DirEntry], limit: usize) {
+        self.insert_index(parent, entries, &vec![1; entries.len()], limit);
+    }
+
+    fn insert_index(
+        &mut self,
+        parent: &str,
+        entries: &[DirEntry],
+        sequences: &[u16],
+        limit: usize,
+    ) {
         if entries.is_empty()
             || entries.len() > limit
             || parent.len() > 1024
@@ -73,11 +93,13 @@ impl DirectoryRecords {
             }
         }
         let mut files = HashMap::with_capacity(entries.len());
-        for entry in entries {
+        for (entry, &sequence) in entries.iter().zip(sequences) {
             if entry.name.contains('/') || entry.name.len() > 1024 {
                 continue;
             }
-            files.entry(entry.name.clone()).or_insert(entry.inode);
+            files
+                .entry(entry.name.clone())
+                .or_insert((entry.inode, sequence));
         }
         if !files.is_empty() {
             self.count += files.len();
@@ -168,15 +190,15 @@ impl NtfsDriver {
         io: &mut NtfsIoWrapper,
         path: &str,
     ) -> Result<ntfs::NtfsFile<'n>, VfsError> {
-        let record = self.records.read().get(path);
-        if let Some(record) = record {
-            return fs
-                .file(io, record)
-                .map_err(|e| VfsError::IoError(format!("Failed to open file: {e:?}")));
+        let record = self.records.read().reference(path);
+        if let Some((record, sequence)) = record {
+            let file = record::open(fs, io, record)?;
+            if file.sequence_number() != sequence {
+                return Err(VfsError::IoError("Stale cached NTFS reference".into()));
+            }
+            return Ok(file);
         }
-        let root = fs
-            .root_directory(io)
-            .map_err(|e| VfsError::IoError(format!("Failed to get root: {e:?}")))?;
+        let root = record::open(fs, io, 5)?;
         if path == "/" {
             return Ok(root);
         }
@@ -218,42 +240,41 @@ impl FilesystemDriver for NtfsDriver {
         let fs = ntfs::Ntfs::new(&mut io)
             .map_err(|e| VfsError::IoError(format!("Failed to open NTFS: {:?}", e)))?;
 
-        if normalized == "/" {
-            return Ok(FileAttr {
-                size: 0,
-                is_directory: true,
-                permissions: 0o555,
-                nlink: 2,
-                inode: 5, // Root directory record number in NTFS
-                ..Default::default()
-            });
-        }
-
         let entry = self.lookup(&fs, &mut io, &normalized)?;
-
         let is_dir = entry.is_directory();
-        // For files, get the actual data size from the $DATA attribute's value_length().
-        // NtfsFile::allocated_size() returns the MFT record allocated size (typically 1024),
-        // NOT the file content size. The $DATA attribute's value_length() is the logical
-        // file size — the same value used by read() to bound reads.
-        let size = if is_dir {
-            0u64
+        let (parent_path, name) = normalized.rsplit_once('/').unwrap_or(("", ""));
+        let parent = if parent_path.is_empty() {
+            Some(5)
         } else {
-            match entry.data(&mut io, "") {
-                Some(Ok(data_item)) => match data_item.to_attribute() {
-                    Ok(attr) => attr.value_length(),
-                    Err(_) => 0,
-                },
-                _ => 0,
-            }
+            let cached = self.records.read().get(parent_path);
+            cached.or_else(|| {
+                self.lookup(&fs, &mut io, parent_path)
+                    .ok()
+                    .map(|f| f.file_record_number())
+            })
         };
-
+        // Match the exact link. An MFT record can have different $FILE_NAME
+        // attributes for its DOS alias and for links in other directories.
+        let meta = metadata::read_metadata(&entry, &mut io, parent, name)?;
+        let size = if is_dir {
+            0
+        } else {
+            meta.streams
+                .iter()
+                .find(|s| s.name.is_empty())
+                .map_or(0, |s| s.size)
+        };
+        let times = meta.standard_information.as_ref();
         Ok(FileAttr {
             size,
             is_directory: is_dir,
             permissions: if is_dir { 0o555 } else { 0o444 },
-            nlink: 1,
-            inode: entry.file_record_number(),
+            nlink: u32::from(meta.reference_count),
+            inode: meta.record,
+            created: times.and_then(|t| metadata::unix_ns(t.created)),
+            modified: times.and_then(|t| metadata::unix_ns(t.modified)),
+            accessed: times.and_then(|t| metadata::unix_ns(t.accessed)),
+            ntfs: Some(Box::new(meta)),
             ..Default::default()
         })
     }
@@ -275,6 +296,7 @@ impl FilesystemDriver for NtfsDriver {
             .map_err(|e| VfsError::IoError(format!("Failed to get directory index: {:?}", e)))?;
 
         let mut entries = Vec::new();
+        let mut sequences = Vec::new();
         let mut iter = index.entries();
 
         while let Some(result) = iter.next(&mut io) {
@@ -283,7 +305,8 @@ impl FilesystemDriver for NtfsDriver {
 
             let key = match entry.key() {
                 Some(Ok(k)) => k,
-                _ => continue,
+                None => continue,
+                Some(Err(e)) => return Err(VfsError::IoError(e.to_string())),
             };
 
             let name = key.name();
@@ -297,6 +320,7 @@ impl FilesystemDriver for NtfsDriver {
 
             let is_dir = key.is_directory();
 
+            sequences.push(entry.file_reference().sequence_number());
             entries.push(DirEntry {
                 name: name_str.to_string(),
                 is_directory: is_dir,
@@ -308,11 +332,23 @@ impl FilesystemDriver for NtfsDriver {
         // Publish only fully read directories. Bound the cache and fall back to
         // normal path resolution after eviction. Preserve exact case on disk.
         let prefix = normalized.trim_end_matches('/');
-        self.records.write().insert(prefix, &entries);
+        self.records
+            .write()
+            .insert_index(prefix, &entries, &sequences, 262_144);
         Ok(entries)
     }
 
     fn read(&self, path: &str, offset: u64, size: usize) -> Result<Vec<u8>, VfsError> {
+        self.read_stream(path, "", offset, size)
+    }
+
+    fn read_stream(
+        &self,
+        path: &str,
+        stream: &str,
+        offset: u64,
+        size: usize,
+    ) -> Result<Vec<u8>, VfsError> {
         let normalized = normalize_path(path);
         let mut io = self.create_io_wrapper();
 
@@ -321,19 +357,33 @@ impl FilesystemDriver for NtfsDriver {
 
         let entry = self.lookup(&fs, &mut io, &normalized)?;
 
-        if entry.is_directory() {
+        if entry.is_directory() && stream.is_empty() {
             return Err(VfsError::NotAFile(normalized));
         }
-
-        // Get $DATA attribute
-        let data_item = entry
-            .data(&mut io, "")
-            .ok_or_else(|| VfsError::IoError("No data attribute found".to_string()))?
-            .map_err(|e| VfsError::IoError(format!("Failed to get data attribute: {:?}", e)))?;
-
-        let data_attr = data_item
-            .to_attribute()
-            .map_err(|e| VfsError::IoError(format!("Failed to get attribute: {:?}", e)))?;
+        // Exact selection avoids case folding and requires no $UpCase fallback.
+        let invalid = |e: ntfs::NtfsError| VfsError::IoError(e.to_string());
+        let mut attributes = entry.attributes();
+        let item = loop {
+            let item = attributes
+                .next(&mut io)
+                .ok_or_else(|| VfsError::IoError("Missing NTFS data stream".into()))?
+                .map_err(invalid)?;
+            let attr = item.to_attribute().map_err(invalid)?;
+            if attr.ty().map_err(invalid)? == ntfs::NtfsAttributeType::Data
+                && attr.name().map_err(invalid)?.to_string_lossy() == stream
+            {
+                break item;
+            }
+        };
+        let data_attr = item.to_attribute().map_err(invalid)?;
+        if data_attr
+            .flags()
+            .intersects(ntfs::NtfsAttributeFlags::COMPRESSED | ntfs::NtfsAttributeFlags::ENCRYPTED)
+        {
+            return Err(VfsError::IoError(
+                "Cannot decode compressed or encrypted NTFS stream".into(),
+            ));
+        }
 
         let file_size = data_attr.value_length();
         let actual_size = bounded_ntfs_read_len(file_size, offset, size)?;
@@ -447,6 +497,8 @@ fn find_entry<'n, T: Read + Seek>(
             .map_err(|e| VfsError::IoError(format!("Failed to get directory index: {:?}", e)))?;
 
         let mut found = None;
+        let mut folded = None;
+        let mut ambiguous = false;
         let mut iter = index.entries();
 
         while let Some(result) = iter.next(io) {
@@ -455,20 +507,23 @@ fn find_entry<'n, T: Read + Seek>(
 
             if let Some(Ok(key)) = entry.key() {
                 let name = key.name().to_string_lossy();
-                if name.eq_ignore_ascii_case(part) {
-                    let file_ref = entry.file_reference();
-                    let file = file_ref
-                        .to_file(fs, io)
-                        .map_err(|e| VfsError::IoError(format!("Failed to open file: {:?}", e)))?;
-                    found = Some(file);
+                if name == *part {
+                    found = Some(entry.file_reference());
                     break;
+                }
+                if name.eq_ignore_ascii_case(part)
+                    && folded.replace(entry.file_reference()).is_some()
+                {
+                    ambiguous = true;
                 }
             }
         }
-
-        match found {
-            Some(file) => current = file,
-            None => return Err(VfsError::NotFound(path.to_string())),
+        let reference = found
+            .or(if ambiguous { None } else { folded })
+            .ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        current = record::open(fs, io, reference.file_record_number())?;
+        if current.sequence_number() != reference.sequence_number() {
+            return Err(VfsError::IoError("Stale NTFS file reference".into()));
         }
     }
 

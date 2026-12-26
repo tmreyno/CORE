@@ -778,6 +778,7 @@ impl FilesystemDriver for ExtDriver {
             accessed: Some(inode.atime as i64 * 1_000_000_000),
             uid: inode.uid as u32,
             gid: inode.gid as u32,
+            ntfs: None,
         })
     }
 

@@ -1,3 +1,5 @@
+import { useContext } from "solid-js";
+import { ViewerContext,documentKey } from "../investigation/viewerMemory";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
@@ -44,6 +46,11 @@ export function usePdfViewer(
   let containerRef: HTMLDivElement | undefined;
   let renderTaskRef: { cancel: () => void } | null = null;
   let pendingRenderPage: number | null = null;
+  const memory = useContext(ViewerContext);
+  let activeKey="";
+  const remember = () => {
+    if(activeKey) memory?.put(activeKey,{page:currentPage(),zoom:scale()});
+  };
   let loadGeneration = 0;
   let renderGeneration = 0;
 
@@ -51,7 +58,11 @@ export function usePdfViewer(
 
   const loadPdf = async () => {
     const generation = ++loadGeneration;
+    activeKey="";
+    const key=documentKey(getPath(),getSource?.());
     renderGeneration++;
+    pendingRenderPage=null;
+    setPageRendering(false);
     setLoading(true);
     setError(null);
     setThumbnails([]);
@@ -68,8 +79,16 @@ export function usePdfViewer(
       }
       setPdfDoc(pdf);
       setNumPages(pdf.numPages);
-      setCurrentPage(1);
-      await renderPage(1, pdf, generation);
+      activeKey=key;
+      const saved=memory?.get(key);
+      const page=Math.max(1,Math.min(saved?.page??1,pdf.numPages));
+      setCurrentPage(page);
+      setScale(saved?.zoom??1);
+      // Mount the conditional canvas before requesting the initial page.
+      setLoading(false);
+      await Promise.resolve();
+      if(generation!==loadGeneration)return;
+      await renderPage(page, pdf, generation);
       void generateThumbnails(pdf, generation);
     } catch (e) {
       if (generation !== loadGeneration) return;
@@ -89,7 +108,7 @@ export function usePdfViewer(
     pdf?: PDFDocumentProxy,
     generation = loadGeneration,
   ) => {
-    const renderToken = ++renderGeneration;
+    if(generation!==loadGeneration)return;
     const doc = pdf || pdfDoc();
     if (!doc || !canvasRef) return;
 
@@ -103,6 +122,7 @@ export function usePdfViewer(
       return;
     }
 
+    const renderToken = ++renderGeneration;
     setPageRendering(true);
 
     try {
@@ -137,7 +157,7 @@ export function usePdfViewer(
       ) {
         const nextPage = pendingRenderPage;
         pendingRenderPage = null;
-        setTimeout(() => renderPage(nextPage), 0);
+        queueMicrotask(() => void renderPage(nextPage,doc,generation));
       }
     }
   };
@@ -164,6 +184,7 @@ export function usePdfViewer(
     if (currentPage() > 1) {
       const p = currentPage() - 1;
       setCurrentPage(p);
+    remember();
       renderPage(p);
     }
   };
@@ -172,6 +193,7 @@ export function usePdfViewer(
     if (currentPage() < numPages()) {
       const p = currentPage() + 1;
       setCurrentPage(p);
+    remember();
       renderPage(p);
     }
   };
@@ -179,6 +201,7 @@ export function usePdfViewer(
   const goToPage = (pageNum: number) => {
     if (pageNum >= 1 && pageNum <= numPages()) {
       setCurrentPage(pageNum);
+    remember();
       renderPage(pageNum);
     }
   };
@@ -187,16 +210,19 @@ export function usePdfViewer(
 
   const zoomIn = () => {
     setScale(Math.min(scale() + 0.25, 3.0));
+    remember();
     renderPage(currentPage());
   };
 
   const zoomOut = () => {
     setScale(Math.max(scale() - 0.25, 0.25));
+    remember();
     renderPage(currentPage());
   };
 
   const fitToWidth = () => {
     setScale(1.0);
+    remember();
     renderPage(currentPage());
   };
 
@@ -244,6 +270,8 @@ export function usePdfViewer(
   });
 
   onCleanup(() => {
+    loadGeneration++;
+    renderGeneration++;
     if (renderTaskRef) {
       try { renderTaskRef.cancel(); } catch { /* ignore */ }
     }

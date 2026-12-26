@@ -4,9 +4,19 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { createSignal, createEffect, createMemo, on, Show, lazy, Suspense, batch } from "solid-js";
+import { createSignal, createEffect, createMemo, on, For, Show, lazy, Suspense, batch } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { EmptyStateProjectActive } from "./components/layout/center-pane/EmptyStateProjectActive";
+import { RunningJobs } from "./components/activity/RunningJobs";
+import { SourceReview } from "./components/project-dashboard/SourceReview";
+import { readWorkspace, TextPositions, sourceKey, type SearchResume, type ReviewWorkspace } from "./hooks/project/reviewWorkspace";
+import { ProjectHealth } from "./components/project-dashboard/ProjectHealth";
+import { IndexControls, indexingLabel } from "./components/search/IndexControls";
+import { useEvidenceAvailability } from "./hooks/useEvidenceAvailability";
+import { ReportHistory } from "./components/report/ReportHistory";
+import { searchEntry } from "./hooks/useAppActions";
+import { resolveEvidenceSources } from "./hooks/evidenceSources";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { useFileManager, useHashManager, useDatabase, useProject, useProcessedDatabases, useHistoryContext, usePreferenceEffects, useKeyboardHandler, createSearchHandlers, createContextMenuBuilders, createCommandPaletteActions, useAppState, useDatabaseEffects, useCenterPaneTabs, useActivityManager, useEntryNavigation, useActivityLogging, useProjectActions, useMenuActions, useLoadingState, useSearchIndex, useWorkspaceMode, TAB_MODULE_MAP, type DetailViewType } from "./hooks";
 import { useAppLifecycle } from "./hooks/useAppLifecycle";
 import { useAppHandlers } from "./hooks/useAppHandlers";
@@ -21,7 +31,9 @@ import { AppHeader } from "./components/layout/AppHeader";
 import { useWorkspaceProfiles } from "./hooks/useWorkspaceProfiles";
 import type { DiscoveredFile } from "./types";
 import type { ViewerMetadata } from "./types/viewerMetadata";
-import { entryTarget } from "./components/bookmarks/entryTarget";
+import { ViewerContext,ViewerMemory } from "./components/investigation/viewerMemory";
+import { FileReview,Resume,Timeline,restoreFiles,fileKey,layouts,layoutDefaults,verdicts,eventGroup,type ReviewFile,type Layout,type SavedLayout,type Verdict } from "./components/investigation/Workspace";
+import { entryTarget,resolveEntry } from "./components/bookmarks/entryTarget";
 import { BookmarkEditDialog } from "./components/bookmarks/BookmarkEditDialog";
 import type { SelectedEntry } from "./components/EvidenceTree";
 import { createPreferences, getPreference, getRecentProjects } from "./components/preferences";
@@ -170,10 +182,52 @@ function App() {
           caseDocuments, setCaseDocuments } = project;
   
   const { leftPanelTab, setLeftPanelTab, leftPanelMode, setLeftPanelMode } = leftPanel;
-  const [bookmarkNotesTab, setBookmarkNotesTab] = createSignal<"bookmarks" | "notes">("bookmarks");
+  const [bookmarkNotesTab, setBookmarkNotesTab] = createSignal<"all" | "bookmarks" | "notes">("all");
+  const [selectedFindings,setSelectedFindings] = createSignal<import("./components/report/types").Finding[]>();
+  const [revision, setRevision] = createSignal<import("./components/report/wizard/revision").Revision>();
+  const [issued, setIssued] = createSignal<import("./types/project").ProjectReportRecord>();
+  const [activityView, setActivityView] = createSignal<"Timeline" | "History" | "Running" | "Errors">("Timeline");
+  const [lastResult, setLastResult] = createSignal("");
+  const [overview, setOverview] = createSignal(false);
+  const [reportsVisible, setReportsVisible] = createSignal(false);
+  // Save and activity updates replace the project object. Only a change of case
+  // should discard navigation, report state and the return link to search.
+  const caseIdentity = createMemo(() => projectManager.project()?.project_id);
+  const restoredWorkspace = createMemo(on(caseIdentity, () => readWorkspace(projectManager.project()?.ui_state)));
+  const [findingsFilter,setFindingsFilter] = createSignal("");
+  const [pendingOnly,setPendingOnly] = createSignal(false);
+  const [reviewedSources,setReviewedSources] = createSignal(new Set<string>());
+  const viewerMemory = new ViewerMemory(()=>reviewChanged());
+  const [records,setRecords]=createSignal(new Map<string,ReviewFile>());
+  const [layout,setLayout]=createSignal<Layout>();
+  const [presets,setPresets]=createSignal<Partial<Record<Layout,SavedLayout>>>({});
+  let captureSearch: (()=>SearchResume) | undefined;
+  const availability = useEvidenceAvailability(caseIdentity, fileManager.discoveredFiles, fileManager.scanningEvidence);
+  createEffect(on(caseIdentity, () => {
+    setReportsVisible(false);
+    setOverview(false);
+    setRevision(undefined);
+    setIssued(undefined);
+    setSelectedFindings(undefined);
+    const saved = restoredWorkspace();
+    setBookmarkNotesTab(saved?.findingsTab ?? "all");
+    setFindingsFilter(saved?.findingsFilter ?? "");
+    setPendingOnly(saved?.pendingOnly ?? false);
+    setReviewedSources(new Set(saved?.reviewedSources));
+    setLeftPanelMode(saved?.panelMode ?? "tabs");
+    setLastResult(saved?.lastResult ?? "");
+    setSearchInitialQuery(undefined);
+    setShowSearchPanel(false);
+    setActivityView(saved?.timeline===false?"History":"Timeline");
+    viewerMemory.restore(saved?.viewerPositions);
+    setRecords(restoreFiles(saved?.fileReviews));
+    setLayout(saved?.layout && layouts.includes(saved.layout)?saved.layout:undefined);
+    setPresets(saved?.presets??{});
+  }));
   const showPanel = (tab: import("./components/layout/Sidebar").LeftPanelTab) => {
     setLeftCollapsed(false);
-    setLeftPanelMode("tabs");
+    setReportsVisible(false);
+    setOverview(tab === "dashboard");
     setLeftPanelTab(tab);
   };
   
@@ -349,6 +403,51 @@ function App() {
   // Unified Center Pane Tabs - new unified tab management
   // ===========================================================================
   const centerPaneTabs = useCenterPaneTabs();
+  const [trail, setTrail] = createSignal<string[]>([]);
+  const [cursor, setCursor] = createSignal(-1);
+  const textPositions = new TextPositions(()=>reviewChanged());
+  const reviewModes = new Map<string, ReturnType<typeof entryContentViewMode>>();
+  createEffect(on(caseIdentity, () => {
+    setTrail([]); setCursor(-1); reviewModes.clear(); textPositions.clear();
+    const saved = restoredWorkspace();
+    saved?.positions.forEach(([key,pos])=>textPositions.set(key,pos));
+    saved?.modes.forEach(([id,mode])=>reviewModes.set(id,mode));
+  }));
+  createEffect(on(centerPaneTabs.activeTabId, id => {
+    if (!id) return;
+    setOverview(false);
+    setReportsVisible(false);
+    if (trail()[cursor()] === id) return;
+    const next = [...trail().slice(0, cursor() + 1), id].slice(-100);
+    setTrail(next);
+    setCursor(next.length - 1);
+  }));
+  const adjacent = (direction: number) => {
+    const open = new Set(centerPaneTabs.tabs().map(tab => tab.id));
+    for (let i = cursor() + direction; i >= 0 && i < trail().length; i += direction) {
+      if (open.has(trail()[i]) && trail()[i] !== centerPaneTabs.activeTabId()) return i;
+    }
+    return -1;
+  };
+  const activateTab = (id: string) => {
+    const tab = centerPaneTabs.tabs().find(item => item.id === id);
+    if (!tab) return;
+    batch(() => {
+      setOverview(false);
+      setReportsVisible(false);
+      const parent = tab.file ?? fileManager.discoveredFiles().find(file => file.path === tab.entry?.containerPath);
+      if (parent) fileManager.setActiveFile(parent);
+      if (tab.entry || tab.documentEntry) setEntryContentViewMode(reviewModes.get(id) ?? "auto");
+      centerPaneTabs.setActiveTabId(id);
+      centerPaneTabs.setViewMode(tab.type === "export" ? "export" : tab.entry || tab.documentEntry ? "document" : "info");
+    });
+  };
+  const travel = (direction: number) => {
+    const index = adjacent(direction);
+    if (index < 0) return;
+    setCursor(index);
+    activateTab(trail()[index]);
+  };
   const activeViewerEntryKey = createMemo(() => {
     const tab = centerPaneTabs.activeTab();
     if (tab?.type === "entry" && tab.entry) {
@@ -415,6 +514,11 @@ function App() {
   };
 
   /** Opens the export tab and switches the left panel to the drives/sources view */
+  const openGuide = () => {
+    setOverview(false);
+    setReportsVisible(false);
+    centerPaneTabs.openHelpTab();
+  };
   const openExportWithDrives = () => {
     centerPaneTabs.openExportTab();
     showPanel("drives");
@@ -477,11 +581,18 @@ function App() {
     return fileManager.fileInfoMap().get(active.path);
   };
   
+  const openJobs = (view: "Running" | "Errors") => {
+    setActivityView(view);
+    showPanel("activity");
+  };
+  const failedActivities = createMemo(() => activities().filter(a => a.status === "failed"));
+  const jobErrors = () => failedActivities().length + hashManager.verificationErrors().size + Number(!!searchIndex.indexError());
+
   // Activity progress items for status bar
   const activityProgressItems = (): import("./components").ProgressItem[] => {
     const active = activities().filter(a => a.status === "running" || a.status === "pending" || a.status === "paused");
     const activityItems = active.map(activity => {
-      const typeLabel = activity.type === "archive" ? "Archive" : activity.type === "triage" ? "Triage" : activity.type === "memory" ? "Memory" : activity.type === "export" ? "Export" : "Copy";
+      const typeLabel = activity.type === "archive" ? "Archive" : activity.type === "triage" ? "Triage" : activity.type === "memory" ? "Memory" : activity.type === "export" ? "Export" : activity.type === "tool" ? "Tool" : "Copy";
       let detail = activity.progress?.currentFile ? getBasename(activity.progress.currentFile) : "preparing...";
       if (activity.type === "triage" && activity.progress) {
         const p = activity.progress;
@@ -518,18 +629,40 @@ function App() {
     const batches = hashManager.activeBatches();
     const hashItems = batches.filter(b => !b.done).map(batch => ({
       id: batch.id,
-      label: `# Hash ${batch.completedFiles}/${batch.totalFiles}${batch.paused ? " ⏸" : ""}`,
+      label: `${batch.stopping ? "Finishing active files · " : !batch.ready ? "Preparing · " : ""}${batch.algorithm} · ${batch.completedFiles}/${batch.totalFiles} files${batch.paused ? " · Queue paused" : ""}`,
+      onClick: () => showPanel("evidence"),
       progress: batch.percent,
       indeterminate: batch.percent === 0 && !batch.paused,
       isPausable: true,
       isPaused: batch.paused,
-      onCancel: batch.paused
+      controlError: batch.controlError,
+      onStopPending: batch.ready && !batch.stopping && batch.totalFiles > 1 ? hashManager.stopHashQueue : undefined,
+      onCancel: !batch.ready || batch.stopping || batch.totalFiles <= 1 ? undefined : batch.paused
         ? () => hashManager.resumeHashQueue()
         : () => hashManager.pauseHashQueue(),
-      cancelTitle: batch.paused ? "Resume hashing" : "Pause hashing",
+      cancelTitle: batch.paused ? "Resume hash queue" : "Pause hash queue",
     }));
     
-    return [...hashItems, ...activityItems];
+    const items: import("./components").ProgressItem[] = [...hashItems, ...activityItems];
+    if (!hashItems.length) {
+      for (const [path, status] of fileManager.fileStatusMap()) {
+        if (status.status !== "hashing") continue;
+        items.push({ id: "verify-" + path, label: "Hashing " + getBasename(path),
+          progress: status.progress, indeterminate: !status.progress, onClick: () => showPanel("evidence") });
+      }
+    }
+    if (searchIndex.indexing()) {
+      const progress = searchIndex.indexProgress();
+      items.unshift({
+        id: "search-index",
+        label: searchIndex.stopping() ? "Stopping indexing…" :
+          (searchIndex.paused() ? "Paused · " : "") + indexingLabel(progress),
+        progress: progress?.percent ?? 0,
+        indeterminate: !progress?.filesTotal || progress.phase === "done",
+        onClick: () => openJobs("Running"),
+      });
+    }
+    return items;
   };
 
   // Stable case documents path - only changes when explicit case documents path changes
@@ -670,9 +803,11 @@ function App() {
   };
 
   const handleNoteFromSelection = (selectedText: string, entryPath: string, entryName: string) => {
+    const entry = centerPaneTabs.activeTab()?.entry;
+    const target = entry?.entryPath === entryPath ? entryTarget(entry) : { target_path: entryPath };
     projectManager.addNote({
       target_type: "file",
-      target_path: entryPath,
+      ...target,
       title: `Selection from ${entryName}`,
       content: selectedText,
     });
@@ -707,15 +842,7 @@ function App() {
       allowDirectories: true,
       onDrop: async (_files, paths) => {
         if (paths && paths.length > 0) {
-          // Determine the directory from the first dropped file
-          const firstPath = paths[0];
-          const dirPath = getDirname(firstPath);
-          if (dirPath) {
-            // Go through the project wizard for a unified flow
-            setPendingProjectRoot(dirPath);
-            setShowProjectWizard(true);
-            announce(`Opening project wizard for dropped files`);
-          }
+          await addSources(paths);
         } else {
           toast.info("File paths not available - please use the browse button");
         }
@@ -731,7 +858,23 @@ function App() {
   // Project Actions (extracted to useProjectActions hook)
   // =========================================================================
   
+  function captureReview():ReviewWorkspace {
+    const open = new Set(centerPaneTabs.tabs().map(tab=>tab.id));
+    const modes = new Map([...reviewModes].filter(([id])=>open.has(id)));
+    const active = centerPaneTabs.activeTab();
+    if (active?.entry || active?.documentEntry) modes.set(active.id,entryContentViewMode());
+    return {
+      version:1, panelMode:leftPanelMode(),findingsTab:bookmarkNotesTab(),
+      findingsFilter:findingsFilter(), pendingOnly:pendingOnly(),
+      modes:[...modes],positions:[...textPositions].slice(-100),
+      search:captureSearch?.() ?? restoredWorkspace()?.search, lastResult:lastResult(),
+      reviewedSources:[...reviewedSources()],
+      viewerPositions:viewerMemory.snapshot(),fileReviews:[...records().values()],
+      layout:layout(),presets:presets(),timeline:activityView()!=="History",
+    };
+  }
   const projectActions = useProjectActions({
+    reviewWorkspace: captureReview,
     fileManager,
     hashManager,
     projectManager,
@@ -891,6 +1034,12 @@ function App() {
   let projectLoadInProgress = false;
   let projectSetupInProgress = false;
   const projectActionBusy = () => projectLoadInProgress || projectSetupInProgress;
+  const reviewChanged = () => {
+    if (!projectActionBusy() && projectManager.hasProject() && !projectManager.modified()) projectManager.markModified();
+  };
+  createEffect(on([fileManager.selectedFiles,fileManager.typeFilter,centerPaneTabs.activeTabId,treeExpansionState,
+    leftPanelTab,layout,presets,activityView,entryContentViewMode,findingsFilter,pendingOnly,reviewedSources,bookmarkNotesTab,leftPanelMode,
+    leftWidth,rightWidth,leftCollapsed,rightCollapsed,lastResult],reviewChanged,{defer:true}));
   const notifyProjectActionBusy = () => {
     toast.info(
       "Project Action In Progress",
@@ -928,6 +1077,11 @@ function App() {
       if (!canProceed) return;
       await globalLoading.run("Loading project…", () => _handleLoadProject(path));
     } finally {
+      if (projectManager.hasProject()) {
+        const active = centerPaneTabs.activeTab();
+        const mode = active && reviewModes.get(active.id);
+        if (mode && (active.entry || active.documentEntry)) setEntryContentViewMode(mode);
+      }
       projectLoadInProgress = false;
     }
   };
@@ -965,17 +1119,50 @@ function App() {
   };
   const handleSaveProject = () => runManualSave(_handleSaveProject);
   const handleSaveProjectAs = () => runManualSave(_handleSaveProjectAs);
+  const [pendingSources, setPendingSources] = createSignal<DiscoveredFile[]>([]);
+  const [docsVersion, refreshDocs] = createSignal(1);
+  const addSources = async (paths: string[]) => {
+    const id = projectManager.project()?.project_id;
+    try {
+      const files = await globalLoading.run("Checking evidence sources…", () => resolveEvidenceSources(paths));
+      if (!files) return;
+      if (!files.length) return toast.info("No supported evidence found");
+      const existing = new Set(fileManager.discoveredFiles().map(file => file.path));
+      const additions = files.filter(file => !existing.has(file.path));
+      if (!additions.length) return toast.info("These images are already in the project");
+      if (!await ask(`${id ? "Add to this project" : "Create a project with these additional sources"}?\n${additions.length} new images. Folders include subfolders.\n\n${paths.join("\n")}\n\n${additions.slice(0, 6).map(file => file.path).join("\n")}${additions.length > 6 ? "\n…" : ""}`, { title: "Review evidence sources" })) return;
+      if (id !== projectManager.project()?.project_id) return toast.info("Project changed. Select the sources again.");
+      if (!id) {
+        setPendingSources(additions);
+        setPendingProjectRoot(null);
+        setShowProjectWizard(true);
+        return;
+      }
+      fileManager.addEvidenceBatch(additions);
+      projectManager.markModified();
+      showPanel("evidence");
+      announce("Evidence added");
+      toast.success("Evidence added", String(additions.length) + " new images");
+    } catch (error) { toast.error("Could not add evidence", String(error)); }
+  };
+  const browseSources = async (directory: boolean) => {
+    if (!isTauri) return toast.info("Open the desktop app to add evidence");
+    const paths = await open({ directory, multiple: true, title: directory ? "Add evidence folders" : "Select images or first segments" });
+    if (paths) await addSources(paths);
+  };
   const handleProjectSetupComplete = async (locations: import("./components").ProjectLocations) => {
     if (projectActionBusy()) {
       notifyProjectActionBusy();
       return;
     }
+    if (pendingSources().length && !locations.skipEvidenceScan) locations.additionalEvidence = pendingSources();
     projectSetupInProgress = true;
     try {
       const canProceed = await closeCurrentProject("new-project");
       if (!canProceed) return;
       await globalLoading.run("Setting up project…", () => _handleProjectSetupComplete(locations));
     } finally {
+      setPendingSources([]);
       projectSetupInProgress = false;
     }
   };
@@ -1011,7 +1198,16 @@ function App() {
     globalLoading.run("Scanning for evidence…", async () => {
       const projectId = projectManager.project()?.project_id;
       const previous = fileManager.discoveredFiles();
+      const selection = new Set(fileManager.selectedFiles());
+      const active = fileManager.activeFile();
+      const root = fileManager.scanDir().replace(/[\\/]+$/, "");
+      const external = previous.filter(file => !file.path.startsWith(root + "/") && !file.path.startsWith(root + "\\"));
       await fileManager.scanForFiles();
+      if (projectId !== projectManager.project()?.project_id) return;
+      fileManager.addEvidenceBatch(fileManager.statusKind() === "error" ? previous : external);
+      const restored = fileManager.discoveredFiles();
+      fileManager.setSelectedFiles(new Set(restored.filter(f => selection.has(f.path)).map(f => f.path)));
+      fileManager.setActiveFile(restored.find(f => f.path === active?.path) ?? null);
       if (projectId === projectManager.project()?.project_id && fileManager.statusKind() !== "error") {
         hashManager.invalidateChangedImages(previous, fileManager.discoveredFiles());
       }
@@ -1019,6 +1215,26 @@ function App() {
         projectManager.markModified();
       }
     });
+  const refreshDocuments = (path: string | null) => {
+    if (!path) return toast.info("Choose a case documents folder first");
+    setCaseDocumentsPath(path);
+    setCaseDocuments([]);
+    refreshDocs(n => n + 1);
+    showPanel("casedocs");
+  };
+  const changeLocation = async (role: "evidence_path" | "processed_db_path" | "case_documents_path" | "exports_path") => {
+    if (!isTauri) return toast.info("Open the desktop app to change project folders");
+    const projectId = projectManager.project()?.project_id;
+    const path = await open({ directory: true, multiple: false, title: "Choose project folder" });
+    if (!path || projectId !== projectManager.project()?.project_id) return;
+    const locations = projectManager.projectLocations();
+    if (!locations) return toast.info("Project locations unavailable");
+    projectManager.updateLocations({ ...locations, [role]:path, auto_discovered:false, configured_at:new Date().toISOString() });
+    if (role === "case_documents_path") refreshDocuments(path);
+    if (role === "processed_db_path") await handleLocationSelect(path, "processed");
+    if (role === "evidence_path") fileManager.setScanDir(path);
+    toast.success("Project folder updated", path);
+  };
   const handleCloseProject = () => closeCurrentProject("close-project");
   
   // ===========================================================================
@@ -1038,7 +1254,7 @@ function App() {
     setBookmarkEntry(entry);
   };
 
-  const { handleLocationSelect, handleQuickAction } = useAppHandlers({
+  const { handleLocationSelect, handleQuickAction, commands: actions } = useAppHandlers({
     onBookmarkActive: handleBookmarkActive,
     processedDbManager,
     fileManager,
@@ -1102,6 +1318,79 @@ function App() {
     );
   };
 
+  const sourcesByPath=createMemo(()=>new Map(fileManager.discoveredFiles().map(file=>[file.path,file])));
+  const reviewList=createMemo(()=>{
+    const sources=sourcesByPath();
+    return [...records().values()].filter(r=>{
+      const source=sources.get(r.entry.containerPath);
+      return source && r.source===sourceKey(source);
+    }).sort((a,b)=>b.at.localeCompare(a.at));
+  });
+  const reviewEntry=createMemo(()=>{
+    const entry=centerPaneTabs.activeTab()?.entry;
+    if(projectManager.hasProject() && entry && !entry.isDir && !entry.isDiskFile && sourcesByPath().has(entry.containerPath))return entry;
+  });
+  function assess(entry:SelectedEntry,decision?:Verdict){
+    const parent=sourcesByPath().get(entry.containerPath);
+    if(!parent)return;
+    const key=fileKey(entry), source=sourceKey(parent);
+    const previous=records().get(key);
+    const status=decision??(previous?.source===source?previous.status:"Pending");
+    if(!decision && previous?.source===source && reviewList()[0]===previous)return;
+    const {metadata:_metadata,ntfs:_ntfs,...target}=entry;
+    setRecords(prev=>new Map(prev).set(key,{entry:target,source,status,at:new Date().toISOString()}));
+    if(decision)projectManager.logActivity("file","assess",decision+" · "+entry.name,entryTarget(entry).target_path);
+    reviewChanged();
+  }
+  createEffect(on(reviewEntry,entry=>{if(entry)assess(entry);}));
+  function openReviewFile(entry:SelectedEntry){
+    const existing=centerPaneTabs.tabs().find(t=>t.entry && fileKey(t.entry)===fileKey(entry));
+    if(existing)return activateTab(existing.id);
+    setReportsVisible(false);setOverview(false);
+    const parent=sourcesByPath().get(entry.containerPath);
+    if(parent)fileManager.setActiveFile(parent);
+    entryNav.handleSelectEntry(entry);
+  }
+  function openFinding(item:import("./types/project").ProjectBookmark|import("./types/project").ProjectNote){
+    const entry=resolveEntry(item,fileManager.discoveredFiles());
+    showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);
+    setFindingsFilter("name" in item?item.name:item.title);
+    if(entry)openReviewFile(entry);
+    else if(item.target_path){
+      const source=sourcesByPath().get(item.target_path);
+      if(source)void entryNav.handleSelectEvidenceFile(source);
+    }
+  }
+  function eventTarget(e:import("./types/project").ActivityLogEntry):(()=>void)|undefined{
+    const group=eventGroup(e);
+    if(group==="Reports & exports" && /report/i.test(e.action+" "+e.description))return ()=>{setOverview(false);setReportsVisible(true);};
+    if(group==="Findings")return ()=>{showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);setFindingsFilter(e.file_path??"");};
+    if(!e.file_path)return;
+    const file=sourcesByPath().get(e.file_path);
+    if(file)return ()=>{showPanel("evidence");void entryNav.handleSelectEvidenceFile(file);};
+    const record=reviewList().find(r=>entryTarget(r.entry).target_path===e.file_path);
+    if(record)return ()=>openReviewFile(record.entry);
+  }
+  function applyLayout(name:Layout,reset=false){
+    const fallback=layoutDefaults(name);
+    const value=(!reset&&presets()[name])||fallback;
+    const width=(n:number,defaultWidth:number)=>Number.isFinite(n)?Math.min(Math.max(250,n),Math.max(260,Math.floor(window.innerWidth*.4))):defaultWidth;
+    batch(()=>{
+      setLayout(name);
+      showPanel(name==="Findings"?"bookmarks":name==="Report"?"dashboard":"evidence");
+      if(name==="Findings")setBookmarkNotesTab("all");
+      if(name==="Report"){setOverview(false);setReportsVisible(true);}
+      setLeftPanelMode(value.mode==="unified"?"unified":"tabs");
+      setLeftWidth(width(value.left,fallback.left));setRightWidth(width(value.right,fallback.right));
+      setLeftCollapsed(value.hideLeft===true);setRightCollapsed(value.hideRight===true);
+      if(reset)setPresets(prev=>({...prev,[name]:undefined}));
+    });
+  }
+  function saveLayout(name:Layout){
+    setPresets({...presets(),[name]:{left:leftWidth(),right:rightWidth(),hideLeft:leftCollapsed(),hideRight:rightCollapsed(),mode:leftPanelMode()}});
+    toast.success("Layout saved",name+" · this project");
+  }
+
   const handleHashActive = () => {
     const entry = activeHashEntry();
     if (entry && !entry.isDir) {
@@ -1118,7 +1407,9 @@ function App() {
   // ===========================================================================
   log.debug("Registering keyboard handler...");
   useKeyboardHandler({
-    onBookmarkActive: handleBookmarkActive,
+    onBookmarkActive: actions.bookmark_add.run,
+    onSearch: actions.open_search.run,
+    onReport: actions.generate_report.run,
     setShowCommandPalette,
     setShowSettingsPanel,
     setShowSearchPanel,
@@ -1143,7 +1434,27 @@ function App() {
   });
   
   // Command palette actions - uses extracted factory
-  const commandPaletteActions = createCommandPaletteActions({
+  const projectActionsForHome: import("./components/layout/center-pane/types").ProjectActions = {
+              files: fileManager.discoveredFiles,
+              busy: fileManager.busy,
+              scanDir: fileManager.scanDir,
+              onSelect: file => { showPanel("evidence"); entryNav.handleSelectEvidenceFile(file); },
+              onScan: isTauri ? () => { showPanel("evidence"); void handleScanEvidence(); } : undefined,
+              onBrowse: isAcquireBrowse() || isFullEdition()
+                ? () => showPanel("evidence") : undefined,
+              onActivity: isFullEdition()
+                ? () => showPanel("activity") : undefined,
+              onSearch: isFullEdition() ? actions.open_search.run : undefined,
+              onReport: isFullEdition() ? actions.generate_report.run : undefined,
+              onSaved: isFullEdition() ? () => { setBookmarkNotesTab("bookmarks"); showPanel("bookmarks"); } : undefined,
+            };
+  const paletteBindings: Record<string, typeof actions.hash_all> = {
+    verify: actions.hash_all, "verify-selected": actions.hash_selected,
+    report: actions.generate_report, search: actions.open_search, export: actions.export_selected,
+    "evidence-collection": actions.evidence_collection, "evidence-collection-list": actions.collection_list,
+    "show-bookmarks": actions.show_bookmarks, deduplication: actions.deduplication, settings: actions.open_settings,
+  };
+  const paletteDefaults = createCommandPaletteActions({
     fileManager,
     hashManager,
     setCurrentViewMode,
@@ -1155,14 +1466,14 @@ function App() {
     setShowProjectWizard,
     setShowSearchPanel,
     hasProject: () => !!projectManager.hasProject(),
-    onOpenEvidenceCollection: () => centerPaneTabs.openEvidenceCollection(),
-    onOpenEvidenceCollectionList: () => centerPaneTabs.openEvidenceCollectionList(),
+    onOpenEvidenceCollection: actions.evidence_collection.run,
+    onOpenEvidenceCollectionList: actions.collection_list.run,
     onOpenDirectory: handleOpenDirectory,
     onOpenProject: handleLoadProject,
     onNewProject: handleNewProject,
     onCloseProject: () => { void handleCloseProject(); },
-    onOpenHelp: () => centerPaneTabs.openHelpTab(),
-    onOpenExport: () => openExportWithDrives(),
+    onOpenHelp: openGuide,
+    onOpenExport: actions.export_selected.run,
     onToggleQuickActions: () => setShowQuickActions((prev) => !prev),
     onHashActive: handleHashActive,
     hasHashTarget: () => !!activeHashEntry() || !!fileManager.activeFile(),
@@ -1172,13 +1483,13 @@ function App() {
     onShowProcessed: () => showPanel("processed"),
     onShowCaseDocs: () => showPanel("casedocs"),
     onShowActivity: () => showPanel("activity"),
-    onShowBookmarks: () => showPanel("bookmarks"),
+    onShowBookmarks: actions.show_bookmarks.run,
     onCloseActiveTab: () => {
       const tabId = centerPaneTabs.activeTabId();
       if (tabId) centerPaneTabs.closeTab(tabId);
     },
     onCloseAllTabs: () => centerPaneTabs.closeAllTabs(),
-    onDeduplication: () => setShowDedupPanel(true),
+    onDeduplication: actions.deduplication.run,
     onShowPerformance: () => setShowPerformancePanel(true),
     setShowMergeWizard,
     setShowImportWizard,
@@ -1220,20 +1531,20 @@ function App() {
     onKeyboardShortcuts: () => setShowShortcutsModal(true),
     onCommandPalette: () => setShowCommandPalette(true),
     onNewProject: handleNewProject,
-    onExport: () => { if (projectManager.hasProject()) openExportWithDrives(); },
-    onGenerateReport: () => { if (projectManager.hasProject()) setShowReportWizard(true); },
+    onExport: actions.export_selected.run,
+    onGenerateReport: actions.generate_report.run,
     onScanEvidence: () => handleScanEvidence(),
     onToggleQuickActions: () => setShowQuickActions((prev) => !prev),
     onShowEvidence: () => showPanel("evidence"),
     onShowCaseDocs: () => showPanel("casedocs"),
     onShowProcessed: () => showPanel("processed"),
-    onEvidenceCollection: () => { if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollection(); },
-    onSearchEvidence: () => setShowSearchPanel(true),
+    onEvidenceCollection: actions.evidence_collection.run,
+    onSearchEvidence: actions.open_search.run,
     onSettings: () => setShowSettingsPanel(true),
     onCloseAllTabs: () => centerPaneTabs.closeAllTabs(),
-    onHashAll: () => hashManager.hashAllFiles(),
-    onEvidenceCollectionList: () => { if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollectionList(); },
-    onUserGuide: () => centerPaneTabs.openHelpTab(),
+    onHashAll: actions.hash_all.run,
+    onEvidenceCollectionList: actions.collection_list.run,
+    onUserGuide: openGuide,
     onWelcomeScreen: () => setShowWelcomeModal(true),
     onCloseActiveTab: () => {
       const tabId = centerPaneTabs.activeTabId();
@@ -1249,18 +1560,18 @@ function App() {
       }
       toast.info(enabled ? "Auto-save enabled" : "Auto-save disabled");
     },
-    onHashSelected: () => hashManager.hashSelectedFiles(),
+    onHashSelected: actions.hash_selected.run,
     onHashActive: handleHashActive,
     onStartTour: () => tour.start(),
     onShowDashboard: () => showPanel("dashboard"),
     onShowActivity: () => showPanel("activity"),
-    onShowBookmarks: () => showPanel("bookmarks"),
+    onShowBookmarks: actions.show_bookmarks.run,
     onViewInfo: () => setCurrentViewMode("info"),
     onViewHex: () => setCurrentViewMode("hex"),
     onViewText: () => setCurrentViewMode("text"),
     onCycleTheme: () => themeActions.cycleTheme(),
-    onSelectAllEvidence: () => fileManager.toggleSelectAll(),
-    onDeduplication: () => setShowDedupPanel(true),
+    onSelectAllEvidence: actions.select_all.run,
+    onDeduplication: actions.deduplication.run,
     onLoadAllInfo: () => fileManager.loadAllInfo(),
     onCleanCache: async () => {
       try {
@@ -1320,7 +1631,7 @@ function App() {
       const currentTab = leftPanelTab();
       const requiredModule = TAB_MODULE_MAP[currentTab];
       // Tabs without a required module (bookmarks, search) are always valid
-      if (requiredModule && !mods.includes(requiredModule)) {
+      if (!["dashboard", "activity", "evidence"].includes(currentTab) && requiredModule && !mods.includes(requiredModule)) {
         setLeftPanelTab(workspaceMode.getFirstEnabledTab());
       }
     }
@@ -1430,7 +1741,10 @@ function App() {
         )}
       </Show>
       <AppModals
-        commandPaletteActions={commandPaletteActions()}
+        commandPaletteActions={paletteDefaults().map(item => {
+          const action = paletteBindings[item.id];
+          return action ? { ...item, label: action.label, disabled: action.disabled(), onSelect: action.run } : item;
+        })}
         showCommandPalette={showCommandPalette}
         setShowCommandPalette={setShowCommandPalette}
         showShortcutsModal={showShortcutsModal}
@@ -1444,10 +1758,35 @@ function App() {
         onUpdateShortcut={(action, shortcut) => preferences.updateShortcut(action, shortcut)}
         onResetToDefaults={preferences.resetToDefaults}
         searchIndex={searchIndex}
+        resumeSearch={restoredWorkspace()?.search}
+        registerSearch={getter => { captureSearch = getter; }}
+        onSearchChange={() => {setLastResult(""); reviewChanged();}}
         showSearchPanel={showSearchPanel}
         setShowSearchPanel={setShowSearchPanel}
         onSearch={handleSearch}
-        onSelectSearchResult={handleSearchResultSelect}
+        sources={fileManager.discoveredFiles().map(f => f.path)}
+        onBookmarkResults={(hits, query) => {
+          let added = 0;
+          for (const hit of hits) {
+            const file = fileManager.discoveredFiles().find(f => f.path === (hit.containerPath || hit.path));
+            if (!file || hit.isDir || hit.id.startsWith("fts:")) continue;
+            const target = entryTarget(searchEntry(hit, file));
+            projectManager.addBookmark({ target_type: "file", name: hit.name, ...target, context: {...target.context, searchQuery: query} });
+            added++;
+          }
+          toast.info("Findings", `${added} of ${hits.length} results bookmarked`);
+        }}
+        onSelectSearchResult={hit => {
+          setReportsVisible(false);
+          setLastResult(hit.name);
+          setOverview(false);
+          if (hit.id.startsWith("fts:")) {
+            const note = hit.matchType?.includes("note");
+            setBookmarkNotesTab(note ? "notes" : "bookmarks");
+            showPanel(note || hit.matchType?.includes("bookmark") ? "bookmarks" : "activity");
+            toast.info("Project record", hit.name);
+          } else handleSearchResultSelect(hit);
+        }}
         searchInitialQuery={searchInitialQuery}
         onSearchInitialQueryConsumed={() => setSearchInitialQuery(undefined)}
         showDedupPanel={showDedupPanel}
@@ -1462,6 +1801,9 @@ function App() {
         onSelectRecentProject={handleOpenRecentProject}
         tour={tour}
         showProjectWizard={showProjectWizard}
+        onCancelSetup={() => setPendingSources([])}
+        pendingPaths={pendingSources().map(file => file.path)}
+        projectKey={caseIdentity()}
         setShowProjectWizard={setShowProjectWizard}
         pendingProjectRoot={pendingProjectRoot}
         setPendingProjectRoot={setPendingProjectRoot}
@@ -1483,6 +1825,12 @@ function App() {
         setShowSettingsPanel={setShowSettingsPanel}
         showReportWizard={showReportWizard}
         setShowReportWizard={setShowReportWizard}
+        revision={revision()}
+        initialFindings={selectedFindings()}
+        unavailable={availability.offline()}
+        pathCheck={availability.error() || (availability.checking() || fileManager.scanningEvidence() ? "Checking evidence paths…" : undefined)}
+        onResetRevision={() => {setRevision(undefined);setSelectedFindings(undefined);}}
+        onIssued={record => { if (record) { setIssued(record); setReportsVisible(true); } }}
         initialReportType={initialReportType}
         setInitialReportType={setInitialReportType}
         showUpdateModal={showUpdateModal}
@@ -1544,7 +1892,7 @@ function App() {
         }}
         projectModified={projectManager.modified}
         onScan={() => handleScanEvidence()}
-        onHashSelected={() => hashManager.hashSelectedFiles()}
+        onHashSelected={actions.hash_selected.run}
         onLoadAll={() => fileManager.loadAllInfo()}
         compact={isCompact()}
         evidencePath={() => projectManager.projectLocations()?.evidence_path ?? (projectManager.hasProject() ? (fileManager.scanDir() || null) : null)}
@@ -1565,7 +1913,7 @@ function App() {
         }}
         caseDocumentsPath={() => projectManager.projectLocations()?.case_documents_path ?? (projectManager.hasProject() ? (caseDocumentsPath() ?? null) : null)}
         projectName={projectManager.projectName}
-        onLocationSelect={handleLocationSelect}
+        onLocationSelect={(path, id) => id === "documents" ? refreshDocuments(path) : handleLocationSelect(path, id)}
         workspaceModeId={workspaceMode.activeMode().id}
         onWorkspaceModeChange={(modeId) => workspaceMode.setMode(modeId)}
         onOpenWorkspaceSettings={() => setShowSettingsPanel(true)}
@@ -1680,7 +2028,7 @@ function App() {
         <main class="app-main">
             <AcquireLayout
               onSettings={() => setShowSettingsPanel(true)}
-              onHelp={() => centerPaneTabs.openHelpTab()}
+              onHelp={openGuide}
               onCommandPalette={() => setShowCommandPalette(true)}
               onOpenProject={handleLoadProject}
               onOpenRecentProject={handleOpenRecentProject}
@@ -1766,10 +2114,10 @@ function App() {
           bookmarkCount={projectManager.bookmarkCount}
           noteCount={projectManager.noteCount}
           isModuleEnabled={workspaceMode.isModuleEnabled}
-          onExport={() => openExportWithDrives()}
-          onReport={() => { if (projectManager.hasProject()) { setInitialReportType(undefined); setShowReportWizard(true); } }}
+          onExport={actions.export_selected.run}
+          onReport={actions.generate_report.run}
           onReportType={(type: string) => { if (projectManager.hasProject()) { setInitialReportType(type as import("./components/report/types").ReportType); setShowReportWizard(true); } }}
-          onExportSelected={() => openExportWithDrives()}
+          onExportSelected={actions.export_selected.run}
           onClearBookmarks={() => {
             const count = projectManager.bookmarkCount();
             if (count === 0) return;
@@ -1803,23 +2151,30 @@ function App() {
               toast.error("Export Failed", err instanceof Error ? err.message : String(err));
             }
           }}
-          onSearch={() => setShowSearchPanel(true)}
+          onSearch={actions.open_search.run}
           onSettings={() => setShowSettingsPanel(true)}
           onCommandPalette={() => setShowCommandPalette(true)}
-          onHelp={() => setShowShortcutsModal(true)}
-          onEvidenceCollection={() => {
-            if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollection();
-          }}
-          onEvidenceCollectionList={() => { if (projectManager.hasProject()) centerPaneTabs.openEvidenceCollectionList(); }}
+          collectionMode={workspaceMode.activeMode().id === "collection"}
+          reportsActive={reportsVisible()}
+          onHistory={() => { setOverview(false); setReportsVisible(true); }}
+          onHelp={openGuide}
+          onShortcuts={() => setShowShortcutsModal(true)}
+          onEvidenceCollection={actions.evidence_collection.run}
+          onEvidenceCollectionList={actions.collection_list.run}
           onScanEvidence={() => handleScanEvidence()}
-          onSelectAllEvidence={() => fileManager.toggleSelectAll()}
+          onSelectAllEvidence={actions.select_all.run}
           onLoadAllInfo={() => fileManager.loadAllInfo()}
-          onRefreshProcessed={() => { /* Refresh processed databases */ }}
-          onRefreshCaseDocs={() => { /* Refresh case documents */ }}
+          onDeduplication={actions.deduplication.run}
+          onRefreshProcessed={() => {
+            const path = projectManager.projectLocations()?.processed_db_path;
+            if (path) void handleLocationSelect(path, "processed");
+            else toast.info("Choose a processed database folder in project locations first");
+          }}
+          onRefreshCaseDocs={() => refreshDocuments(stableCaseDocsPath())}
           onToggleSidebar={() => setLeftCollapsed((prev) => !prev)}
           onToggleRightPanel={() => setRightCollapsed((prev) => !prev)}
           onToggleQuickActions={() => setShowQuickActions((prev) => !prev)}
-          onOpenHelpTab={() => centerPaneTabs.openHelpTab()}
+          onOpenHelpTab={openGuide}
           onShowPerformance={() => setShowPerformancePanel(true)}
           theme={themeActions.theme}
           resolvedTheme={themeActions.resolvedTheme}
@@ -1829,6 +2184,86 @@ function App() {
         <Show when={!leftCollapsed()}>
           <aside class="left-panel" style={{ width: `${isAcquireBrowse() ? leftWidth() : leftWidth() - 72}px` }}>
             {/* Panel Content Area — extracted to LeftPanelContent component */}
+            <Show when={leftPanelTab() === "dashboard" && projectManager.hasProject()}>
+              <div class="p-2 flex gap-2 flex-wrap text-xs border-b border-border max-h-[40%] overflow-auto">
+                <button class="text-accent" onClick={handleSaveProject}>Save</button>
+                <button class="text-accent" onClick={handleSaveProjectAs}>Save as…</button>
+                <button class="text-accent" onClick={() => setShowRecoveryModal(true)}>Recovery</button>
+                <button class="text-accent" onClick={() => setShowMergeWizard(true)}>Merge projects</button>
+                <button class="text-accent" onClick={() => setShowSettingsPanel(true)}>Settings</button>
+                <details class="w-full">
+                  <summary class="text-accent cursor-pointer">Project folders</summary>
+                  <div class="max-h-48 overflow-auto space-y-1">
+                    <For each={["evidence_path","processed_db_path","case_documents_path","exports_path"] as const}>{role =>
+                      <button class="block text-left break-all hover:underline" onClick={() => changeLocation(role)}>
+                        <strong>{{evidence_path:"Evidence scan",processed_db_path:"Databases",case_documents_path:"Case documents",exports_path:"Exports"}[role]}</strong>
+                        <br/>{projectManager.projectLocations()?.[role] || "Choose folder…"}
+                      </button>
+                    }</For>
+                  </div>
+                </details>
+                <Show when={centerPaneTabs.activeTab()}>{tab =>
+                  <button class="w-full text-left truncate" onClick={() => showPanel("evidence")}>Resume · {tab().title}</button>
+                }</Show>
+              </div>
+            </Show>
+            <Show when={leftPanelTab() === "activity"}>
+              <div class="p-2 flex flex-wrap gap-1 text-xs border-b border-border">
+                <For each={["Timeline","History","Running","Errors"] as const}>{view =>
+                  <button class="btn btn-sm" classList={{"text-accent":activityView() === view}} aria-pressed={activityView() === view} onClick={() => setActivityView(view)}>{view}</button>
+                }</For>
+              </div>
+              <Show when={activityView()==="Timeline"}>
+                <Timeline events={projectManager.project()?.activity_log??[]} canOpen={e=>!!eventTarget(e)} open={e=>eventTarget(e)?.()} />
+              </Show>
+              <Show when={activityView() === "Running"}>
+                <RunningJobs jobs={activityProgressItems()} index={searchIndex} />
+              </Show>
+              <Show when={activityView() === "Errors"}>
+                <div class="p-3 text-xs overflow-auto break-words space-y-3">
+                  <Show when={searchIndex.indexError()}>
+                    <section class="space-y-2">
+                      <h3 class="font-semibold">Search index</h3>
+                      <p class="text-warning">{searchIndex.indexError()}</p>
+                      <IndexControls index={searchIndex} onRetry={() => openJobs("Running")} />
+                    </section>
+                  </Show>
+                  <For each={failedActivities()}>{job => <p class="break-all">{job.destination} — {job.error}</p>}</For>
+                  <For each={[...hashManager.verificationErrors()]}>{([path, issue]) =>
+                    <section class="space-y-1">
+                      <p class="break-all"><strong>{getBasename(path)}</strong> · {issue.error}</p>
+                      <p class="text-txt-muted break-all">{path}</p>
+                      <Show when={fileManager.discoveredFiles().some(file => file.path === path)}>
+                        <button class="btn btn-secondary btn-sm" disabled={hashManager.activeBatches().some(batch => !batch.done)}
+                          onClick={() => void hashManager.retryVerification(path)}>Retry with {hashManager.selectedHashAlgorithm()}</button>
+                      </Show>
+                    </section>
+                  }</For>
+                  <Show when={!jobErrors()}>No current job errors</Show>
+                  <button class="block text-accent" onClick={() => showPanel("dashboard")}>Review project health</button>
+                </div>
+              </Show>
+            </Show>
+            <Show when={leftPanelTab() === "evidence" && projectManager.hasProject()}>
+              <div class="flex flex-wrap gap-1 p-2 border-b border-border text-xs max-h-[45%] overflow-auto">
+                <details class="w-full">
+                  <summary class="text-accent cursor-pointer font-semibold">Add evidence</summary>
+                  <div class="grid gap-1 max-h-48 overflow-auto py-1">
+                    <button class="btn btn-secondary btn-sm" onClick={() => browseSources(false)}>Forensic images</button>
+                    <button class="btn btn-secondary btn-sm" onClick={() => browseSources(true)}>Evidence folders</button>
+                    <button class="btn btn-secondary btn-sm" onClick={() => showPanel("drives")}>Physical drives and volumes</button>
+                    <button class="btn btn-secondary btn-sm" onClick={actions.evidence_collection.run}>Collect evidence</button>
+                    <button class="btn btn-secondary btn-sm" onClick={() => changeLocation("processed_db_path")}>Import processed databases…</button>
+                    <button class="btn btn-secondary btn-sm" onClick={() => changeLocation("case_documents_path")}>Set case documents folder…</button>
+                    <button class="btn btn-secondary btn-sm" onClick={() => showPanel("dashboard")}>Manage project folders</button>
+                  </div>
+                </details>
+                <button class="btn btn-secondary btn-sm" disabled={!fileManager.selectedFiles().size} onClick={actions.hash_selected.run}>Verify selected ({fileManager.selectedFiles().size})</button>
+                <button class="btn btn-secondary btn-sm" disabled={!fileManager.discoveredFiles().length} onClick={actions.hash_all.run}>Verify all ({fileManager.discoveredFiles().length})</button>
+                <button class="btn btn-secondary btn-sm" onClick={actions.collection_list.run}>Existing collections</button>
+              </div>
+            </Show>
+            <div class="flex-1 flex flex-col min-h-0" classList={{hidden: leftPanelTab() === "activity" && activityView() !== "History"}}>
             <LeftPanelContent
               leftPanelMode={leftPanelMode}
               leftPanelTab={leftPanelTab}
@@ -1837,8 +2272,8 @@ function App() {
               discoveredFiles={fileManager.discoveredFiles}
               activeFile={fileManager.activeFile}
               busy={fileManager.busy}
-              onSelectContainer={entryNav.handleSelectEvidenceFile}
-              onSelectEntry={entryNav.handleSelectEntry}
+              onSelectContainer={file => { setReportsVisible(false); setOverview(false); entryNav.handleSelectEvidenceFile(file); }}
+              onSelectEntry={openReviewFile}
               typeFilter={fileManager.typeFilter}
               onToggleTypeFilter={(type) => fileManager.toggleTypeFilter(type)}
               onClearTypeFilter={() => fileManager.setTypeFilter(null)}
@@ -1875,6 +2310,7 @@ function App() {
               onSelectProcessedDb={entryNav.handleSelectProcessedDb}
               onOpenProcessedDatabase={(db) => centerPaneTabs.openProcessedDatabase(db)}
               caseDocumentsPath={caseDocumentsPath}
+              docsVersion={docsVersion()}
               stableCaseDocsPath={stableCaseDocsPath}
               caseDocuments={caseDocuments}
               setCaseDocuments={setCaseDocuments}
@@ -1882,15 +2318,50 @@ function App() {
               projectManager={projectManager}
               toast={toast}
               onNavigateTab={showPanel}
-              canBrowseEvidence={workspaceMode.isModuleEnabled("forensicExplorer")}
-              onExport={workspaceMode.isModuleEnabled("reportExport") ? () => openExportWithDrives() : undefined}
-              onReport={workspaceMode.isModuleEnabled("reportExport") ? () => { setInitialReportType(undefined); setShowReportWizard(true); } : undefined}
+              onSearch={isFullEdition() ? actions.open_search.run : undefined}
+              health={<ProjectHealth review={<>
+                <Resume reviews={reviewList()} sources={fileManager.discoveredFiles()} reviewed={reviewedSources()} offline={availability.offline()}
+                  search={captureSearch?.().query??restoredWorkspace()?.search?.query??""}
+                  findings={[...(projectManager.project()?.bookmarks??[]),...(projectManager.project()?.notes??[])]}
+                  open={openReviewFile} openFinding={openFinding} openSearch={actions.open_search.run}
+                  openSource={file=>{showPanel("evidence");void entryNav.handleSelectEvidenceFile(file);}}
+                  timeline={()=>{showPanel("activity");setActivityView("Timeline");}} />
+                <FileReview files={reviewList()} open={openReviewFile}/>
+                <SourceReview files={fileManager.discoveredFiles()} reviewed={reviewedSources()}
+                offline={availability.offline()}
+                open={file=>{showPanel("evidence"); void entryNav.handleSelectEvidenceFile(file);}}
+                change={(file,checked)=>{
+                  const next = new Set(reviewedSources());
+                  if (checked) next.add(sourceKey(file)); else next.delete(sourceKey(file));
+                  setReviewedSources(next);
+                  projectManager.logActivity("file",checked?"reviewed":"reopened",checked?"Marked source reviewed":"Reopened source for review",file.path);
+                }} /></>} index={searchIndex} availability={availability} desktop={isTauri}
+                files={fileManager.discoveredFiles().length} scanning={fileManager.scanningEvidence()}
+                running={activityProgressItems().length} errors={jobErrors()} onJobs={openJobs}
+                onRescan={handleScanEvidence} onAdd={() => browseSources(false)} />}
+              indexStatus={() => searchIndex.indexError() ? "Limited coverage"
+                : searchIndex.indexing() ? "Indexing…" : searchIndex.opening() ? "Opening index…"
+                : searchIndex.indexReady() ? undefined : "Index unavailable"}
+              verificationErrors={hashManager.verificationErrors}
+              canBrowseEvidence={true}
+              onExport={workspaceMode.isModuleEnabled("reportExport") ? actions.export_selected.run : undefined}
+              onHistory={() => { setOverview(false); setReportsVisible(true); }}
+              findingsFilter={findingsFilter()} pendingOnly={pendingOnly()}
+              onFindingsFilter={(filter,pending)=>{setFindingsFilter(filter);setPendingOnly(pending);}}
+              onFindingReport={isFullEdition() ? findings => {
+                setRevision(undefined);
+                setSelectedFindings(findings);
+                setInitialReportType("forensic_examination");
+                setShowReportWizard(true);
+              } : undefined}
+              onReport={() => { setInitialReportType("forensic_examination"); setShowReportWizard(true); }}
               onExportSources={handleExportSources}
               onSourceAdd={handleSourceAdd}
               onSourceRemove={handleSourceRemove}
               onOpenProject={handleLoadProject}
               onNewProject={handleNewProject}
             />
+            </div>
           </aside>
         </Show>
 
@@ -1908,27 +2379,77 @@ function App() {
         </div>
 
         {/* Center Panel - Unified tabbed interface */}
-        <section class="center-panel" id="main-content">
+        <section class="center-panel relative" id="main-content">
+          <Show when={isFullEdition() && projectManager.hasProject()}>
+            <nav aria-label="Investigation layouts" class="flex flex-wrap items-center gap-2 px-3 py-1 border-b border-border text-xs bg-bg-secondary">
+              <span class="text-txt-muted">Layout</span>
+              <For each={layouts}>{name=>
+                <button class="rounded px-2 py-1 hover:bg-bg-panel" aria-pressed={layout()===name} classList={{"bg-accent/15 text-accent":layout()===name}} onClick={()=>applyLayout(name)}>{name}</button>
+              }</For>
+              <Show when={layout()}>{name=><>
+                <button class="ml-auto text-accent" title={"Remember these panel sizes and visibility for "+name()} onClick={()=>saveLayout(name())}>Save layout</button>
+                <button onClick={()=>applyLayout(name(),true)}>Reset</button>
+              </>}</Show>
+            </nav>
+          </Show>
+          <div class="relative flex flex-col flex-1 min-h-0">
+          <Show when={reportsVisible() && projectManager.hasProject()}>
+            <ReportHistory
+              records={projectManager.project()?.reports ?? []}
+              issued={issued()}
+              onClose={() => setReportsVisible(false)}
+              onFindings={actions.show_bookmarks.run}
+              onProject={() => showPanel("dashboard")}
+              onNew={data => {
+                setRevision(data);
+                setInitialReportType(data?.reportType);
+                setShowReportWizard(true);
+              }}
+            />
+          </Show>
+          <Show when={centerPaneTabs.activeTab() && !reportsVisible() && !overview()}>
+            <nav class="flex shrink-0 items-center px-3 py-1 gap-3 text-xs border-b border-border" aria-label="Review navigation">
+              <button disabled={adjacent(-1) < 0} class="disabled:opacity-40" onClick={() => travel(-1)}>← Back</button>
+              <button disabled={adjacent(1) < 0} class="disabled:opacity-40" onClick={() => travel(1)}>Forward →</button>
+              <button class="text-accent truncate" onClick={() => showPanel("dashboard")}>{projectManager.projectName()}</button>
+              <Show when={centerPaneTabs.activeTab()?.entry}>{entry =>
+                <button class="text-accent truncate" title={entry().containerPath} onClick={() => {
+                  const file = parentFileForEntry(entry());
+                  if (file) { showPanel("evidence"); centerPaneTabs.openEvidenceFile(file); }
+                }}>↑ {getBasename(entry().containerPath)}</button>
+              }</Show>
+              <span class="truncate">{centerPaneTabs.activeTab()?.title}</span>
+              <Show when={reviewEntry()}>{entry=>
+                <label class="ml-auto inline-flex items-center gap-1 shrink-0">File review
+                  <select aria-label="File review status" class="bg-bg-secondary rounded px-1 py-1"
+                    value={records().get(fileKey(entry()))?.status??"Pending"} onChange={e=>assess(entry(),e.currentTarget.value as Verdict)}>
+                    <For each={verdicts}>{s=><option value={s}>{s}</option>}</For>
+                  </select>
+                </label>
+              }</Show>
+            </nav>
+          </Show>
+          <Show when={lastResult() && !overview() && !reportsVisible()}>
+            <div class="flex gap-3 items-center border-b border-border px-3 py-1 text-xs">
+              <button class="text-accent shrink-0" onClick={actions.open_search.run}>← Back to results</button>
+              <span class="truncate">{lastResult()}</span>
+              <button class="ml-auto" aria-label="Dismiss search return" onClick={() => setLastResult("")}>×</button>
+            </div>
+          </Show>
+          <Show when={overview() && !reportsVisible() && centerPaneTabs.activeTab()}>
+            <div class="absolute inset-0 z-10 bg-bg-panel overflow-auto p-5">
+              <p class="text-xs text-txt-muted">{projectManager.modified() ? "Unsaved changes" : "Saved"} · {projectManager.bookmarkCount()} bookmarks · {projectManager.noteCount()} notes</p>
+              <button class="btn btn-primary my-3 max-w-full truncate" onClick={() => showPanel("evidence")}>Resume {centerPaneTabs.activeTab()?.title}</button>
+              <EmptyStateProjectActive projectName={projectManager.projectName} projectRoot={projectManager.rootPath}
+                evidenceCount={() => fileManager.discoveredFiles().length} actions={projectActionsForHome} />
+            </div>
+          </Show>
+          <div class="flex-1 min-h-0" inert={reportsVisible() || (overview() && !!centerPaneTabs.activeTab())}>
+          <ViewerContext.Provider value={viewerMemory}>
           <CenterPane
             tabs={centerPaneTabs.tabs}
             activeTabId={centerPaneTabs.activeTabId}
-            onTabSelect={(tabId) => {
-              // Reset entryContentViewMode to "auto" when switching to an entry/document tab
-              // so ContainerEntryViewer triggers auto-preview for the newly active tab
-              const tab = centerPaneTabs.tabs().find(t => t.id === tabId);
-              if (tab && (tab.type === "entry" || tab.type === "document")) {
-                setEntryContentViewMode("auto");
-              }
-              if (tab?.type === "evidence" && tab.file) {
-                fileManager.setActiveFile(tab.file);
-              } else if (tab?.type === "entry" && tab.entry) {
-                const parentFile = fileManager
-                  .discoveredFiles()
-                  .find((file) => file.path === tab.entry?.containerPath);
-                if (parentFile) fileManager.setActiveFile(parentFile);
-              }
-              centerPaneTabs.setActiveTabId(tabId);
-            }}
+            onTabSelect={activateTab}
             onTabClose={centerPaneTabs.closeTab}
             onTabsChange={centerPaneTabs.setTabs}
             viewMode={centerPaneTabs.viewMode}
@@ -1937,18 +2458,7 @@ function App() {
             onNewProject={handleNewProject}
             projectName={projectManager.projectName}
             projectRoot={() => projectManager.projectLocations()?.project_root || projectManager.rootPath()}
-            projectActions={{
-              files: fileManager.discoveredFiles,
-              busy: fileManager.busy,
-              scanDir: fileManager.scanDir,
-              onSelect: entryNav.handleSelectEvidenceFile,
-              onScan: isTauri ? () => { showPanel("evidence"); void handleScanEvidence(); } : undefined,
-              onBrowse: isAcquireBrowse() || workspaceMode.isModuleEnabled("forensicExplorer")
-                ? () => showPanel("evidence") : undefined,
-              onActivity: isFullEdition() && workspaceMode.isModuleEnabled("caseManagement")
-                ? () => showPanel("activity") : undefined,
-              onSaved: isFullEdition() ? () => showPanel("bookmarks") : undefined,
-            }}
+            projectActions={projectActionsForHome}
             evidenceCount={() => fileManager.discoveredFiles().length}
           >
             {/* Content based on active tab type and view mode */}
@@ -1966,11 +2476,15 @@ function App() {
                   <Show when={tab().type === "document" && tab().documentEntry}>
                     <ContainerEntryViewer
                       entry={tab().documentEntry!}
+                      textPositions={textPositions}
                       viewMode={entryContentViewMode()}
                       onBack={() => {
                         centerPaneTabs.closeTab(tab().id);
                       }}
-                      onViewModeChange={setEntryContentViewMode}
+                      onViewModeChange={mode => {
+                        reviewModes.set(tab().id, mode);
+                        setEntryContentViewMode(mode);
+                      }}
                       onMetadata={setActiveViewerMetadata}
                       onBookmarkEntry={projectManager.hasProject() ? setBookmarkEntry : undefined}
                       onBookmarkSelection={handleBookmarkSelection}
@@ -1983,9 +2497,13 @@ function App() {
                   <Show when={tab().type === "entry" && tab().entry}>
                     <ContainerEntryViewer
                       entry={tab().entry!}
+                      textPositions={textPositions}
                       viewMode={entryContentViewMode()}
                       onBack={() => centerPaneTabs.closeTab(tab().id)}
-                      onViewModeChange={setEntryContentViewMode}
+                      onViewModeChange={mode => {
+                        reviewModes.set(tab().id, mode);
+                        setEntryContentViewMode(mode);
+                      }}
                       onMetadata={setActiveViewerMetadata}
                       onBookmarkEntry={projectManager.hasProject() ? setBookmarkEntry : undefined}
                       onBookmarkSelection={handleBookmarkSelection}
@@ -2066,7 +2584,7 @@ function App() {
                         <EvidenceCollectionListPanel
                           projectName={projectManager.projectName() || undefined}
                           onOpenCollection={(id, ro) => centerPaneTabs.openEvidenceCollection(id, ro)}
-                          onNewCollection={() => centerPaneTabs.openEvidenceCollection()}
+                          onNewCollection={actions.evidence_collection.run}
                           onExport={async (id, format) => {
                             const { exportEvidenceCollection } = await import("./components/report/wizard/cocDbSync");
                             const path = await exportEvidenceCollection(id, format, projectManager.caseNumber() || undefined);
@@ -2098,6 +2616,9 @@ function App() {
               />
             </Show>
           </CenterPane>
+          </ViewerContext.Provider>
+          </div>
+          </div>
         </section>
 
         {/* Right Resize Handle */}
@@ -2147,7 +2668,7 @@ function App() {
         systemStats={fileManager.systemStats()}
         progressItems={activityProgressItems()}
         onSaveNow={handleSaveProject}
-        autoSaveStatus={autoSaveStatus()}
+        autoSaveStatus={projectManager.project() ? autoSaveStatus() : undefined}
         autoSaveEnabled={projectManager.autoSaveEnabled()}
         lastAutoSave={projectManager.lastAutoSave()}
         activityCount={projectManager.project()?.activity_log?.length ?? 0}
