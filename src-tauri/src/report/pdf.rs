@@ -540,7 +540,10 @@ impl PdfGenerator {
         for finding in &report.findings {
             // Finding header
             let header = format!("{}: {}", finding.finding_id, finding.title);
-            doc.push(Paragraph::new(header).styled(style::Style::new().bold().with_font_size(11)));
+            doc.push(
+                Paragraph::new(wrap_long_tokens(&header, 46))
+                    .styled(style::Style::new().bold().with_font_size(11)),
+            );
 
             // Severity and category
             let meta = format!(
@@ -563,10 +566,13 @@ impl PdfGenerator {
                         .styled(style::Style::new().bold().with_font_size(9)),
                 );
                 for file in &finding.related_files {
-                    doc.push(
-                        Paragraph::new(format!("  • {}", file))
-                            .styled(style::Style::new().with_font_size(9)),
-                    );
+                    for (i, line) in evidence_path_lines(file).into_iter().enumerate() {
+                        let prefix = if i == 0 { "  • " } else { "    " };
+                        doc.push(
+                            Paragraph::new(format!("{prefix}{line}"))
+                                .styled(style::Style::new().with_font_size(9)),
+                        );
+                    }
                 }
             }
 
@@ -578,7 +584,7 @@ impl PdfGenerator {
                 );
                 for evidence in &finding.supporting_evidence {
                     doc.push(
-                        Paragraph::new(format!("  • {}", evidence))
+                        Paragraph::new(format!("  • {}", wrap_long_tokens(evidence, 54)))
                             .styled(style::Style::new().with_font_size(9)),
                     );
                 }
@@ -827,7 +833,7 @@ impl PdfGenerator {
                 TextBlock::BulletList(items) => {
                     for item in items {
                         doc.push(
-                            Paragraph::new(format!("  • {}", item))
+                            Paragraph::new(format!("  • {}", wrap_long_tokens(&item, 46)))
                                 .styled(style::Style::new().with_font_size(font_size)),
                         );
                     }
@@ -835,6 +841,25 @@ impl PdfGenerator {
             }
         }
     }
+}
+
+// Put path components on separate lines when necessary. Adding spaces
+// inside a component can change a filename copied out of a finding.
+fn evidence_path_lines(mut path: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    // Leave room for the bullet and wide glyphs at 9 pt.
+    while let Some((limit, _)) = path.char_indices().nth(52) {
+        let head = &path[..limit];
+        let end = head
+            .rfind(['/', '\\'])
+            .filter(|i| *i > 0)
+            .or_else(|| head.rfind(['_', '-']).filter(|i| *i > 0))
+            .map_or(limit, |i| i + 1);
+        lines.push(&path[..end]);
+        path = &path[end..];
+    }
+    lines.push(path);
+    lines
 }
 
 // genpdf wraps at spaces. Give uninterrupted identifiers and paths in
@@ -919,6 +944,31 @@ mod tests {
         let data = std::fs::read(&out_path).unwrap();
         assert!(data.len() >= 5);
         assert_eq!(&data[0..5], b"%PDF-", "Expected PDF magic header");
+    }
+
+    #[test]
+    fn long_evidence_paths_survive_pdf_layout() {
+        let mut report = sample_report();
+        let path = format!(
+            "/cases/Large 56/1.Evidence/pc.E01::/Partition2_NTFS/{}/Report.wer",
+            "LongDirectoryName/".repeat(12)
+        );
+        let mut finding = Finding::new("F001", "Report.wer", "Verified text");
+        let lines = evidence_path_lines(&path);
+        assert_eq!(lines.concat(), path);
+        assert!(lines.last().unwrap().ends_with("Report.wer"));
+        let component = "測".repeat(140);
+        assert_eq!(evidence_path_lines(&component).concat(), component);
+        finding.related_files.push(path.clone());
+        report.findings.push(finding);
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("long-path.pdf");
+        PdfGenerator::new().generate(&report, &output).unwrap();
+        let rendered = pdf_extract::extract_text(&output).unwrap();
+        assert!(rendered.contains("Report.wer"));
+        assert!(rendered.contains("LongDirectoryName/LongDirectoryName/"));
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        assert!(compact(&rendered).contains(&compact(&path)));
     }
 
     #[test]

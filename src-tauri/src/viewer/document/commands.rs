@@ -1276,92 +1276,9 @@ pub async fn registry_get_key_info_source(
 // =============================================================================
 
 use super::database_viewer::{
-    get_database_info, get_table_schema, query_table_rows, DatabaseInfo, TableRows, TableSchema,
+    database_info, get_database_info, get_table_schema, query_table_rows, table_rows, table_schema,
+    DatabaseInfo, DatabaseSnapshot, TableRows, TableSchema,
 };
-
-const DATABASE_SOURCE_MAX_BYTES: u64 = 512 * 1024 * 1024;
-const DATABASE_SOURCE_CACHE_MAX_ENTRIES: usize = 8;
-
-static DATABASE_SOURCE_CACHE: LazyLock<Mutex<HashMap<String, PathBuf>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn with_database_source<T>(
-    source: HashSourceInput,
-    operation: impl FnOnce(&Path, String) -> Result<T, String>,
-) -> Result<T, String> {
-    let byte_source = open_hash_source(&source)?;
-    let source_ref = byte_source.source_ref();
-    let source_id = source_ref.display_id();
-    let size = byte_source.len().map_err(|e| e.to_string())?;
-    if size > DATABASE_SOURCE_MAX_BYTES {
-        return Err(format!(
-            "Database source is too large for preview: {} bytes > {} bytes",
-            size, DATABASE_SOURCE_MAX_BYTES
-        ));
-    }
-
-    if let EvidenceSourceRef::LocalFile { path } = &source_ref {
-        return operation(Path::new(path), source_id);
-    }
-
-    let cached_path =
-        cached_database_source_path(byte_source.as_ref(), &source_ref, &source_id, size)?;
-    operation(&cached_path, source_id)
-}
-
-fn cached_database_source_path(
-    byte_source: &dyn EvidenceByteSource,
-    source_ref: &EvidenceSourceRef,
-    source_id: &str,
-    size: u64,
-) -> Result<PathBuf, String> {
-    let cache_key = materialized_source_cache_key(byte_source, source_ref, size)?;
-    if let Some(path) = materialized_source_cache_get(&DATABASE_SOURCE_CACHE, &cache_key) {
-        return Ok(path);
-    }
-
-    let cache_dir = std::env::temp_dir().join("core-ffx-database-cache");
-    fs::create_dir_all(&cache_dir)
-        .map_err(|e| format!("Failed to create database source cache directory: {e}"))?;
-    let cache_path = cache_dir.join(format!("{cache_key}.sqlite"));
-
-    if cache_path.exists() {
-        materialized_source_cache_insert(
-            &DATABASE_SOURCE_CACHE,
-            DATABASE_SOURCE_CACHE_MAX_ENTRIES,
-            cache_key,
-            cache_path.clone(),
-        );
-        return Ok(cache_path);
-    }
-
-    let mut temp = tempfile::Builder::new()
-        .prefix("core-ffx-db-")
-        .suffix(".sqlite")
-        .tempfile_in(&cache_dir)
-        .map_err(|e| format!("Failed to create temporary database copy: {e}"))?;
-    copy_evidence_source_to_writer(byte_source, size, "database", &mut temp)?;
-    temp.flush()
-        .map_err(|e| format!("Failed to flush temporary database copy: {e}"))?;
-    temp.as_file()
-        .sync_all()
-        .map_err(|e| format!("Failed to sync temporary database copy: {e}"))?;
-    temp.persist(&cache_path)
-        .map_err(|e| format!("Failed to persist database source cache copy: {}", e.error))?;
-
-    materialized_source_cache_insert(
-        &DATABASE_SOURCE_CACHE,
-        DATABASE_SOURCE_CACHE_MAX_ENTRIES,
-        cache_key,
-        cache_path.clone(),
-    );
-    tracing::debug!(
-        source_id,
-        path = %cache_path.display(),
-        "Cached database evidence source for viewer navigation"
-    );
-    Ok(cache_path)
-}
 
 /// Get overview information about a SQLite database
 #[command]
@@ -1375,11 +1292,8 @@ pub async fn database_get_info(path: String) -> Result<DatabaseInfo, String> {
 #[command]
 pub async fn database_get_info_source(source: HashSourceInput) -> Result<DatabaseInfo, String> {
     tokio::task::spawn_blocking(move || {
-        with_database_source(source, |path, source_id| {
-            let mut info = get_database_info(path).map_err(|e| e.to_string())?;
-            info.path = source_id;
-            Ok(info)
-        })
+        let snapshot = DatabaseSnapshot::from_input(&source).map_err(|e| e.to_string())?;
+        database_info(&snapshot).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -1405,9 +1319,8 @@ pub async fn database_get_table_schema_source(
     table_name: String,
 ) -> Result<TableSchema, String> {
     tokio::task::spawn_blocking(move || {
-        with_database_source(source, |path, _source_id| {
-            get_table_schema(path, &table_name).map_err(|e| e.to_string())
-        })
+        let snapshot = DatabaseSnapshot::from_input(&source).map_err(|e| e.to_string())?;
+        table_schema(&snapshot, &table_name).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -1437,9 +1350,8 @@ pub async fn database_query_table_source(
     page_size: usize,
 ) -> Result<TableRows, String> {
     tokio::task::spawn_blocking(move || {
-        with_database_source(source, |path, _source_id| {
-            query_table_rows(path, &table_name, page, page_size).map_err(|e| e.to_string())
-        })
+        let snapshot = DatabaseSnapshot::from_input(&source).map_err(|e| e.to_string())?;
+        table_rows(&snapshot, &table_name, page, page_size).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -1716,16 +1628,15 @@ mod tests {
     }
 
     #[test]
-    fn database_source_uses_local_file_without_materializing_copy() {
+    fn database_snapshot_is_private_and_preserves_source_id() {
         let (tmp, source) = create_sqlite_source();
-        let local_path = tmp.path().to_string_lossy().to_string();
-
-        with_database_source(source, |path, source_id| {
-            assert_eq!(path, Path::new(&local_path));
-            assert_eq!(source_id, local_path);
-            Ok(())
-        })
-        .unwrap();
+        let snapshot = DatabaseSnapshot::from_input(&source).unwrap();
+        assert_eq!(snapshot.source_id, tmp.path().to_string_lossy());
+        assert_ne!(Path::new(snapshot.conn.path().unwrap()), tmp.path());
+        assert!(snapshot
+            .conn
+            .execute_batch("CREATE TABLE changed(id)")
+            .is_err());
     }
 
     #[test]

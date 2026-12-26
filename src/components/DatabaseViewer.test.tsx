@@ -135,6 +135,38 @@ describe("DatabaseViewer", () => {
     expect(container.textContent).toContain("5 tables");
   });
 
+  it("rejects stale rows if the WAL changes before reading the table", async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "database_get_info") return { ...mockDatabaseInfo, walStatus: "absent", snapshotId: "before" };
+      if (cmd === "database_get_table_schema") return { ...mockTableSchema, snapshotId: "before" };
+      if (cmd === "database_query_table") return { ...mockTableRows, snapshotId: "after" };
+    });
+    const { container, dispose } = renderComponent(() => <DatabaseViewer path="/test/evidence.db" />);
+    await tick();
+    expect(container.textContent).toContain("WAL absent");
+    expect(container.textContent).toContain("database or WAL changed");
+    expect(container.textContent).not.toContain("John Doe");
+    dispose();
+  });
+
+  it("clears previous rows when a different table fails to load", async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "database_get_info") return mockDatabaseInfo;
+      if (cmd === "database_get_table_schema") return mockTableSchema;
+      if (cmd === "database_query_table") return mockTableRows;
+    });
+    const { container, dispose } = renderComponent(() => <DatabaseViewer path="/test/evidence.db" />);
+    await tick();
+    expect(container.textContent).toContain("John Doe");
+    mockInvoke.mockRejectedValue(new Error("Unreadable page"));
+    const buttons = Array.from(container.querySelectorAll("button"));
+    buttons.find(button => button.textContent?.includes("messages"))!.click();
+    await tick();
+    expect(container.textContent).toContain("Unreadable page");
+    expect(container.textContent).not.toContain("John Doe");
+    dispose();
+  });
+
   it("renders user tables in table list", async () => {
     mockInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "database_get_info") return mockDatabaseInfo;

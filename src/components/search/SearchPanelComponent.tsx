@@ -9,7 +9,7 @@
  * keyboard navigation, filters, history, and result list.
  */
 
-import { createSignal, createEffect, Show, For, onMount, on, untrack } from "solid-js";
+import { batch, createSignal, createEffect, Show, For, onMount, on, untrack } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import {
@@ -19,13 +19,16 @@ import {
   HiOutlineClock,
 } from "../icons";
 import { Kbd, ModifierKeys } from "../ui/Kbd";
+import { save } from "@tauri-apps/plugin-dialog";
+import { exportSearchResults } from "../../api/search";
+import { EvidenceCoverage } from "./EvidenceCoverage";
 import { SearchFilters } from "./SearchFilters";
 import { SearchHistory } from "./SearchHistory";
 import { SearchResultItem } from "./SearchResultItem";
 import { SearchEmptyStates } from "./SearchEmptyStates";
 import { useSearch } from "./useSearch";
 import { IndexControls, indexingLabel } from "./IndexControls";
-import type { EvidencePage, SearchPanelProps } from "./types";
+import type { EvidencePage, SearchFilter, SearchPanelProps } from "./types";
 import { logger } from "../../utils/logger";
 
 const log = logger.scope("SearchPanel");
@@ -84,7 +87,9 @@ export function SearchPanel(props: SearchPanelProps) {
     }
   });
 
-  const waitingForIndex = () => props.searchIndex?.opening() || props.searchIndex?.indexing();
+  // Project records use the project database independently of evidence indexing.
+  const usesEvidence = () => search.filters().source !== "records";
+  const waitingForIndex = () => usesEvidence() && (props.searchIndex?.opening() || props.searchIndex?.indexing());
 
   // Perform search when debounced query changes
   let request = 0;
@@ -92,6 +97,48 @@ export function SearchPanel(props: SearchPanelProps) {
   type Position = { cursor?: string; start: number };
   const [position, setPosition] = createSignal<Position>({ start: 0 });
   const [page, setPage] = createSignal<EvidencePage>();
+  const [exporting, setExporting] = createSignal(false);
+  const [exportMessage, setExportMessage] = createSignal("");
+  const coverage = () => props.searchIndex?.stats()?.coverage;
+  const contentRequested = () => props.searchIndex?.stats()?.contentRequested
+    ?? (!!props.searchIndex?.stats()?.contentIndexedDocs || !!coverage()?.counts?.unreadable);
+  const limited = () => usesEvidence() && (
+    !!props.searchIndex?.indexError() || coverage()?.inventoryRecorded === false
+    || coverage()?.status === "unavailable"
+    || (!!coverage() && search.filters().searchContent !== false && coverage()?.status !== "indexed"));
+  const [beforeCoverage, setBeforeCoverage] = createSignal<{ query: string; filters: SearchFilter; expanded: boolean }>();
+  function inspectCoverage(key: string) {
+    batch(() => {
+      if (!beforeCoverage()) {
+        setBeforeCoverage({ query: search.query(), filters: search.filters(), expanded: showFilters() });
+      }
+      search.setQuery(`coverage:${key}`);
+      search.setFilters({ source: "evidence", matchMode: "standard", includeDirs: key === "directory" });
+      setShowFilters(false);
+    });
+    inputRef?.focus();
+  }
+  createEffect(() => {
+    if (!search.query().startsWith("coverage:")) setBeforeCoverage(undefined);
+  });
+  async function exportAll() {
+    const target = page();
+    if (!target?.snapshot || !target.options || exporting()) return;
+    setExporting(true);
+    setExportMessage("");
+    try {
+      const path = await save({ defaultPath: "evidence-search.jsonl", filters: [{ name: "JSON Lines", extensions: ["jsonl"] }] });
+      if (!path) return;
+      const receipt = await exportSearchResults(target.options, target.snapshot, path);
+      if (receipt.totalHits !== target.totalHits || !/^[a-f0-9]{64}$/.test(receipt.sha256))
+        throw new Error("Export receipt does not match the displayed search.");
+      setExportMessage(`Saved ${receipt.totalHits} indexed matches for “${target.options.query}” to ${receipt.path} · SHA-256 ${receipt.sha256}`);
+    } catch (err) {
+      setExportMessage(`Search export failed. ${String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
   const previous: Position[] = [];
   let scopeKey = "";
   let restarted = false;
@@ -127,6 +174,7 @@ export function SearchPanel(props: SearchPanelProps) {
     setChecked(new Set<string>());
     setQueryFailed(false);
     setCoverageWarning("");
+    setExportMessage("");
     setPage(undefined);
     if (missingScope() || waiting || !q.trim() || search.query() !== q) {
       search.setIsSearching(false);
@@ -171,6 +219,7 @@ export function SearchPanel(props: SearchPanelProps) {
       }
       log.error("Search failed:", e);
       setQueryFailed(true);
+      setCoverageWarning(String(e));
       search.setResults([]);
     } finally {
       if (id === request) search.setIsSearching(false);
@@ -256,6 +305,18 @@ export function SearchPanel(props: SearchPanelProps) {
               </select>
             </Show>
             <button class="text-accent" onClick={() => setRetry(n => n+1)}>Refresh</button>
+            <Show when={beforeCoverage()}>{previous => (
+              <button class="text-accent" onClick={() => {
+                const saved = previous();
+                batch(() => {
+                  search.setQuery(saved.query);
+                  search.setFilters(saved.filters);
+                  setShowFilters(saved.expanded);
+                  setBeforeCoverage(undefined);
+                });
+                inputRef?.focus();
+              }}>Restore search</button>
+            )}</Show>
           </div>
           <Show when={missingScope()}><p role="alert" class="px-4 py-2 text-xs text-warning">Saved evidence source unavailable. Choose another search scope above.</p></Show>
           {/* Search Input */}
@@ -285,6 +346,7 @@ export function SearchPanel(props: SearchPanelProps) {
             </Show>
             <button
               class={`p-2 rounded-lg transition-colors ${showFilters() ? "bg-accent/15 text-accent" : "hover:bg-bg-hover text-txt-secondary"}`}
+              disabled={search.filters().source === "records"}
               onClick={() => setShowFilters(!showFilters())}
               title="Toggle filters"
               aria-label="Toggle filters"
@@ -302,43 +364,56 @@ export function SearchPanel(props: SearchPanelProps) {
             </button>
           </div>
 
-          <Show when={props.searchIndex?.opening()}>
+          <Show when={usesEvidence() && props.searchIndex?.opening()}>
             <div class="px-4 py-2 text-xs text-txt-muted" role="status">Opening saved search index…</div>
           </Show>
-          <Show when={props.searchIndex && !props.searchIndex.indexReady() && props.searchIndex.indexError()}>
+          <Show when={usesEvidence() && props.searchIndex && !props.searchIndex.indexReady() && props.searchIndex.indexError()}>
             <div class="px-4 py-2 text-xs text-warning" role="status">{props.searchIndex?.indexError()}
               <IndexControls index={props.searchIndex!} />
             </div>
           </Show>
-          <Show when={props.searchIndex?.indexReady() && !props.searchIndex.opening() && props.searchIndex}>
+          <Show when={usesEvidence() && props.searchIndex?.indexReady() && !props.searchIndex.opening() && props.searchIndex}>
             {(index) => (
               <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-b border-border text-xs text-txt-muted">
                 <span role="status" class="break-words min-w-0 max-h-24 overflow-auto" classList={{ "text-warning": !!index().indexError() }}>
                   {index().indexing()
                     ? (index().paused() ? "Indexing paused · " : "") + indexingLabel(index().indexProgress())
                     : index().indexError() || (index().stats()?.contentIndexedDocs
-                      ? `Files with indexed text or metadata: ${index().stats()?.contentIndexedDocs}`
-                      : "Search names now. Index contents to search inside supported files.")}
+                      ? `Files with indexed text · ${index().stats()?.contentIndexedDocs.toLocaleString()}`
+                      : contentRequested()
+                        ? "No searchable text extracted. Review coverage below."
+                        : "Search names now. Index contents to search inside supported files.")}
                 </span>
                 <IndexControls index={index()} />
-                <Show when={!index().indexing()}>
+                <Show when={!index().indexing() && !(index().indexError() && contentRequested())}>
                 <button class="btn-sm whitespace-nowrap"
                   onClick={() => {
                     search.updateFilter("searchContent", true);
                     void index().rebuildIndex(true);
                   }}>
-                  {index().stats()?.contentIndexedDocs ? "Rebuild content index" : "Index file contents"}
+                  {contentRequested() ? "Rebuild content index" : "Index file contents"}
                 </button>
                 </Show>
               </div>
             )}
           </Show>
 
+          <Show when={usesEvidence() && !waitingForIndex() && coverage()}>{(summary) => (
+            <EvidenceCoverage coverage={summary()} onInspect={inspectCoverage} />
+          )}</Show>
+          <Show when={exportMessage()}>
+            <div class="break-all select-text px-4 py-2 text-xs max-h-24 overflow-auto" role="status">{exportMessage()}</div>
+          </Show>
           <Show when={page()}>{(info) => (
             <div class="flex items-center gap-2 px-4 py-2 text-xs" role="status">
               <span class="flex-1">
                 Indexed evidence {info().count ? position().start + 1 : 0}–{position().start + info().count} of {info().totalHits}
               </span>
+              <Show when={info().snapshot && info().options}>
+                <button class="btn-sm" disabled={exporting()} onClick={exportAll}>
+                  {exporting() ? "Exporting…" : "Export all evidence hits"}
+                </button>
+              </Show>
               <button class="btn-sm" disabled={!position().cursor} onClick={() => setPosition(previous.pop()!)}>
                 Previous page
               </button>
@@ -350,7 +425,7 @@ export function SearchPanel(props: SearchPanelProps) {
           </Show>
 
           {/* Filters */}
-          <Show when={showFilters()}>
+          <Show when={showFilters() && search.filters().source !== "records"}>
             <SearchFilters
               filters={search.filters}
               updateFilter={search.updateFilter}
@@ -406,7 +481,7 @@ export function SearchPanel(props: SearchPanelProps) {
             <Show when={search.query() === search.debouncedQuery() && search.debouncedQuery() && !missingScope() && !queryFailed() && !waitingForIndex() && !search.isSearching() && search.results().length === 0}>
               <SearchEmptyStates
                 query={search.debouncedQuery()}
-                limitedCoverage={!!props.searchIndex?.indexError() || !!coverageWarning()}
+                limitedCoverage={!!coverageWarning() || limited()}
                 showFilters={showFilters()}
                 resetFilters={search.resetFilters}
               />

@@ -74,6 +74,16 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   let lastInventory = "";
   let rescanPending = false;
   let wantsContent = false;
+  const unreadable = () => stats()?.coverage?.counts?.unreadable ?? 0;
+  const shouldIndexContent = () =>
+    wantsContent || (stats()?.contentRequested ?? (!!stats()?.contentIndexedDocs || unreadable() > 0));
+  const restoreReadWarning = () => {
+    const count = unreadable();
+    if (count && !indexError()) {
+      const entries = count === 1 ? "1 entry" : `${count.toLocaleString()} entries`;
+      setIndexError(`Partial index. Could not read content for ${entries}. Retry indexing to check again.`);
+    }
+  };
   let binding = 0;
   let opened = false;
   let transition = Promise.resolve();
@@ -105,6 +115,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       opened = true;
       if (current !== binding) return;
       setStats(next);
+      restoreReadWarning();
       setIndexReady(true);
       log.info(`Search index opened: ${next.numDocs} docs, ${next.numSegments} segments`);
     }).catch((err) => {
@@ -135,7 +146,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       const inventory = JSON.stringify(paths);
       if (!rescanned && inventory === lastInventory) return;
       lastInventory = inventory;
-      const content = wantsContent || (stats()?.contentIndexedDocs ?? 0) > 0;
+      const content = shouldIndexContent();
       // A rescan can restore a missing segment without changing any primary path.
       // Refresh metadata counts too, but avoid reading every document again on reopen.
       void runIndex(() => indexAllContainers(paths, content), content, rescanned);
@@ -181,24 +192,36 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     setIndexError("");
     setIndexProgress(null);
     setIndexing(true);
+    refresh ||= includeContent;
+    let stopped = false;
     try {
       const count = await command();
-      // Avoid scanning an unchanged index for statistics on every reopen.
-      if (typeof count === "number" && count !== stats()?.numDocs) refresh = true;
+      // Only an explicit inventory hit can skip the second stats pass. A
+      // replacement with the same entry count can have different coverage.
+      if (count === null) refresh = !stats();
+      else if (typeof count === "number") refresh = true;
     } catch (err) {
+      // An interrupted or failed rebuild may already have committed changes.
+      refresh = true;
       if (String(err).includes("Indexing cancelled")) {
-        refresh = true;
-        if (current === binding) setIndexError("Indexing stopped. Results may be incomplete. Retry to rebuild coverage.");
+        stopped = true;
         return;
       }
       log.warn("Evidence indexing failed:", err);
-      // Partial builds commit searchable entries before returning their warning.
-      refresh ||= String(err).startsWith("Partial index.");
-      if (current === binding) setIndexError(String(err).startsWith("Partial index.")
-        ? String(err) : "Indexing failed. Check evidence access and retry.");
-    } finally {
-      if (current === binding && (includeContent || refresh)) await refreshStats();
+      const message = String(err);
       if (current === binding) {
+        setIndexError(message.startsWith("Partial index.") || message.startsWith("Evidence changed during indexing.")
+          ? message : "Indexing failed. Check evidence access and retry.");
+      }
+    } finally {
+      if (current === binding && refresh) await refreshStats();
+      if (current === binding) {
+        if (stopped && !indexError()) {
+          setIndexError(stats()?.coverage?.inventoryRecorded
+            ? "Indexing stopped. The previous search index is still available. Retry to finish indexing."
+            : "Indexing stopped. Results may be incomplete. Retry to rebuild coverage.");
+        }
+        restoreReadWarning();
         resetControls();
         setIndexing(false);
       }
@@ -229,7 +252,10 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       const s = await getSearchIndexStats();
       if (current === binding) setStats(s);
     } catch {
-      // ignore
+      if (current === binding) {
+        setStats(null);
+        setIndexError(previous => previous || "Search coverage could not be refreshed. Retry indexing before relying on results.");
+      }
     }
   };
 
@@ -237,7 +263,13 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     if (indexing() || opening() || deps.scanningEvidence?.()) return;
     if (!indexReady()) return bindIndex(ffxdbPath());
     const paths = deps.discoveredFilePaths();
-    const content = wantsContent || (stats()?.contentIndexedDocs ?? 0) > 0;
+    if (!paths.length && deps.scanSucceeded?.() === false) return;
+    const content = shouldIndexContent();
+    // Retry must reread evidence after read failures or cancellation even
+    // when the previous completed index still matches the image inventory.
+    if (paths.length && (unreadable() || stats()?.coverage?.inventoryRecorded)) {
+      return rebuildIndex(content);
+    }
     return runIndex(() => indexAllContainers(paths, content), content, true);
   };
 

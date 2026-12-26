@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { CenterPaneComponent } from "./CenterPaneComponent";
+import type { CenterTab } from "./types";
 
 function renderComponent(component: () => any) {
   const container = document.createElement("div");
@@ -10,6 +12,54 @@ function renderComponent(component: () => any) {
 }
 
 describe("CenterPaneComponent", () => {
+  it("keeps a finding selectable when its own evidence container tab is missing or closed", () => {
+    const evidence = (name: string): CenterTab => ({
+      id: name, type: "evidence", title: name,
+      file: { path: `/case/${name}`, filename: name, size: 123, container_type: "ad1" },
+    });
+    const finding: CenterTab = {
+      id: "entry-542", type: "entry", title: "exact-64k.bin", subtitle: "lean.ad1",
+      entry: {
+        containerPath: "/case/lean.ad1", entryPath: "docs/exact-64k.bin",
+        name: "exact-64k.bin", size: 65536, itemAddr: 542, isDir: false,
+      },
+    };
+    const [tabs, setTabs] = createSignal<CenterTab[]>([
+      evidence("text-and-pictures.ad1"), finding,
+      { id: "pdf", type: "document", title: "Example.pdf" },
+    ]);
+    const [active, setActive] = createSignal(finding.id);
+    const close = vi.fn();
+    const { container, dispose } = renderComponent(() => (
+      <CenterPaneComponent
+        tabs={tabs} activeTabId={active} onTabSelect={setActive} onTabClose={close}
+        onTabsChange={setTabs} viewMode={() => "document"} onViewModeChange={vi.fn()}
+      ><div /></CenterPaneComponent>
+    ));
+    const entryTabs = () => Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]'))
+      .filter(tab => tab.textContent?.includes(finding.title));
+    try {
+      expect(container.querySelector('[title="3 open tabs"]')).toBeTruthy();
+      expect(entryTabs()).toHaveLength(1);
+      expect(entryTabs()[0].getAttribute("aria-selected")).toBe("true");
+      setActive("pdf");
+      entryTabs()[0].click();
+      expect(active()).toBe(finding.id);
+      setTabs(prev => [...prev, evidence("lean.ad1")]);
+      expect(entryTabs()).toHaveLength(1);
+      expect(container.querySelector('[title="Back to container info"]')).toBeTruthy();
+      setTabs([finding]);
+      expect(container.querySelector('[title="Back to container info"]')).toBeNull();
+      expect(entryTabs()).toHaveLength(1);
+      expect(entryTabs()[0].getAttribute("aria-selected")).toBe("true");
+      entryTabs()[0].querySelector<HTMLButtonElement>('[aria-label="Close exact-64k.bin"]')!.click();
+      expect(close).toHaveBeenCalledWith(finding.id);
+    } finally {
+      dispose();
+      container.remove();
+    }
+  });
+
   it("wires no-project New Project and Open Project actions", () => {
     const onNewProject = vi.fn();
     const onOpenProject = vi.fn();

@@ -27,6 +27,22 @@ it("connects first launch, case creation, navigation and the guide", async () =>
     await vi.waitFor(() => expect(button("New Project")).toBeDefined());
     button("New Project")!.click();
     await vi.waitFor(() => expect(button("Reports")?.disabled).toBe(false));
+    const layoutButton = (name: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('nav[aria-label="Investigation layouts"] button'))
+        .find(b => b.textContent?.trim() === name)!;
+    for (const name of ["Browse", "Examine", "Findings", "Report", "Browse"]) {
+      layoutButton(name).click();
+      expect(layoutButton(name).getAttribute("aria-pressed")).toBe("true");
+      if (name === "Examine") {
+        layoutButton("Save layout").click();
+        layoutButton("Reset").click();
+      }
+      if (name === "Report") {
+        await vi.waitFor(() => expect(host.textContent).toContain("No reports yet"));
+      } else {
+        expect(host.textContent).not.toContain("No reports yet");
+      }
+    }
     for (const name of [
       "Project",
       "Evidence",
@@ -42,6 +58,7 @@ it("connects first launch, case creation, navigation and the guide", async () =>
       destination.click();
       if (name === "Project") {
         await vi.waitFor(() => expect(button("0 active jobs")).toBeDefined());
+        expect(host.textContent).toContain("Resume investigation");
         button("0 active jobs")!.click();
         expect(button("Running")?.getAttribute("aria-pressed")).toBe("true");
         expect(host.textContent).toContain("No running jobs");
@@ -60,7 +77,7 @@ it("connects first launch, case creation, navigation and the guide", async () =>
         expect(host.textContent).not.toContain("TypeError");
       }
       if (name === "Activity") {
-        for (const view of ["Running", "Errors", "History"]) {
+        for (const view of ["Running", "Errors", "History", "Timeline"]) {
           button(view)!.click();
           expect(button(view)?.getAttribute("aria-pressed")).toBe("true");
         }

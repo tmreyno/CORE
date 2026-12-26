@@ -65,36 +65,34 @@ export function typeClass(type: string): string {
  * - DD/MM/YYYY without time
  */
 export function parseTimestamp(timestamp: string): Date | null {
-  // Try standard Date parsing first
-  const standardDate = new Date(timestamp);
-  if (!isNaN(standardDate.getTime())) {
-    return standardDate;
-  }
-  
-  // Try UFED format: DD/MM/YYYY HH:MM:SS (timezone) e.g., "26/08/2024 17:48:01 (-4)"
-  const ufedMatch = timestamp.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\s*\(([+-]?\d+)\)?$/);
-  if (ufedMatch) {
-    const [, day, month, year, hour, minute, second, tzOffset] = ufedMatch;
-    // Parse timezone offset - UFED uses (-4) meaning UTC-4
-    const offset = parseInt(tzOffset, 10);
-    // Create date string in ISO format
-    const isoString = `${year}-${month}-${day}T${hour}:${minute}:${second}${offset >= 0 ? '+' : ''}${String(Math.abs(offset)).padStart(2, '0')}:00`;
-    const d = new Date(isoString);
-    if (!isNaN(d.getTime())) {
-      return d;
+  const text = timestamp.trim();
+  // Date.parse may read a UFED day as the month and discard parentheses
+  // as a comment. Validate all fields before allowing any local conversion.
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(text)) {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}):(\d{2})\s*\(([+-]?)(\d{1,2})(?::?(\d{2}))?\))?$/.exec(text);
+    if (!match) return null;
+    const [, day, month, year, hour, minute, second, sign, zoneHours, zoneMinutes] = match;
+    const midnight = new Date(year + "-" + month + "-" + day + "T00:00:00Z");
+    if (!Number.isFinite(midnight.getTime()) || midnight.getUTCDate() !== Number(day)) return null;
+    // Date-only labels retain their calendar day in the display zone.
+    if (hour === undefined) {
+      const date = new Date(year + "-" + month + "-" + day + "T00:00:00");
+      return date.getDate() === Number(day) ? date : null;
     }
-    // Fallback: just use date parts directly
-    return new Date(parseInt(year), parseInt(month) - 1, parseInt(day), parseInt(hour), parseInt(minute), parseInt(second));
+    const hours = Number(zoneHours);
+    const minutes = Number(zoneMinutes ?? 0);
+    if (hours > 14 || minutes > 59 || (hours === 14 && minutes !== 0) ||
+        Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return null;
+    const offset = (hours * 60 + minutes) * (sign === "-" ? -1 : 1);
+    const seconds = (Number(hour) * 60 + Number(minute) - offset) * 60 + Number(second);
+    return new Date(midnight.getTime() + seconds * 1000);
   }
-  
-  // Try DD/MM/YYYY format without time
-  const dmyMatch = timestamp.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (dmyMatch) {
-    const [, day, month, year] = dmyMatch;
-    return new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-  }
-  
-  return null;
+
+  // Native Date accepts February 30 by silently rolling forward.
+  const iso = /^(\d{4}-\d{2}-(\d{2}))(?:$|[Tt ])/.exec(text);
+  if (iso && new Date(iso[1] + "T00:00:00Z").getUTCDate() !== Number(iso[2])) return null;
+  const date = new Date(text);
+  return Number.isFinite(date.getTime()) ? date : null;
 }
 
 /**
@@ -122,8 +120,8 @@ export function formatHashDate(timestamp: string): string {
 export function formatDateByPreference(date: Date | string | null | undefined, includeTime = true): string {
   if (!date) return "";
   
-  const d = typeof date === "string" ? parseTimestamp(date) || new Date(date) : date;
-  if (isNaN(d.getTime())) return typeof date === "string" ? date : "";
+  const d = typeof date === "string" ? parseTimestamp(date) : date;
+  if (!d || isNaN(d.getTime())) return typeof date === "string" ? date : "";
   
   // Get preference from localStorage (avoid circular import)
   let dateFormat: "iso" | "us" | "eu" | "relative" = "iso";

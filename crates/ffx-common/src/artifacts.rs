@@ -200,7 +200,11 @@ pub fn extract_normalized_artifact(
     if !system_info.is_empty() {
         category = "systeminfo".to_string();
         type_description = system_info_type_description(&system_info);
-        if confidence == "low" {
+        if system_info.contains_key("windows.registryHive") {
+            // A carved header string is only a lead until a key-aware parser confirms it.
+            confidence = "low".to_string();
+            metadata.insert("system.identityStatus".into(), "headerStringsOnly".into());
+        } else if confidence == "low" {
             confidence = "medium".to_string();
         }
         metadata.extend(system_info);
@@ -4390,6 +4394,12 @@ fn registry_hive_metadata(header: &[u8]) -> BTreeMap<String, String> {
         format!("{major_version}.{minor_version}"),
     );
     metadata.insert("registry.fileType".to_string(), file_type.to_string());
+    let role = match file_type {
+        0 => "primary",
+        1 | 2 | 6 => "transactionLog",
+        _ => "unknown",
+    };
+    metadata.insert("registry.role".into(), role.into());
     metadata.insert("registry.format".to_string(), format.to_string());
     metadata.insert(
         "registry.rootCellOffset".to_string(),
@@ -4404,7 +4414,9 @@ fn registry_hive_metadata(header: &[u8]) -> BTreeMap<String, String> {
         clustering_factor.to_string(),
     );
 
-    if let Some(timestamp) = filetime_to_rfc3339(read_le_u64(header, 0x0c)) {
+    let ticks = read_le_u64(header, 0x0c);
+    metadata.insert("registry.lastWriteFiletime".into(), ticks.to_string());
+    if let Some(timestamp) = filetime_to_rfc3339(ticks) {
         metadata.insert("registry.lastWriteTime".to_string(), timestamp);
     }
     if let Some(path) = registry_header_path(header) {
@@ -4429,7 +4441,7 @@ fn read_le_u64(bytes: &[u8], offset: usize) -> u64 {
 }
 
 fn filetime_to_rfc3339(filetime: u64) -> Option<String> {
-    if filetime == 0 {
+    if filetime == 0 || filetime > i64::MAX as u64 {
         return None;
     }
 
@@ -4438,11 +4450,13 @@ fn filetime_to_rfc3339(filetime: u64) -> Option<String> {
     let nanos = ((filetime % 10_000_000) * 100) as u32;
     Utc.timestamp_opt(seconds, nanos)
         .single()
-        .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 fn registry_header_path(header: &[u8]) -> Option<String> {
-    let bytes = header.get(0x30..header.len().min(0x230))?;
+    // The base block filename is 32 UTF-16 code units. Later header
+    // fields may also contain nonzero bytes.
+    let bytes = header.get(0x30..header.len().min(0x70))?;
     let (pairs, _) = bytes.as_chunks::<2>();
     let units: Vec<u16> = pairs
         .iter()
@@ -8764,6 +8778,24 @@ COMMIT
                 .map(String::as_str),
             Some("UTF-8")
         );
+    }
+
+    #[test]
+    fn preserves_registry_tick_precision_and_distinguishes_transaction_logs() {
+        assert_eq!(filetime_to_rfc3339(116444735999999999).as_deref(), Some("1969-12-31T23:59:59.999999900Z"));
+        assert_eq!(filetime_to_rfc3339(116444736000000001).as_deref(), Some("1970-01-01T00:00:00.000000100Z"));
+        assert_eq!(filetime_to_rfc3339(u64::MAX), None);
+        assert_eq!(filetime_to_rfc3339(0), None);
+        let mut b = [0u8; 512];
+        b[..4].copy_from_slice(b"regf");
+        b[28] = 6;
+        for i in (0x30..0x80).step_by(2) {
+            b[i] = b'A';
+        }
+        let m = registry_hive_metadata(&b);
+        assert_eq!(m["registry.role"], "transactionLog");
+        assert_eq!(m["registry.path"], "A".repeat(32));
+        assert_eq!(m["registry.lastWriteFiletime"], "0");
     }
 
     #[test]

@@ -22,11 +22,5 @@ pub(super) fn persist_records(
     evidence_file: Option<&DbEvidenceFile>,
     records: &[DbNormalizedArtifact],
 ) -> rusqlite::Result<()> {
-    if let Some(file) = evidence_file {
-        db.upsert_evidence_file(file)?;
-    }
-    for record in records {
-        db.upsert_artifact(record)?;
-    }
-    Ok(())
+    db.save_artifact_collection(evidence_file, records)
 }

@@ -30,6 +30,7 @@
 //! - 0x81: Allocation Bitmap Entry
 //! - 0x82: Up-Case Table Entry
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tracing::debug;
 
@@ -68,6 +69,9 @@ const ATTR_ARCHIVE: u16 = 0x20;
 
 // Stream extension flags
 const STREAM_FLAG_NO_FAT_CHAIN: u8 = 0x02;
+/// exFAT directories may contain at most 256 MiB of 32-byte slots.
+const MAX_DIRECTORY_BYTES: usize = 256 * 1024 * 1024;
+const MAX_CACHED_ENTRIES: usize = 262_144;
 
 fn exfat_entry(data: &[u8], offset: usize) -> Option<&[u8]> {
     let end = offset.checked_add(32)?;
@@ -264,21 +268,31 @@ struct ExFatFileEntry {
     name: String,
     /// Whether this is a directory
     is_directory: bool,
-    /// File size in bytes (0 for directories)
+    /// Stream length, including the allocated directory extent. The root
+    /// directory has no stream extension and uses its FAT chain instead.
     size: u64,
+    /// Initialized prefix of a stream. The remaining logical bytes read as zeros.
+    valid_size: u64,
     /// First cluster of data
     start_cluster: u32,
     /// Whether the allocation is contiguous (no FAT chain needed)
     no_fat_chain: bool,
     /// File attributes
     attributes: u16,
-    /// Created timestamp (DOS format)
-    created: Option<u64>,
-    /// Modified timestamp (DOS format)
-    modified: Option<u64>,
-    /// Accessed timestamp (DOS format)
-    accessed: Option<u64>,
+    /// Unix timestamps in nanoseconds.
+    created: Option<i64>,
+    modified: Option<i64>,
+    accessed: Option<i64>,
 }
+
+#[derive(Default)]
+struct DirectoryListing {
+    entries: Vec<ExFatFileEntry>,
+    by_name: HashMap<String, usize>,
+}
+
+// The stream size and allocation mode matter if damaged entries share a cluster.
+type DirectoryKey = (u32, u64, bool);
 
 // =============================================================================
 // exFAT Driver
@@ -290,10 +304,14 @@ pub struct ExFatDriver {
     device: Arc<dyn SeekableBlockDevice>,
     /// Partition offset in bytes
     offset: u64,
+    /// Absolute upper bound of this partition, excluding any following volume.
+    partition_end: u64,
     /// Parsed boot sector
     boot: ExFatBootSector,
     /// Filesystem info
     info: FilesystemInfo,
+    /// Avoid rescanning large directories for every stat and content read.
+    directories: parking_lot::RwLock<HashMap<DirectoryKey, Arc<DirectoryListing>>>,
 }
 
 impl ExFatDriver {
@@ -305,12 +323,24 @@ impl ExFatDriver {
     ) -> Result<Self, VfsError> {
         let device: Arc<dyn SeekableBlockDevice> = Arc::from(device);
 
+        let partition_end = if size == 0 {
+            device.size()
+        } else {
+            checked_exfat_absolute_offset(offset, size, "exFAT partition")?
+        };
+        if partition_end.saturating_sub(offset) < 512 {
+            return Err(VfsError::IoError("Short exFAT partition".into()));
+        }
+
         // Read boot sector
         let mut buf = vec![0u8; 512];
-        device
+        let read = device
             .read_at(offset, &mut buf)
             .map_err(|e| VfsError::IoError(format!("Failed to read exFAT boot sector: {}", e)))?;
 
+        if read != buf.len() {
+            return Err(VfsError::IoError("Short exFAT boot sector".into()));
+        }
         let boot = ExFatBootSector::parse(&buf)?;
 
         debug!(
@@ -319,34 +349,35 @@ impl ExFatDriver {
             boot.cluster_count, boot.root_directory_cluster, boot.cluster_heap_offset
         );
 
-        // Try to read volume label from root directory
-        let mut label = None;
-        if let Ok(root_data) = Self::read_cluster_chain_static(
-            &device,
-            offset,
-            &boot,
-            boot.root_directory_cluster,
-            checked_exfat_file_size(boot.bytes_per_cluster as u64)?,
-        ) {
-            label = Self::find_volume_label(&root_data);
-        }
-
         let total_size = if size > 0 { size } else { boot.volume_size };
 
         let info = FilesystemInfo {
             fs_type: FilesystemType::ExFat,
-            label: label.clone(),
+            label: None,
             total_size,
             free_space: None, // Would require reading allocation bitmap
             cluster_size: boot.bytes_per_cluster,
         };
 
-        Ok(ExFatDriver {
+        let mut driver = ExFatDriver {
             device,
             offset,
+            partition_end,
             boot,
             info,
-        })
+            directories: Default::default(),
+        };
+        if let Ok(root_data) = driver.read_cluster(driver.boot.root_directory_cluster) {
+            driver.info.label = Self::find_volume_label(&root_data);
+        }
+        Ok(driver)
+    }
+
+    fn check_partition_range(&self, offset: u64, size: usize) -> Result<(), VfsError> {
+        if offset < self.offset || self.partition_end.saturating_sub(offset) < size as u64 {
+            return Err(VfsError::OutOfBounds { offset, size });
+        }
+        Ok(())
     }
 
     /// Read a single cluster's data
@@ -357,10 +388,17 @@ impl ExFatDriver {
             "exFAT cluster",
         )?;
         let cluster_len = checked_exfat_file_size(self.boot.bytes_per_cluster as u64)?;
+        self.check_partition_range(cluster_offset, cluster_len)?;
         let mut buf = vec![0u8; cluster_len];
-        self.device
+        let read = self
+            .device
             .read_at(cluster_offset, &mut buf)
             .map_err(|e| VfsError::IoError(format!("Failed to read cluster {}: {}", cluster, e)))?;
+        if read != cluster_len {
+            return Err(VfsError::IoError(format!(
+                "Short exFAT directory cluster {cluster}"
+            )));
+        }
         Ok(buf)
     }
 
@@ -372,6 +410,11 @@ impl ExFatDriver {
         let entry_offset = u64::from(cluster).checked_mul(4).ok_or_else(|| {
             VfsError::IoError("exFAT FAT entry offset overflowed u64".to_string())
         })?;
+        if entry_offset + 4
+            > u64::from(self.boot.fat_length) * u64::from(self.boot.bytes_per_sector)
+        {
+            return Err(VfsError::IoError("exFAT chain entry outside FAT".into()));
+        }
         let fat_byte_offset = checked_exfat_absolute_offset(
             self.offset,
             fat_offset.checked_add(entry_offset).ok_or_else(|| {
@@ -379,81 +422,188 @@ impl ExFatDriver {
             })?,
             "exFAT FAT entry",
         )?;
+        self.check_partition_range(fat_byte_offset, 4)?;
         let mut buf = [0u8; 4];
-        self.device
+        let read = self
+            .device
             .read_at(fat_byte_offset, &mut buf)
             .map_err(|e| VfsError::IoError(format!("Failed to read FAT entry: {}", e)))?;
+        if read != buf.len() {
+            return Err(VfsError::IoError("Short exFAT chain entry".into()));
+        }
         Ok(u32::from_le_bytes(buf))
     }
 
-    /// Read cluster chain data (static version for use during construction)
-    fn read_cluster_chain_static(
-        device: &Arc<dyn SeekableBlockDevice>,
-        partition_offset: u64,
-        boot: &ExFatBootSector,
-        start_cluster: u32,
-        max_bytes: usize,
+    /// A search header or viewer page should only fetch the intersecting bytes.
+    /// For fragmented files, traverse preceding FAT links without reading data.
+    fn read_file_range(
+        &self,
+        entry: &ExFatFileEntry,
+        range: std::ops::Range<usize>,
     ) -> Result<Vec<u8>, VfsError> {
-        let cluster_offset = checked_exfat_absolute_offset(
-            partition_offset,
-            boot.cluster_offset(start_cluster)?,
-            "exFAT static cluster",
-        )?;
-        let read_size = max_bytes.min(checked_exfat_file_size(boot.bytes_per_cluster as u64)?);
-        let mut buf = vec![0u8; read_size];
-        device
-            .read_at(cluster_offset, &mut buf)
-            .map_err(|e| VfsError::IoError(format!("Failed to read cluster: {}", e)))?;
-        Ok(buf)
+        let cluster_len = self.boot.bytes_per_cluster as usize;
+        let first = range.start / cluster_len;
+        let valid_end = range.end.min(checked_exfat_file_size(entry.valid_size)?);
+        let end = valid_end.div_ceil(cluster_len);
+        if entry.start_cluster < 2
+            || entry.start_cluster - 2 >= self.boot.cluster_count
+            || range.end.div_ceil(cluster_len) > self.boot.cluster_count as usize
+        {
+            return Err(VfsError::IoError("Invalid exFAT file extent".into()));
+        }
+        let mut result = checked_exfat_capacity(range.len(), "exFAT file range")?;
+        result.resize(range.len(), 0);
+        // Do not expose uninitialized allocation bytes through the logical file.
+        if range.start >= valid_end {
+            return Ok(result);
+        }
+        let initialized = valid_end - range.start;
+        let mut cluster = entry.start_cluster;
+        let mut visited = HashSet::new();
+        let start = if entry.no_fat_chain { first } else { 0 };
+        for index in start..end {
+            if entry.no_fat_chain {
+                cluster = checked_exfat_cluster_number(entry.start_cluster, index)?;
+            } else if index > 0 {
+                cluster = self.read_fat_entry(cluster)?;
+            }
+            if !(2..0xFFFFFFF7).contains(&cluster)
+                || cluster - 2 >= self.boot.cluster_count
+                || (!entry.no_fat_chain && !visited.insert(cluster))
+            {
+                return Err(VfsError::IoError(format!(
+                    "Invalid exFAT cluster chain for {}",
+                    entry.name
+                )));
+            }
+            if index < first {
+                continue;
+            }
+            let skip = if index == first {
+                range.start % cluster_len
+            } else {
+                0
+            };
+            let disk = checked_exfat_absolute_offset(
+                self.offset,
+                self.boot.cluster_offset(cluster)?,
+                "exFAT file cluster",
+            )?;
+            let disk = checked_exfat_absolute_offset(disk, skip as u64, "exFAT file range")?;
+            let dest = (index * cluster_len).saturating_sub(range.start);
+            let count = (cluster_len - skip).min(initialized - dest);
+            self.check_partition_range(disk, count)?;
+            let read = self
+                .device
+                .read_at(disk, &mut result[dest..dest + count])
+                .map_err(|e| VfsError::IoError(format!("exFAT file read failed: {e}")))?;
+            if read != count {
+                return Err(VfsError::IoError(format!(
+                    "Short exFAT read for {}: expected {count}, read {read}",
+                    entry.name
+                )));
+            }
+        }
+        Ok(result)
     }
 
-    /// Read all data for a file/directory, following the cluster chain if necessary
-    fn read_data(&self, entry: &ExFatFileEntry) -> Result<Vec<u8>, VfsError> {
-        if entry.start_cluster < 2 {
-            return Ok(Vec::new());
-        }
-
-        let cluster_len = checked_exfat_file_size(self.boot.bytes_per_cluster as u64)?;
-        let data_size = if entry.is_directory {
-            // For directories, read at least one cluster
-            cluster_len
+    /// Follow the root FAT chain or a subdirectory's declared stream. Retain
+    /// only the current cluster and one pending entry set across boundaries.
+    fn read_directory(&self, entry: &ExFatFileEntry) -> Result<DirectoryListing, VfsError> {
+        let cluster_len = self.boot.bytes_per_cluster as usize;
+        let root = entry.name.is_empty();
+        let limit = if root {
+            MAX_DIRECTORY_BYTES
         } else {
             checked_exfat_file_size(entry.size)?
         };
-
-        if entry.no_fat_chain {
-            // Contiguous allocation — read directly
-            let clusters_needed = data_size.div_ceil(cluster_len);
-            let mut result = checked_exfat_capacity(data_size, "exFAT data")?;
-
-            for i in 0..clusters_needed {
-                let cluster = checked_exfat_cluster_number(entry.start_cluster, i)?;
-                let cluster_data = self.read_cluster(cluster)?;
-                result.extend_from_slice(&cluster_data);
+        if limit == 0 || limit > MAX_DIRECTORY_BYTES || limit % cluster_len != 0 {
+            return Err(VfsError::IoError("Invalid exFAT directory length".into()));
+        }
+        let mut listing = DirectoryListing::default();
+        let mut cluster = entry.start_cluster;
+        let mut visited = HashSet::new();
+        let mut pending = Vec::new();
+        let mut remaining = 0usize;
+        'chain: for index in 0..limit / cluster_len {
+            if !(2..0xFFFFFFF7).contains(&cluster)
+                || cluster - 2 >= self.boot.cluster_count
+                || (!entry.no_fat_chain && !visited.insert(cluster))
+            {
+                return Err(VfsError::IoError(format!(
+                    "Invalid exFAT directory chain at cluster {cluster}"
+                )));
             }
-
-            result.truncate(data_size);
-            Ok(result)
-        } else {
-            // Follow FAT chain
-            let mut result = checked_exfat_capacity(data_size, "exFAT data")?;
-            let mut current_cluster = entry.start_cluster;
-            let max_clusters = data_size.div_ceil(cluster_len);
-
-            for _ in 0..max_clusters {
-                if !(2..0xFFFFFFF7).contains(&current_cluster) {
+            let data = self.read_cluster(cluster)?;
+            for slot in data.chunks_exact(32) {
+                if slot[0] == ENTRY_TYPE_END {
+                    break 'chain;
+                }
+                if remaining == 0 {
+                    if slot[0] != ENTRY_TYPE_FILE {
+                        continue;
+                    }
+                    // The one-byte secondary count bounds this buffer to 8 KiB.
+                    remaining = 1 + usize::from(slot[1]);
+                }
+                pending.extend_from_slice(slot);
+                remaining -= 1;
+                if remaining == 0 {
+                    let child = self.parse_file_entry_set(&pending, 0).ok_or_else(|| {
+                        VfsError::IoError("Malformed exFAT file entry set".into())
+                    })?;
+                    listing
+                        .by_name
+                        .entry(child.name.to_ascii_lowercase())
+                        .or_insert(listing.entries.len());
+                    listing.entries.push(child);
+                    pending.clear();
+                }
+            }
+            let at_limit = (index + 1) * cluster_len == limit;
+            if !root && at_limit {
+                break;
+            }
+            if entry.no_fat_chain {
+                cluster = checked_exfat_cluster_number(entry.start_cluster, index + 1)?;
+            } else {
+                cluster = self.read_fat_entry(cluster)?;
+                if root && cluster == u32::MAX {
                     break;
                 }
-                let cluster_data = self.read_cluster(current_cluster)?;
-                result.extend_from_slice(&cluster_data);
-
-                // Read next cluster from FAT
-                current_cluster = self.read_fat_entry(current_cluster)?;
             }
-
-            result.truncate(data_size);
-            Ok(result)
+            if at_limit {
+                return Err(VfsError::IoError(
+                    "exFAT root directory exceeds size limit".into(),
+                ));
+            }
         }
+        if remaining != 0 {
+            return Err(VfsError::IoError("Truncated exFAT file entry set".into()));
+        }
+        Ok(listing)
+    }
+
+    /// Publish only complete directory listings. Do not hold the cache lock
+    /// while accessing the image or retain unbounded metadata across folders.
+    fn directory(&self, entry: &ExFatFileEntry) -> Result<Arc<DirectoryListing>, VfsError> {
+        if !entry.is_directory {
+            return Err(VfsError::NotADirectory(entry.name.clone()));
+        }
+        let key = (entry.start_cluster, entry.size, entry.no_fat_chain);
+        if let Some(cached) = self.directories.read().get(&key) {
+            return Ok(Arc::clone(cached));
+        }
+        let listing = Arc::new(self.read_directory(entry)?);
+        if listing.entries.len() <= MAX_CACHED_ENTRIES {
+            let mut cache = self.directories.write();
+            let total: usize = cache.values().map(|dir| dir.entries.len()).sum();
+            if cache.len() >= 128 || total + listing.entries.len() > MAX_CACHED_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(key, Arc::clone(&listing));
+        }
+        Ok(listing)
     }
 
     /// Find volume label from root directory entries
@@ -481,38 +631,6 @@ impl ExFatDriver {
         None
     }
 
-    /// Parse directory entries from raw directory data
-    fn parse_directory_entries(&self, dir_data: &[u8]) -> Vec<ExFatFileEntry> {
-        let mut entries = Vec::new();
-        let mut offset = 0;
-
-        while let Some(entry) = exfat_entry(dir_data, offset) {
-            let entry_type = entry[0];
-
-            // End of directory
-            if entry_type == ENTRY_TYPE_END {
-                break;
-            }
-
-            // Skip unused/deleted entries (high bit clear = inactive)
-            if entry_type & 0x80 == 0 && entry_type != ENTRY_TYPE_END {
-                offset += 32;
-                continue;
-            }
-
-            // File Directory Entry (0x85)
-            if entry_type == ENTRY_TYPE_FILE {
-                if let Some(entry) = self.parse_file_entry_set(dir_data, offset) {
-                    entries.push(entry);
-                }
-            }
-
-            offset += 32;
-        }
-
-        entries
-    }
-
     /// Parse a complete File entry set (File + Stream + FileName entries)
     fn parse_file_entry_set(&self, data: &[u8], file_offset: usize) -> Option<ExFatFileEntry> {
         let entry = exfat_entry(data, file_offset)?;
@@ -525,9 +643,9 @@ impl ExFatDriver {
         let is_directory = (attributes & ATTR_DIRECTORY) != 0;
 
         // Parse timestamps (DOS format at offsets 8, 12, 16)
-        let created = Self::parse_dos_timestamp(&entry[8..12]);
-        let modified = Self::parse_dos_timestamp(&entry[12..16]);
-        let accessed = Self::parse_dos_timestamp(&entry[20..24]);
+        let created = Self::timestamp(&entry[8..12], entry[20], entry[22]);
+        let modified = Self::timestamp(&entry[12..16], entry[21], entry[23]);
+        let accessed = Self::timestamp(&entry[16..20], 0, entry[24]);
 
         // Next entry should be Stream Extension (0xC0)
         let stream_offset = file_offset.checked_add(32)?;
@@ -544,6 +662,11 @@ impl ExFatDriver {
             stream[24], stream[25], stream[26], stream[27], stream[28], stream[29], stream[30],
             stream[31],
         ]);
+
+        let valid_size = u64::from_le_bytes(stream[8..16].try_into().ok()?);
+        if valid_size > data_length || (is_directory && valid_size != data_length) {
+            return None;
+        }
 
         // Collect file name from subsequent FileName entries (0xC1)
         let mut name_chars: Vec<u16> = Vec::with_capacity(name_length);
@@ -574,14 +697,15 @@ impl ExFatDriver {
         }
 
         let name = String::from_utf16_lossy(&name_chars);
-        if name.is_empty() {
+        if name.is_empty() || name_chars.len() != name_length {
             return None;
         }
 
         Some(ExFatFileEntry {
             name,
             is_directory,
-            size: if is_directory { 0 } else { data_length },
+            size: data_length,
+            valid_size,
             start_cluster,
             no_fat_chain,
             attributes,
@@ -591,203 +715,69 @@ impl ExFatDriver {
         })
     }
 
-    /// Parse a DOS timestamp (4 bytes) to Unix timestamp (seconds since epoch)
-    fn parse_dos_timestamp(data: &[u8]) -> Option<u64> {
-        if data.len() < 4 {
-            return None;
-        }
-        let time = u16::from_le_bytes([data[0], data[1]]);
-        let date = u16::from_le_bytes([data[2], data[3]]);
-
-        if date == 0 && time == 0 {
-            return None;
-        }
-
-        let seconds = ((time & 0x1F) * 2) as u64;
-        let minutes = ((time >> 5) & 0x3F) as u64;
-        let hours = ((time >> 11) & 0x1F) as u64;
-        let day = (date & 0x1F) as u64;
-        let month = ((date >> 5) & 0x0F) as u64;
-        let year = ((date >> 9) & 0x7F) as u64 + 1980;
-        if seconds > 59
-            || minutes > 59
-            || hours > 23
-            || day == 0
-            || day > 31
-            || month == 0
-            || month > 12
-        {
-            return None;
-        }
-
-        // Approximate Unix timestamp (not accounting for leap seconds)
-        let days_since_epoch = (year - 1970) * 365
-            + (year - 1969) / 4  // leap years
-            + match month {
-                1 => 0, 2 => 31, 3 => 59, 4 => 90, 5 => 120, 6 => 151,
-                7 => 181, 8 => 212, 9 => 243, 10 => 273, 11 => 304, 12 => 334,
-                _ => 0,
-            }
-            + day
-            - 1;
-
-        Some(days_since_epoch * 86400 + hours * 3600 + minutes * 60 + seconds)
+    fn parse_dos_timestamp(data: &[u8]) -> Option<i64> {
+        let time = u16::from_le_bytes(data.get(..2)?.try_into().ok()?);
+        let date = u16::from_le_bytes(data.get(2..4)?.try_into().ok()?);
+        let day = u32::from(date & 31);
+        let month = u32::from((date >> 5) & 15);
+        let year = 1980 + i32::from(date >> 9);
+        let seconds = u32::from(time & 31) * 2;
+        let minutes = u32::from((time >> 5) & 63);
+        let hours = u32::from(time >> 11);
+        Some(
+            chrono::NaiveDate::from_ymd_opt(year, month, day)?
+                .and_hms_opt(hours, minutes, seconds)?
+                .and_utc()
+                .timestamp(),
+        )
     }
 
-    /// Navigate to a directory and list its entries
-    fn list_directory(&self, path: &str) -> Result<Vec<ExFatFileEntry>, VfsError> {
-        let normalized = normalize_path(path);
-
-        if normalized == "/" {
-            // Read root directory
-            let root_entry = ExFatFileEntry {
-                name: String::new(),
-                is_directory: true,
-                size: 0,
-                start_cluster: self.boot.root_directory_cluster,
-                no_fat_chain: false, // Root dir typically uses FAT chain
-                attributes: ATTR_DIRECTORY,
-                created: None,
-                modified: None,
-                accessed: None,
-            };
-            let data = self.read_data(&root_entry)?;
-            return Ok(self.parse_directory_entries(&data));
+    fn timestamp(data: &[u8], ten_ms: u8, utc_offset: u8) -> Option<i64> {
+        if ten_ms > 199 {
+            return None;
         }
-
-        // Navigate path components
-        let components: Vec<&str> = normalized
-            .trim_start_matches('/')
-            .split('/')
-            .filter(|c| !c.is_empty())
-            .collect();
-
-        let mut current_cluster = self.boot.root_directory_cluster;
-        let mut current_no_fat_chain = false;
-
-        for (i, component) in components.iter().enumerate() {
-            let dir_entry = ExFatFileEntry {
-                name: String::new(),
-                is_directory: true,
-                size: 0,
-                start_cluster: current_cluster,
-                no_fat_chain: current_no_fat_chain,
-                attributes: ATTR_DIRECTORY,
-                created: None,
-                modified: None,
-                accessed: None,
-            };
-            let data = self.read_data(&dir_entry)?;
-            let entries = self.parse_directory_entries(&data);
-
-            let found = entries
-                .iter()
-                .find(|e| e.name.eq_ignore_ascii_case(component));
-
-            match found {
-                Some(entry) => {
-                    if i == components.len() - 1 {
-                        // This is the target — list its contents
-                        if !entry.is_directory {
-                            return Err(VfsError::NotADirectory(normalized));
-                        }
-                        let dir_data = self.read_data(entry)?;
-                        return Ok(self.parse_directory_entries(&dir_data));
-                    } else {
-                        // Intermediate directory — descend
-                        if !entry.is_directory {
-                            return Err(VfsError::NotADirectory(format!(
-                                "/{}",
-                                components[..=i].join("/")
-                            )));
-                        }
-                        current_cluster = entry.start_cluster;
-                        current_no_fat_chain = entry.no_fat_chain;
-                    }
-                }
-                None => {
-                    return Err(VfsError::NotFound(format!(
-                        "/{}",
-                        components[..=i].join("/")
-                    )));
-                }
-            }
-        }
-
-        Err(VfsError::Internal(
-            "Unexpected path navigation state".to_string(),
-        ))
+        // A valid offset is a signed seven-bit count of 15-minute intervals.
+        // With no recorded offset preserve the recorded wall time as before.
+        let quarters = if utc_offset & 0x80 != 0 {
+            i64::from(((utc_offset << 1) as i8) >> 1)
+        } else {
+            0
+        };
+        let seconds = Self::parse_dos_timestamp(data)? - quarters * 900;
+        Some(seconds * 1_000_000_000 + i64::from(ten_ms) * 10_000_000)
     }
 
-    /// Find a specific file entry by path
+    /// Keep each directory's own stream attributes when descending. In
+    /// particular, a contiguous directory cannot be reconstructed from its
+    /// first cluster alone, since it has no FAT chain.
     fn find_entry(&self, path: &str) -> Result<ExFatFileEntry, VfsError> {
         let normalized = normalize_path(path);
-
-        if normalized == "/" {
-            return Ok(ExFatFileEntry {
-                name: String::new(),
-                is_directory: true,
-                size: 0,
-                start_cluster: self.boot.root_directory_cluster,
-                no_fat_chain: false,
-                attributes: ATTR_DIRECTORY,
-                created: None,
-                modified: None,
-                accessed: None,
-            });
-        }
-
-        let components: Vec<&str> = normalized
-            .trim_start_matches('/')
-            .split('/')
-            .filter(|c| !c.is_empty())
-            .collect();
-
-        let mut current_cluster = self.boot.root_directory_cluster;
-        let mut current_no_fat_chain = false;
-
-        for (i, component) in components.iter().enumerate() {
-            let dir_entry = ExFatFileEntry {
-                name: String::new(),
-                is_directory: true,
-                size: 0,
-                start_cluster: current_cluster,
-                no_fat_chain: current_no_fat_chain,
-                attributes: ATTR_DIRECTORY,
-                created: None,
-                modified: None,
-                accessed: None,
-            };
-            let data = self.read_data(&dir_entry)?;
-            let entries = self.parse_directory_entries(&data);
-
-            let found = entries
-                .iter()
-                .find(|e| e.name.eq_ignore_ascii_case(component));
-
-            match found {
-                Some(entry) => {
-                    if i == components.len() - 1 {
-                        return Ok(entry.clone());
-                    } else if !entry.is_directory {
-                        return Err(VfsError::NotADirectory(format!(
-                            "/{}",
-                            components[..=i].join("/")
-                        )));
-                    }
-                    current_cluster = entry.start_cluster;
-                    current_no_fat_chain = entry.no_fat_chain;
-                }
-                None => {
-                    return Err(VfsError::NotFound(format!(
-                        "/{}",
-                        components[..=i].join("/")
-                    )));
-                }
+        let mut current = ExFatFileEntry {
+            name: String::new(),
+            is_directory: true,
+            size: 0,
+            valid_size: 0,
+            start_cluster: self.boot.root_directory_cluster,
+            no_fat_chain: false,
+            attributes: ATTR_DIRECTORY,
+            created: None,
+            modified: None,
+            accessed: None,
+        };
+        let mut ancestors = HashSet::new();
+        ancestors.insert(current.start_cluster);
+        for part in normalized.split('/').filter(|part| !part.is_empty()) {
+            let listing = self.directory(&current)?;
+            let index = listing
+                .by_name
+                .get(&part.to_ascii_lowercase())
+                .ok_or_else(|| VfsError::NotFound(normalized.clone()))?;
+            current = listing.entries[*index].clone();
+            if current.is_directory && !ancestors.insert(current.start_cluster) {
+                return Err(VfsError::IoError("Cyclic exFAT directory path".into()));
             }
         }
-
-        Err(VfsError::NotFound(normalized))
+        Ok(current)
     }
 }
 
@@ -820,7 +810,7 @@ impl FilesystemDriver for ExFatDriver {
     fn getattr(&self, path: &str) -> Result<FileAttr, VfsError> {
         let entry = self.find_entry(path)?;
         Ok(FileAttr {
-            size: entry.size,
+            size: if entry.is_directory { 0 } else { entry.size },
             is_directory: entry.is_directory,
             permissions: if entry.is_directory {
                 0o555
@@ -831,16 +821,17 @@ impl FilesystemDriver for ExFatDriver {
             },
             nlink: if entry.is_directory { 2 } else { 1 },
             inode: entry.start_cluster as u64,
-            modified: entry.modified.map(|t| (t * 1_000_000_000) as i64),
-            created: entry.created.map(|t| (t * 1_000_000_000) as i64),
-            accessed: entry.accessed.map(|t| (t * 1_000_000_000) as i64),
+            modified: entry.modified,
+            created: entry.created,
+            accessed: entry.accessed,
             ..Default::default()
         })
     }
 
     fn readdir(&self, path: &str) -> Result<Vec<DirEntry>, VfsError> {
-        let entries = self.list_directory(path)?;
-        Ok(entries
+        let listing = self.directory(&self.find_entry(path)?)?;
+        Ok(listing
+            .entries
             .iter()
             .map(|e| DirEntry {
                 name: e.name.clone(),
@@ -860,15 +851,7 @@ impl FilesystemDriver for ExFatDriver {
         let Some(range) = checked_exfat_read_bounds(entry.size, offset, size)? else {
             return Ok(Vec::new());
         };
-        let data = self.read_data(&entry)?;
-        if range.end > data.len() {
-            return Err(VfsError::IoError(format!(
-                "exFAT file data is shorter than directory metadata for {path}: needed {} bytes, materialized {} bytes",
-                range.end,
-                data.len()
-            )));
-        }
-        Ok(data[range].to_vec())
+        self.read_file_range(&entry, range)
     }
 }
 
@@ -878,7 +861,256 @@ impl FilesystemDriver for ExFatDriver {
 
 #[cfg(test)]
 mod tests {
+    use super::super::traits::{BlockDevice, BlockReader};
     use super::*;
+    use ffx_errors::ContainerError;
+
+    const HEAP: usize = 32 * 512;
+    const CLUSTER: usize = 4096;
+
+    struct TestDevice(Vec<u8>);
+
+    impl BlockDevice for TestDevice {
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ContainerError> {
+            let data = self.0.get(offset as usize..).unwrap_or_default();
+            let count = buf.len().min(data.len());
+            buf[..count].copy_from_slice(&data[..count]);
+            Ok(count)
+        }
+
+        fn size(&self) -> u64 {
+            self.0.len() as u64
+        }
+    }
+
+    impl SeekableBlockDevice for TestDevice {
+        fn reader_at(&self, _offset: u64) -> Box<dyn BlockReader> {
+            unreachable!()
+        }
+    }
+
+    fn file_device(contiguous: bool, next: u32) -> ExFatDriver {
+        let mut data = create_exfat_boot_sector();
+        data.resize(HEAP + 3 * CLUSTER + 3, 0);
+        let root = &mut data[HEAP..HEAP + CLUSTER];
+        root[0] = ENTRY_TYPE_FILE;
+        root[1] = 2;
+        root[32] = ENTRY_TYPE_STREAM;
+        root[33] = if contiguous {
+            STREAM_FLAG_NO_FAT_CHAIN
+        } else {
+            0
+        };
+        root[35] = 1;
+        root[40..48].copy_from_slice(&(500 * CLUSTER as u64).to_le_bytes());
+        root[52..56].copy_from_slice(&3u32.to_le_bytes());
+        root[56..64].copy_from_slice(&(500 * CLUSTER as u64).to_le_bytes());
+        root[64] = ENTRY_TYPE_FILENAME;
+        root[66] = b'x';
+        let fat_link = 24 * 512 + 3 * 4;
+        data[fat_link..fat_link + 4].copy_from_slice(&next.to_le_bytes());
+        let boundary = HEAP + 2 * CLUSTER;
+        data[boundary - 3..boundary + 3].copy_from_slice(b"abcdef");
+        data[boundary + CLUSTER..].copy_from_slice(b"xyz");
+        ExFatDriver::new(Box::new(TestDevice(data)), 0, 0).unwrap()
+    }
+
+    fn cluster_start(cluster: usize) -> usize {
+        HEAP + (cluster - 2) * CLUSTER
+    }
+
+    fn set_fat(data: &mut [u8], cluster: usize, next: u32) {
+        let offset = 24 * 512 + cluster * 4;
+        data[offset..offset + 4].copy_from_slice(&next.to_le_bytes());
+    }
+
+    fn directory_record(
+        name: &str,
+        cluster: u32,
+        length: usize,
+        is_dir: bool,
+        contiguous: bool,
+    ) -> [u8; 96] {
+        let mut record = [0; 96];
+        record[0] = ENTRY_TYPE_FILE;
+        record[1] = 2;
+        record[4] = if is_dir { ATTR_DIRECTORY as u8 } else { 0 };
+        record[32] = ENTRY_TYPE_STREAM;
+        record[33] = if contiguous {
+            STREAM_FLAG_NO_FAT_CHAIN
+        } else {
+            0
+        };
+        let utf16: Vec<_> = name.encode_utf16().collect();
+        assert!(utf16.len() <= 15);
+        record[35] = utf16.len() as u8;
+        record[40..48].copy_from_slice(&(length as u64).to_le_bytes());
+        record[52..56].copy_from_slice(&cluster.to_le_bytes());
+        record[56..64].copy_from_slice(&(length as u64).to_le_bytes());
+        record[64] = ENTRY_TYPE_FILENAME;
+        for (index, unit) in utf16.iter().enumerate() {
+            record[66 + index * 2..68 + index * 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        record
+    }
+
+    fn directory_image(contiguous: bool) -> Vec<u8> {
+        let mut data = create_exfat_boot_sector();
+        data.resize(cluster_start(8), 0);
+        // The root runs from cluster 2 to 5. A live directory entry starts
+        // in its last slot, with secondaries in the next, nonadjacent cluster.
+        data[cluster_start(2)..cluster_start(3)].fill(1);
+        let case = directory_record("Case", 3, 2 * CLUSTER, true, contiguous);
+        data[cluster_start(3) - 32..cluster_start(3)].copy_from_slice(&case[..32]);
+        data[cluster_start(5)..cluster_start(5) + 64].copy_from_slice(&case[32..]);
+        set_fat(&mut data, 2, 5);
+        set_fat(&mut data, 5, u32::MAX);
+        // A directory's second cluster can be contiguous or reached by FAT.
+        data[cluster_start(3)..cluster_start(4)].fill(1);
+        let second = if contiguous { 4 } else { 6 };
+        if !contiguous {
+            set_fat(&mut data, 3, second as u32);
+        }
+        let start = cluster_start(second);
+        let log = directory_record("late.log", 7, 5, false, true);
+        data[start..start + 96].copy_from_slice(&log);
+        data[cluster_start(7)..cluster_start(7) + 5].copy_from_slice(b"alpha");
+        data
+    }
+
+    fn directory_driver(data: Vec<u8>) -> ExFatDriver {
+        ExFatDriver::new(Box::new(TestDevice(data)), 0, 0).unwrap()
+    }
+
+    #[test]
+    fn directory_traversal_preserves_split_records_and_nested_extents() {
+        for contiguous in [true, false] {
+            let driver = directory_driver(directory_image(contiguous));
+            assert_eq!(driver.readdir("/").unwrap()[0].name, "Case");
+            assert_eq!(driver.getattr("/case").unwrap().size, 0);
+            assert_eq!(driver.readdir("/case").unwrap()[0].name, "late.log");
+            assert_eq!(driver.getattr("/CASE/late.log").unwrap().size, 5);
+            assert_eq!(driver.read("/Case/LATE.log", 0, 5).unwrap(), b"alpha");
+            assert_eq!(driver.directories.read().len(), 2);
+        }
+    }
+
+    #[test]
+    fn reads_only_initialized_exfat_file_bytes() {
+        let valid = cluster_start(4) + 40;
+        for (length, expected) in [(2u64, b"al\0\0\0"), (0, b"\0\0\0\0\0")] {
+            let mut data = directory_image(true);
+            data[valid..valid + 8].copy_from_slice(&length.to_le_bytes());
+            let driver = directory_driver(data);
+            assert_eq!(driver.read("/Case/late.log", 0, 5).unwrap(), expected);
+            assert_eq!(
+                driver.read("/Case/late.log", 1, 3).unwrap(),
+                &expected[1..4]
+            );
+            assert_eq!(driver.read("/Case/late.log", 3, 2).unwrap(), [0, 0]);
+        }
+        let mut data = directory_image(true);
+        data[valid..valid + 8].copy_from_slice(&6u64.to_le_bytes());
+        assert!(directory_driver(data).read("/Case/late.log", 0, 5).is_err());
+    }
+
+    #[test]
+    fn file_times_use_separate_offsets_and_hundredths_after_leap_day() {
+        let mut data = directory_image(true);
+        let entry = &mut data[cluster_start(4)..][..32];
+        // 2024-03-01 00:00:00, local time.
+        let date = ((44u16 << 9) | (3 << 5) | 1).to_le_bytes();
+        for index in [10, 14, 18] {
+            entry[index..index + 2].copy_from_slice(&date);
+        }
+        entry[20..25].copy_from_slice(&[150, 4, 0x84, 0xfc, 0x88]);
+        let attr = directory_driver(data).getattr("/Case/late.log").unwrap();
+        let midnight = 1_709_251_200_000_000_000i64;
+        let hour = 3_600_000_000_000i64;
+        assert_eq!(attr.created, Some(midnight - hour + 1_500_000_000));
+        assert_eq!(attr.modified, Some(midnight + hour + 40_000_000));
+        assert_eq!(attr.accessed, Some(midnight - 2 * hour));
+    }
+
+    #[test]
+    fn incomplete_directory_chains_are_not_cached_as_complete() {
+        for link in [0, 2, u32::MAX, 1002, 0xFFFFFFF7] {
+            let mut data = directory_image(false);
+            set_fat(&mut data, 2, link);
+            let driver = directory_driver(data);
+            assert!(driver.readdir("/").is_err());
+            assert!(driver.directories.read().is_empty());
+        }
+        let mut data = directory_image(false);
+        data.truncate(cluster_start(5) + 64);
+        assert!(directory_driver(data).readdir("/").is_err());
+
+        let mut data = directory_image(false);
+        set_fat(&mut data, 3, u32::MAX);
+        assert!(directory_driver(data).readdir("/Case").is_err());
+    }
+
+    #[test]
+    fn directory_end_markers_and_stream_length_bound_traversal() {
+        let mut data = directory_image(true);
+        data[cluster_start(2)] = ENTRY_TYPE_END;
+        set_fat(&mut data, 2, 2);
+        assert!(directory_driver(data).readdir("/").unwrap().is_empty());
+
+        let mut data = directory_image(true);
+        let length = cluster_start(5) + 24;
+        data[length - 16..length - 8].copy_from_slice(&(CLUSTER as u64).to_le_bytes());
+        data[length..length + 8].copy_from_slice(&(CLUSTER as u64).to_le_bytes());
+        assert!(directory_driver(data).readdir("/Case").unwrap().is_empty());
+
+        let mut data = directory_image(true);
+        data[length - 16..length - 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        data[length..length + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(directory_driver(data).readdir("/Case").is_err());
+    }
+
+    #[test]
+    fn directory_and_file_reads_cannot_cross_partition_boundaries() {
+        for (outside, root_allowed) in [(5, false), (7, true)] {
+            let data = directory_image(true);
+            let driver =
+                ExFatDriver::new(Box::new(TestDevice(data)), 0, cluster_start(outside) as u64)
+                    .unwrap();
+            assert_eq!(driver.readdir("/").is_ok(), root_allowed);
+            assert!(matches!(
+                driver.read("/Case/late.log", 0, 5),
+                Err(VfsError::OutOfBounds { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn completely_filled_root_can_end_on_fat_terminator() {
+        let mut data = directory_image(true);
+        data[cluster_start(5) + 64..cluster_start(6)].fill(1);
+        assert_eq!(directory_driver(data).readdir("/").unwrap()[0].name, "Case");
+    }
+
+    #[test]
+    fn exfat_range_reads_only_intersecting_bytes_of_contiguous_or_chained_files() {
+        let contiguous = file_device(true, 0);
+        let chained = file_device(false, 5);
+        let offset = (CLUSTER - 3) as u64;
+        assert_eq!(contiguous.read("/x", offset, 6).unwrap(), b"abcdef");
+        assert_eq!(chained.read("/x", offset, 6).unwrap(), b"abcxyz");
+        assert_eq!(chained.read("/x", offset + 4, 2).unwrap(), b"yz");
+        // The disk ends after "xyz". Missing bytes must never become zeroes.
+        assert!(chained.read("/x", offset, 7).is_err());
+    }
+
+    #[test]
+    fn exfat_range_rejects_missing_cyclic_or_invalid_links_on_the_read_path() {
+        for next in [0, 3, u32::MAX, 1003] {
+            let driver = file_device(false, next);
+            assert!(driver.read("/x", CLUSTER as u64, 1).is_err());
+            assert_eq!(driver.read("/x", (CLUSTER - 3) as u64, 3).unwrap(), b"abc");
+        }
+    }
 
     // ==================== Boot Sector Parsing ====================
 

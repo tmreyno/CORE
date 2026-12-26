@@ -26,7 +26,7 @@ import {
   buildProjectDbEvidenceAppendices,
   type ProjectDbReportEvidence,
 } from "../../../../report/api";
-import { currentReportHash, hasOnlyStoredSize, detectEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
+import { currentReportHash, hasFullEvidenceSelection, hasOnlyStoredSize, detectEvidenceType, getSegmentLabel, getDisplaySize } from "./evidenceUtils";
 
 export interface ReportBuilderParams {
   metadata: Accessor<ReportMetadata>;
@@ -52,6 +52,7 @@ export interface ReportBuilderParams {
   fileHashMap: Map<string, FileHashInfo>;
   /** Timeline events derived from project activity log */
   projectTimeline?: Accessor<TimelineEvent[]>;
+  appendicesEnabled: boolean;
   /** Optional project DB engine evidence already loaded by the caller */
   projectDbEvidence?: Accessor<ProjectDbReportEvidence | null | undefined>;
 }
@@ -90,9 +91,10 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
   // Build evidence items from selected files
   const evidenceItems: EvidenceItem[] = [];
   const groups = groupedEvidence();
+  const selected = selectedEvidence();
 
   for (const group of groups) {
-    if (!selectedEvidence().has(group.primaryFile.path)) continue;
+    if (!selected.has(group.primaryFile.path)) continue;
 
     const info = fileInfoMap.get(group.primaryFile.path);
     const status = params.fileStatusMap?.get(group.primaryFile.path);
@@ -174,21 +176,17 @@ export function buildForensicReport(params: ReportBuilderParams): ForensicReport
     });
   }
 
-  const appendices = projectDbEvidence
-    ? buildProjectDbEvidenceAppendices(projectDbEvidence() ?? {
-        evidenceItems: [],
-        hashRecords: [],
-        hashAlgorithmSummaries: [],
-        verificationResultSummaries: [],
-        artifacts: [],
-        artifactSummaries: [],
-        artifactCategories: [],
-        artifactEvidenceSummaries: [],
-        artifactExtractorSummaries: [],
-        sourceAnalyses: [],
-        sourceAnalysisSummaries: [],
-        sourceAnalysisCategorySummaries: [],
-        annotations: [],
+  // These database summaries aggregate all sources, so individual rows cannot
+  // be safely attributed to a partial evidence selection.
+  const database = params.appendicesEnabled && hasFullEvidenceSelection(groups, selected)
+    ? projectDbEvidence?.()
+    : undefined;
+  // Avoid reintroducing excluded or cached hashes through historical tables.
+  const includeHashHistory = includeHashes &&
+    evidenceItems.every(item => item.acquisition_hashes.length > 0);
+  const appendices = database
+    ? buildProjectDbEvidenceAppendices(includeHashHistory ? database : {
+        ...database, hashRecords: [], hashAlgorithmSummaries: [], verificationResultSummaries: [],
       })
     : [];
 

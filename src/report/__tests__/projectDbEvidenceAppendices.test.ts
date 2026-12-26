@@ -514,3 +514,29 @@ describe("buildProjectDbEvidenceAppendices", () => {
     expect(buildProjectDbEvidenceAppendices(empty)).toEqual([]);
   });
 });
+
+it("keeps source fields in one row and places coverage warnings before preview limits", () => {
+  const evidence = makeEvidence();
+  const row = evidence.artifactSummaries[0];
+  row.sourceId = "disk.E01:/path|one\nother";
+  row.metadata = {
+    ...row.metadata, "evtx.status": "partial", "evtx.reason": "dirty|chunk",
+    "evtx.recordCount": "43", "evtx.sampleCount": "3",
+  };
+  const body = buildProjectDbEvidenceAppendices(evidence)[1].content;
+  expect(body).toContain("event log coverage: partial");
+  expect(body).toContain("physical records: 43");
+  expect(body).toContain("dirty&#124;chunk");
+  expect(body).toContain("disk.E01:/path&#124;one&#10;other");
+});
+
+it("keeps hashes, source indicators and multiline annotations inside their table cells", () => {
+  const evidence = makeEvidence();
+  evidence.hashRecords = [{ item: "A|B", algorithm: "MD5", value: "a".repeat(32), computed_at: "2026-12-25T00:00:00Z" }];
+  evidence.sourceAnalysisSummaries[0].indicators![0].value = "user|name\r\n<source>";
+  evidence.annotations[0].content = "First\n| extra row |";
+  const sections = buildProjectDbEvidenceAppendices(evidence);
+  expect(sections[0].content).toContain("A&#124;B");
+  expect(sections[2].content).toContain("user&#124;name&#10;&lt;source&gt;");
+  expect(sections[3].content).toContain("First&#10;&#124; extra row &#124;");
+});

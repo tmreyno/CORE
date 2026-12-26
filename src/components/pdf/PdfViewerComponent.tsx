@@ -18,7 +18,9 @@ export function PdfViewer(props: PdfViewerProps) {
   return (
     <div
       class={`flex flex-col h-full bg-bg ${props.class || ""}`}
-      ref={viewer.setContainerRef}
+      tabIndex={0}
+      aria-label="PDF viewer"
+      onKeyDown={viewer.handleKeyDown}
     >
       {/* Toolbar */}
       <PdfToolbar
@@ -47,7 +49,10 @@ export function PdfViewer(props: PdfViewerProps) {
         />
 
         {/* PDF canvas container */}
-        <div class="flex-1 overflow-auto flex items-start justify-center p-4 bg-bg-panel/30">
+        <div
+          ref={viewer.setContainerRef}
+          class="flex-1 min-w-0 overflow-auto flex items-start p-4 bg-bg-panel/30"
+        >
           <Show when={viewer.loading()}>
             <div class="flex flex-col items-center justify-center h-full gap-2">
               <CoreSpinner size={32} />
@@ -70,7 +75,7 @@ export function PdfViewer(props: PdfViewerProps) {
           </Show>
 
           <Show when={!viewer.loading() && !viewer.error() && viewer.pdfDoc()}>
-            <div class="relative">
+            <div class="relative shrink-0 mx-auto">
               <Show when={viewer.pageRendering()}>
                 <div class="absolute inset-0 bg-bg/50 flex items-center justify-center">
                   <CoreSpinner size={24} />

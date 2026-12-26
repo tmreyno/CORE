@@ -37,6 +37,7 @@ blake3 = { version = "1.5", features = ["rayon", "mmap"] }  # Extremely fast, pa
 blake2 = "0.10"  # Faster than SHA-2
 xxhash-rust = { workspace = true }  # Non-crypto but extremely fast
 crc32fast = "1.4"
+evtx = { version = "0.18", default-features = false } # Decode EVTX BinXML without the CLI or recovery mode
 rayon = "1.10"
 tantivy = { version = "0.22", optional = true }  # Full-text search engine (inverted index, BM25, faceted search, snippets)
 tokio = { version = "1", features = ["sync", "time", "rt"] }  # For Semaphore in async concurrent processing + retry logic

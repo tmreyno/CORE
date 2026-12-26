@@ -1,6 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import { useWizard } from "../WizardContext";
-import { currentReportHash } from "../utils/evidenceUtils";
+import { currentReportHash, hasFullEvidenceSelection } from "../utils/evidenceUtils";
 import type { ReportWizardProps } from "../types";
 import type { Finding } from "../../types";
 
@@ -75,6 +75,9 @@ export function ReportReadiness() {
           Report readiness · {issues().length}{" "}
           {issues().length === 1 ? "warning" : "warnings"}
         </h4>
+        <Show when={has("evidence") && !hasFullEvidenceSelection(ctx.groupedEvidence(), ctx.selectedEvidence())}>
+          <p>Project-wide appendices are omitted because this report excludes evidence sources.</p>
+        </Show>
         <Show when={issues().length}>
           <ul class="text-warning max-h-32 overflow-auto space-y-1 break-all select-text">
             <For each={issues()}>{(message) => <li>{message}</li>}</For>

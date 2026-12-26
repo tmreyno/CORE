@@ -150,7 +150,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
           <HiOutlineArchiveBox class="w-4 h-4 text-accent" />
           <span class="location-title">Evidence</span>
           <Show when={props.evidenceCount() > 0}>
-            <span class="badge-sm success">{props.evidenceCount()} file{props.evidenceCount() === 1 ? "" : "s"}</span>
+            <span class="badge-sm success">{props.evidenceCount()} source{props.evidenceCount() === 1 ? "" : "s"}</span>
           </Show>
         </div>
         <div class="location-input-compact">
@@ -189,7 +189,7 @@ export const ConfigureLocationsStep: Component<ConfigureLocationsStepProps> = (p
             <HiOutlineCircleStack class="w-4 h-4 text-purple-400" />
             <span class="location-title">Processed Databases</span>
             <Show when={props.databaseCount() > 0}>
-              <span class="badge-sm success">{props.databaseCount()} DBs</span>
+              <span class="badge-sm success">{props.databaseCount()} database{props.databaseCount() === 1 ? "" : "s"}</span>
             </Show>
           </div>
           <div class="location-input-compact">

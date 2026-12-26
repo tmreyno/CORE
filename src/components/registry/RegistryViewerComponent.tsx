@@ -52,10 +52,16 @@ export function RegistryViewer(props: RegistryViewerProps) {
         {/* Header bar */}
         <div class="panel-header gap-3 border-b border-border">
           <span class="badge badge-warning text-xs">Registry</span>
-          <span class="text-sm text-txt font-medium truncate">
+          <button
+            type="button"
+            title="View root key values"
+            class="text-sm text-txt font-medium truncate hover:underline"
+            onClick={() => reg.selectRoot()}
+          >
             {reg.hiveInfo()!.rootKeyName}
-          </span>
+          </button>
           <span class="text-xs text-txt-muted">
+            {reg.hiveInfo()!.capped ? "Capped preview · " : ""}
             {reg.hiveInfo()!.totalKeys.toLocaleString()} keys ·{" "}
             {reg.hiveInfo()!.totalValues.toLocaleString()} values
           </span>
@@ -65,6 +71,15 @@ export function RegistryViewer(props: RegistryViewerProps) {
             </span>
           </Show>
         </div>
+
+        <Show when={reg.hiveInfo()?.recoveryRequired}>
+          <p class="px-3 py-1 text-xs text-warning" role="alert">
+            Registry recovery required. Only the primary hive is shown. Pending transactions may change the results.
+          </p>
+        </Show>
+        <Show when={reg.treeWarning()}>
+          <p class="px-3 py-1 text-xs text-warning" role="alert">{reg.treeWarning()}</p>
+        </Show>
 
         {/* Split: Tree + Values */}
         <div class="flex flex-1 min-h-0">
@@ -130,11 +145,17 @@ export function RegistryViewer(props: RegistryViewerProps) {
 
           {/* Right: Values Panel */}
           <div class="flex-1 flex flex-col min-w-0">
+            <Show when={reg.keyError()}>
+              <p role="alert" class="p-3 text-xs text-error">Could not read this key. {reg.keyError()}</p>
+            </Show>
+            <Show when={reg.valuesLoading()}>
+              <div class="flex items-center justify-center py-8"><CoreSpinner size={24} /></div>
+            </Show>
             <Show when={reg.selectedKeyInfo()}>
               <div class="px-3 py-2 border-b border-border bg-bg-secondary">
                 <div class="flex items-center gap-2">
                   <span class="text-sm text-txt font-medium truncate">
-                    {reg.selectedKeyInfo()!.prettyPath}
+                    {reg.selectedKeyInfo()!.prettyPath || reg.selectedKeyInfo()!.path}
                   </span>
                   <Show when={reg.selectedKeyInfo()!.timestamp}>
                     <span class="text-xs text-txt-muted ml-auto shrink-0">
@@ -150,6 +171,11 @@ export function RegistryViewer(props: RegistryViewerProps) {
                     {reg.selectedKeyInfo()!.valueCount} values
                   </span>
                 </div>
+                <Show when={reg.selectedKeyInfo()!.valueCount > reg.selectedKeyInfo()!.values.length}>
+                  <p class="text-warning text-xs">
+                    Values loaded · {reg.selectedKeyInfo()!.values.length} of {reg.selectedKeyInfo()!.valueCount}. Filtering covers this preview.
+                  </p>
+                </Show>
               </div>
 
               {/* Search bar */}
@@ -167,11 +193,6 @@ export function RegistryViewer(props: RegistryViewerProps) {
 
               {/* Values table */}
               <div class="flex-1 overflow-auto">
-                <Show when={reg.valuesLoading()}>
-                  <div class="flex items-center justify-center py-8">
-                    <CoreSpinner size={24} />
-                  </div>
-                </Show>
                 <Show when={!reg.valuesLoading()}>
                   <table class="w-full text-xs">
                     <thead class="sticky top-0 bg-bg-panel z-10">
@@ -213,9 +234,12 @@ export function RegistryViewer(props: RegistryViewerProps) {
                               class="px-3 py-1.5 text-txt-secondary font-mono truncate max-w-[400px]"
                               title={val.data}
                             >
+                              <Show when={val.decodeWarning}>
+                                <span class="text-warning">Incomplete decode · </span>
+                              </Show>
                               {val.data}
                             </td>
-                            <td class="px-3 py-1.5 text-txt-muted text-right">
+                            <td class="px-3 py-1.5 text-txt-muted text-right" title={String(val.size) + " bytes"}>
                               {formatSize(val.size)}
                             </td>
                           </tr>
@@ -227,7 +251,7 @@ export function RegistryViewer(props: RegistryViewerProps) {
               </div>
             </Show>
 
-            <Show when={!reg.selectedKeyInfo() && !reg.valuesLoading()}>
+            <Show when={!reg.selectedKeyInfo() && !reg.valuesLoading() && !reg.keyError()}>
               <div class="flex items-center justify-center h-full text-txt-muted text-sm">
                 Select a key from the tree to view its values
               </div>

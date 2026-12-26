@@ -154,7 +154,10 @@ fn read_text_for_source(
         });
     }
 
-    let requested_bytes = max_chars.saturating_mul(4).min(MAX_TEXT_SOURCE_CHUNK_BYTES);
+    let requested_bytes = max_chars
+        .saturating_mul(4)
+        .saturating_add(4)
+        .clamp(4096, MAX_TEXT_SOURCE_CHUNK_BYTES);
     let remaining = total_size - offset;
     let read_size = usize::try_from(remaining.min(requested_bytes as u64))
         .map_err(|_| "Text chunk read size does not fit this platform".to_string())?;
@@ -162,12 +165,23 @@ fn read_text_for_source(
         text_chunk_source_error_to_string(e, &source_id, total_size, offset, read_size)
     })?;
 
-    let mut text = String::from_utf8_lossy(&data).into_owned();
-    let mut consumed_bytes = data.len();
-    if text.chars().count() > max_chars {
-        text = text.chars().take(max_chars).collect();
-        consumed_bytes = text.len().min(data.len());
-    }
+    // Keep the same byte order across pages even if the next page begins
+    // with non-Latin characters or falls between the two halves of a pair.
+    let header;
+    let prefix = if offset == 0 {
+        &data[..]
+    } else {
+        header = read_range_fully(source, 0, total_size.min(4096) as usize)
+            .map_err(source_error_to_string)?;
+        &header[..]
+    };
+    let (text, consumed_bytes) = crate::text_encoding::decode_page(
+        prefix,
+        &data,
+        offset,
+        max_chars,
+        read_size as u64 == remaining,
+    )?;
     let eof = offset.saturating_add(consumed_bytes as u64) >= total_size;
 
     Ok(ViewerTextChunk {
@@ -337,7 +351,7 @@ pub async fn viewer_read_text(
     .map_err(|e| format!("Failed to join text read task: {e}"))?
 }
 
-/// Read source bytes as lossy UTF-8 text for the text viewer.
+/// Decode a bounded text page, preserving offsets in source bytes.
 #[tauri::command]
 pub async fn viewer_read_text_source(
     source: HashSourceInput,

@@ -46,6 +46,8 @@ export function SecondaryTabBar(props: SecondaryTabBarProps) {
                 }`}
                 onClick={() => props.onSelect(tab.id)}
                 title={tab.entry?.entryPath}
+                role="tab"
+                aria-selected={props.activeTabId() === tab.id}
               >
                 <HiOutlineDocument class="w-3 h-3 shrink-0" />
                 <span class="truncate max-w-[120px]">{tab.title}</span>
@@ -60,6 +62,7 @@ export function SecondaryTabBar(props: SecondaryTabBarProps) {
                     props.onClose(tab.id);
                   }}
                   title="Close"
+                  aria-label={`Close ${tab.title}`}
                 >
                   <HiOutlineXMark class="w-2.5 h-2.5" />
                 </button>

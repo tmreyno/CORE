@@ -40,10 +40,17 @@ export interface SearchHit {
   snippet: string;
   /** Whether this was a content match (vs filename/path match) */
   contentMatch: boolean;
+  artifactMatch?: boolean;
+  coverage?: string;
 }
 
 /** Search query options sent to the backend. */
+export type MatchMode = "standard" | "wholeWord" | "phrase" | "substring" | "wildcard" | "regex";
+
 export interface TantivySearchOptions {
+  matchMode?: MatchMode;
+  contentOnly?: boolean;
+  caseSensitive?: boolean;
   query: string;
   limit?: number;
   cursor?: string;
@@ -60,6 +67,7 @@ export interface TantivySearchOptions {
 /** Aggregated search results. */
 export interface SearchResults {
   hits: SearchHit[];
+  snapshot?: string;
   totalHits: number;
   nextCursor?: string | null;
   elapsedMs: number;
@@ -82,7 +90,20 @@ export interface IndexFacetSummary {
 }
 
 /** Index statistics. */
+export interface Coverage {
+  status: "empty" | "metadata_only" | "partial" | "indexed" | "unconfirmed" | "unavailable";
+  total?: number;
+  counts?: Record<string, number>;
+  limited?: number;
+  inventoryRecorded?: boolean;
+  textLimitBytes?: number;
+  sourceLimitBytes?: number;
+}
+
 export interface IndexStats {
+  coverage?: Coverage;
+  /** Saved extraction mode, independent of how many files yielded text. */
+  contentRequested?: boolean;
   numDocs: number;
   numSegments: number;
   indexSizeBytes: number;
@@ -200,16 +221,17 @@ export async function indexContainer(
 /**
  * Index all containers sequentially.
  * Emits "search-index-progress" events for each container.
+ * A null result means the existing inventory was reused without changes.
  */
 export async function indexAllContainers(
   containerPaths: string[],
   indexContent: boolean = false
-): Promise<void> {
+): Promise<number | null> {
   if (!isTauri) {
-    return;
+    return null;
   }
 
-  return invoke("search_index_all", { containerPaths, indexContent });
+  return invoke<number | null>("search_index_all", { containerPaths, indexContent });
 }
 
 /**
@@ -256,5 +278,11 @@ export async function onIndexProgress(
 
   return listenForJob<IndexProgress>("search-index-progress", (event) => {
     callback(event.payload);
+  });
+}
+
+export function exportSearchResults(options: TantivySearchOptions, snapshot: string, destination: string) {
+  return invoke<{ path: string; totalHits: number; sha256: string }>("search_export_results", {
+    options, snapshot, destination,
   });
 }

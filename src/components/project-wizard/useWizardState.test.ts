@@ -64,6 +64,39 @@ it("limits document discovery to the configured case documents folder", async ()
   }
 });
 
+it.each(["4.CaseDocs", "CaseDocs"])("prefers %s over the root and excludes acquisition logs on rescan", async name => {
+  const root = "/cases/Visual setup 53";
+  const documents = `${root}/${name}`;
+  const folders = new Set(["1.Evidence", "2.Processed", "3.Exports.Results", "Documents", name]
+    .map(folder => `${root}/${folder}`));
+  const scans: string[] = [];
+  mockInvoke.mockImplementation(async (command, args) => {
+    if (command === "path_exists" || command === "path_is_directory") return folders.has(args.path);
+    if (command === "find_case_documents") {
+      scans.push(args.dirPath);
+      const docs = [{ path: documents + "/Notes.txt" }, { path: documents + "/Example.pdf" }];
+      if (args.dirPath === root) docs.push({ path: root + "/1.Evidence/lean.ad1.txt" });
+      return docs;
+    }
+    return [];
+  });
+  const { state, dispose } = createRoot(dispose => ({
+    dispose, state: useWizardState({ isOpen: true, projectRoot: root, onClose: vi.fn(), onComplete: vi.fn() }),
+  }));
+  try {
+    await vi.waitFor(() => expect(state.step()).toBe(1));
+    expect(state.caseDocumentsPath()).toBe(documents);
+    expect(state.discoveredCaseDocCount()).toBe(2);
+    state.setCaseDocumentsPath(root);
+    await state.useRecommendedFolders();
+    expect(state.caseDocumentsPath()).toBe(documents);
+    expect(state.discoveredCaseDocCount()).toBe(2);
+    expect(scans).toEqual([documents, documents]);
+  } finally {
+    dispose();
+  }
+});
+
 it("keeps all assigned locations when creating without evidence", async () => {
   const onComplete=vi.fn();
   mockInvoke.mockResolvedValue([]);

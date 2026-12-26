@@ -7,12 +7,15 @@
 //! Tauri commands for normalized artifact persistence.
 
 mod binary;
+mod evtx;
 mod identity;
 mod images;
 mod linux;
 mod macos;
 mod normalization;
 mod persistence;
+#[cfg(test)]
+mod provenance_tests;
 mod registry;
 mod source_cache;
 mod sqlite;
@@ -126,7 +129,7 @@ pub fn project_db_upsert_artifact(
     window: tauri::Window,
     artifact: DbNormalizedArtifact,
 ) -> Result<(), String> {
-    with_project_db(window.label(), |db| db.upsert_artifact(&artifact))
+    persistence::save(window.label(), None, std::slice::from_ref(&artifact))
 }
 
 /// Get a normalized artifact by ID.
@@ -230,10 +233,7 @@ pub async fn project_db_extract_artifact_source(
         extractor,
     } = request;
 
-    let resolved_evidence_id = evidence_file
-        .as_ref()
-        .map(|file| file.id.clone())
-        .or(evidence_file_id);
+    let resolved_evidence_id = resolve_evidence_id(evidence_file.as_ref(), evidence_file_id)?;
     let (artifact, record) = extract_project_db_artifact_record(
         source,
         options,
@@ -276,10 +276,7 @@ pub async fn project_db_collect_system_identity_sources(
     }
 
     let scanned = sources.len();
-    let resolved_evidence_id = evidence_file
-        .as_ref()
-        .map(|file| file.id.clone())
-        .or(evidence_file_id);
+    let resolved_evidence_id = resolve_evidence_id(evidence_file.as_ref(), evidence_file_id)?;
     let extractor = extractor
         .map(|value| normalize_artifact_extractor(Some(value)))
         .filter(|value| value != "artifact_extract_source")
@@ -352,10 +349,7 @@ pub async fn project_db_collect_binary_artifact_sources(
     }
 
     let scanned = sources.len();
-    let resolved_evidence_id = evidence_file
-        .as_ref()
-        .map(|file| file.id.clone())
-        .or(evidence_file_id);
+    let resolved_evidence_id = resolve_evidence_id(evidence_file.as_ref(), evidence_file_id)?;
     let extractor = extractor
         .map(|value| normalize_artifact_extractor(Some(value)))
         .filter(|value| value != "artifact_extract_source")
@@ -403,6 +397,18 @@ pub async fn project_db_collect_binary_artifact_sources(
     })
 }
 
+fn resolve_evidence_id(
+    file: Option<&DbEvidenceFile>,
+    id: Option<String>,
+) -> Result<Option<String>, String> {
+    if let (Some(file), Some(id)) = (file, &id) {
+        if &file.id != id {
+            return Err("Conflicting evidence identifiers for artifact extraction".into());
+        }
+    }
+    Ok(file.map(|f| f.id.clone()).or(id))
+}
+
 async fn extract_project_db_artifact_record(
     source: HashSourceInput,
     options: Option<ArtifactExtractionOptions>,
@@ -411,7 +417,14 @@ async fn extract_project_db_artifact_record(
 ) -> Result<(NormalizedArtifact, DbNormalizedArtifact), String> {
     let source_for_enrichment = source.clone();
     let mut artifact = artifact_extract_source(source, options).await?;
+    if source_for_enrichment
+        .size
+        .is_some_and(|size| size != artifact.size)
+    {
+        return Err("Artifact source size changed before extraction".into());
+    }
     enrich_sqlite_artifact_metadata(&source_for_enrichment, &mut artifact).await?;
+    evtx::enrich_evtx_artifact_metadata(&source_for_enrichment, &mut artifact).await?;
     enrich_image_artifact_metadata(&source_for_enrichment, &mut artifact).await?;
     enrich_binary_artifact_metadata(&source_for_enrichment, &mut artifact).await?;
     enrich_system_identity_artifact_metadata(&source_for_enrichment, &mut artifact).await?;

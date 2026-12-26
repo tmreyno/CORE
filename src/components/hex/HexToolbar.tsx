@@ -73,21 +73,25 @@ export const HexToolbar: Component<HexToolbarProps> = (props) => {
         </Show>
       </div>
       
-      <div class="flex items-center gap-2">
-        <input
-          type="text"
-          class="w-32 px-2 py-1 text-xs bg-bg border border-border rounded text-txt placeholder-txt-muted focus:border-accent focus:outline-none"
-          placeholder="Go to offset (hex: 0x...)"
-          value={props.gotoOffset}
-          onInput={e => props.onSetGotoOffset(e.currentTarget.value)}
-          onKeyDown={e => e.key === "Enter" && props.onGotoOffset()}
-        />
-        <button
-          class="px-2 py-1 text-xs bg-accent hover:bg-accent-hover rounded text-white"
-          onClick={props.onGotoOffset}
-        >
-          Go
-        </button>
+      <div class="flex flex-wrap min-w-0 items-center gap-2">
+        <div class="flex items-center gap-1">
+          <input
+            type="text"
+            aria-label="Go to offset"
+            title="Enter a decimal offset or a hexadecimal offset starting with 0x"
+            class="w-36 px-2 py-1 text-xs bg-bg border border-border rounded text-txt placeholder-txt-muted focus:border-accent focus:outline-none"
+            placeholder="Offset or 0x…"
+            value={props.gotoOffset}
+            onInput={e => props.onSetGotoOffset(e.currentTarget.value)}
+            onKeyDown={e => e.key === "Enter" && props.onGotoOffset()}
+          />
+          <button
+            class="px-2 py-1 text-xs bg-accent hover:bg-accent-hover rounded text-white"
+            onClick={props.onGotoOffset}
+          >
+            Go
+          </button>
+        </div>
         
         <label class="label-with-icon">
           <input
@@ -110,7 +114,7 @@ export const HexToolbar: Component<HexToolbarProps> = (props) => {
         
         <Show when={props.highlightRegions && props.hasRegions}>
           <select
-            class="px-2 py-1 text-xs bg-bg border border-border rounded text-txt focus:border-accent focus:outline-none"
+            class="max-w-full px-2 py-1 text-xs bg-bg border border-border rounded text-txt focus:border-accent focus:outline-none"
             onChange={e => {
               const idx = parseInt(e.currentTarget.value);
               if (!isNaN(idx)) {

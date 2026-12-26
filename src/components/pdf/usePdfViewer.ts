@@ -9,7 +9,6 @@ import { ViewerContext,documentKey } from "../investigation/viewerMemory";
 import { createSignal, createEffect, onCleanup, onMount } from "solid-js";
 import { createResizeObserver } from "@solid-primitives/resize-observer";
 import { debounce } from "@solid-primitives/scheduled";
-import { makeEventListener } from "@solid-primitives/event-listener";
 import { GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import PdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { loadPdfDocument, renderPdfPage, generateThumbnailsBatch } from "./pdfHelpers";
@@ -180,31 +179,16 @@ export function usePdfViewer(
 
   // ── Navigation ────────────────────────────────────────────────────────
 
-  const goToPrevPage = () => {
-    if (currentPage() > 1) {
-      const p = currentPage() - 1;
-      setCurrentPage(p);
-    remember();
-      renderPage(p);
-    }
-  };
-
-  const goToNextPage = () => {
-    if (currentPage() < numPages()) {
-      const p = currentPage() + 1;
-      setCurrentPage(p);
-    remember();
-      renderPage(p);
-    }
-  };
-
   const goToPage = (pageNum: number) => {
-    if (pageNum >= 1 && pageNum <= numPages()) {
+    if (!loading() && pageNum >= 1 && pageNum <= numPages()) {
+      if (pageNum !== currentPage() && containerRef) containerRef.scrollTop = 0;
       setCurrentPage(pageNum);
-    remember();
+      remember();
       renderPage(pageNum);
     }
   };
+  const goToPrevPage = () => goToPage(currentPage() - 1);
+  const goToNextPage = () => goToPage(currentPage() + 1);
 
   // ── Zoom ──────────────────────────────────────────────────────────────
 
@@ -229,6 +213,9 @@ export function usePdfViewer(
   // ── Keyboard ──────────────────────────────────────────────────────────
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (loading() || error() || e.defaultPrevented) return;
+    if (e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || e.target.closest("input, textarea, select"))) return;
     switch (e.key) {
       case "ArrowLeft":
       case "PageUp":
@@ -263,7 +250,6 @@ export function usePdfViewer(
   }, 150);
 
   onMount(() => {
-    makeEventListener(window, "keydown", handleKeyDown);
     if (containerRef) {
       createResizeObserver(containerRef, () => debouncedRerender());
     }
@@ -291,6 +277,7 @@ export function usePdfViewer(
     showThumbnails,
     thumbnails,
     // Actions
+    handleKeyDown,
     loadPdf,
     goToPrevPage,
     goToNextPage,

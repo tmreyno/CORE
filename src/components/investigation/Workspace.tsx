@@ -264,6 +264,27 @@ export function Resume(props: {
   );
 }
 
+/** Legacy view events stored a bare path and the container separately. */
+export function timelineEntry(
+  event: Pick<ActivityLogEntry, "file_path" | "details">,
+  reviews: readonly ReviewFile[],
+): SelectedEntry | undefined {
+  if (!event.file_path) return;
+  const container = event.details?.containerPath;
+  const item = event.details?.itemAddr;
+  let match: SelectedEntry | undefined;
+  for (const { entry } of reviews) {
+    if (container != null && entry.containerPath !== container) continue;
+    if (item != null && entry.itemAddr !== item) continue;
+    const relative = container != null && entry.entryPath === event.file_path;
+    if (!relative && entryTarget(entry).target_path !== event.file_path) continue;
+    // Older AD1 events can refer to multiple items with exactly the same path.
+    if (match) return;
+    match = entry;
+  }
+  return match;
+}
+
 export function eventGroup(event: ActivityLogEntry) {
   if (event.category === "hash") return "Verification";
   if (event.category === "bookmark" || event.category === "note")

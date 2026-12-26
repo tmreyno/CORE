@@ -129,6 +129,8 @@ pub mod project_templates; // Project templates for rapid initialization
 pub mod report; // Forensic report generation (PDF, DOCX, HTML)
 #[cfg(feature = "flavor-review")]
 pub mod search; // Full-text search engine (Tantivy)
+#[cfg(feature = "flavor-review")]
+mod text_encoding;
 pub mod viewer; // File viewers (hex, text, document) — document/ submodule gated by flavor-review
 #[cfg(feature = "flavor-review")]
 mod workspace_profile_defaults; // Default profile builders (Investigation, Analysis, etc.)
@@ -614,6 +616,7 @@ fn run_full(context: tauri::Context) {
             commands::search_index_all,
             commands::search_rebuild_index,
             commands::search_query,
+            commands::search_export_results,
             // Deduplication commands
             commands::dedup_analyze,
             commands::dedup_enrich_hashes,

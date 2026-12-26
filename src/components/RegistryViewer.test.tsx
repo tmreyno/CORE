@@ -396,4 +396,63 @@ describe("RegistryViewer", () => {
     expect(container.textContent).toContain("10");
     expect(container.textContent).toContain("2");
   });
+
+  it("discloses pending transactions, caps and decoding limits", async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "registry_get_info") return { ...mockHiveInfo, capped: true, recoveryRequired: true };
+      if (cmd === "registry_get_subkeys") return { ...mockSubkeysResponse, capped: true };
+      if (cmd === "registry_get_key_info") return {
+        ...mockKeyInfo,
+        valueCount: 10,
+        values: [{ ...mockKeyInfo.values[0], decodeWarning: true }],
+      };
+    });
+    const { container, dispose } = renderComponent(() => <RegistryViewer path="/test/SYSTEM" />);
+    await tick();
+    expect(container.textContent).toContain("Registry recovery required");
+    expect(container.textContent).toContain("Capped preview");
+    expect(container.textContent).toContain("root subkey list is capped");
+    expect(container.textContent).toContain("Values loaded · 1 of 10");
+    expect(container.textContent).toContain("Incomplete decode");
+    dispose();
+  });
+
+  it("clears old values if a different key fails or returns a mismatched response", async () => {
+    let called = 0;
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "registry_get_info") return mockHiveInfo;
+      if (cmd === "registry_get_subkeys") return mockSubkeysResponse;
+      if (cmd === "registry_get_key_info") {
+        if (++called === 3) throw new Error("Unreadable key");
+        return mockKeyInfo;
+      }
+    });
+    const { container, dispose } = renderComponent(() => <RegistryViewer path="/test/SYSTEM" />);
+    await tick();
+    expect(container.textContent).toContain("Default Value");
+    const item = Array.from(container.querySelectorAll("span")).find(
+      (s) => s.textContent?.trim() === "Environment",
+    )!;
+    item.click();
+    await tick();
+    expect(container.textContent).toContain("another key");
+    expect(container.textContent).not.toContain("Default Value");
+    item.click();
+    await tick();
+    expect(container.textContent).toContain("Unreadable key");
+    expect(container.textContent).not.toContain("Default Value");
+    dispose();
+  });
+
+  it("shows root values even when a hive has no subkeys", async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "registry_get_info") return { ...mockHiveInfo, rootSubkeyCount: 0 };
+      if (cmd === "registry_get_subkeys") return { ...mockSubkeysResponse, subkeys: [] };
+      if (cmd === "registry_get_key_info") return { ...mockKeyInfo, path: mockHiveInfo.rootKeyPath };
+    });
+    const { container, dispose } = renderComponent(() => <RegistryViewer path="/test/HIVE" />);
+    await tick();
+    expect(container.textContent).toContain("Default Value");
+    dispose();
+  });
 });

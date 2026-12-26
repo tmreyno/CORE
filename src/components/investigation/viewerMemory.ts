@@ -1,6 +1,7 @@
 import {
   createContext,
   createEffect,
+  createSignal,
   on,
   onCleanup,
   useContext,
@@ -91,30 +92,32 @@ export function useDocumentPosition(
   setScale?: (value: number) => void,
 ) {
   const memory = useContext(ViewerContext);
-  let viewport: HTMLDivElement | undefined;
+  const [viewport, setViewport] = createSignal<HTMLDivElement>();
   createEffect(
-    on([key, ready], ([id, loaded]) => {
-      if (!memory || !loaded || !viewport) return;
-      const node = viewport;
+    on([key, ready, viewport], ([id, loaded, node]) => {
+      if (!memory || !loaded || !node) return;
       const saved = memory.get(id);
       setScale?.(Math.max(0.5, saved?.zoom ?? 1));
+      // Listen as soon as the viewport mounts. Native webviews can defer the
+      // first frame while the reader is already navigating the document.
+      let scrolled = false;
+      const save = () => {
+        scrolled = true;
+        memory.put(id, {
+          top: Math.round(node.scrollTop),
+          left: Math.round(node.scrollLeft),
+          zoom: scale?.(),
+        });
+      };
+      node.addEventListener("scroll", save);
       const frame = requestAnimationFrame(() => {
-        if (!node.isConnected) return;
+        if (scrolled || !node.isConnected) return;
         node.scrollTop = saved?.top ?? 0;
         node.scrollLeft = saved?.left ?? 0;
-        const save = () =>
-          memory.put(id, {
-            top: Math.round(node.scrollTop),
-            left: Math.round(node.scrollLeft),
-            zoom: scale?.(),
-          });
-        node.addEventListener("scroll", save);
-        detach = () => node.removeEventListener("scroll", save);
       });
-      let detach = () => {};
       onCleanup(() => {
         cancelAnimationFrame(frame);
-        detach();
+        node.removeEventListener("scroll", save);
       });
     }),
   );
@@ -129,6 +132,6 @@ export function useDocumentPosition(
       ),
     );
   return (element: HTMLDivElement) => {
-    viewport = element;
+    setViewport(element);
   };
 }

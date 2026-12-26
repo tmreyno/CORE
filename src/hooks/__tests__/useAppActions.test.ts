@@ -213,6 +213,24 @@ describe("createSearchHandlers", () => {
       expect(report).toHaveBeenCalledTimes(1);
     });
 
+    it("passes literal single-character searches and preserves errors instead of substituting a filename search", async () => {
+      const { handleSearch } = createSearchHandlers({
+        fileManager: mockFileManager([makeFile("/evidence/Case.e01")]) as any,
+        projectManager: mockProjectManager() as any,
+      });
+      const options = { matchMode: "substring" as const, caseSensitive: true, contentOnly: true };
+      mockSearchQuery.mockResolvedValueOnce({
+        hits: [], totalHits: 0, elapsedMs: 0, categoryCounts: [], containerTypeCounts: [], snapshot: "version",
+      });
+      const report = vi.fn();
+      await handleSearch("C", options, undefined, { report });
+      expect(mockSearchQuery).toHaveBeenCalledWith(expect.objectContaining({ ...options, query: "C", searchContent: true }));
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ snapshot: "version" }));
+      mockSearchQuery.mockRejectedValueOnce(new Error("invalid regex"));
+      await expect(handleSearch("Case", { useRegex: true })).rejects.toThrow("invalid regex");
+      expect(mockSearchQuery).toHaveBeenLastCalledWith(expect.objectContaining({ matchMode: "regex" }));
+    });
+
     it("does not search containers for single-char queries", async () => {
       const fm = mockFileManager([makeFile("/evidence/a.zip", "zip")]);
       const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: mockProjectManager() as any });
@@ -232,6 +250,30 @@ describe("createSearchHandlers", () => {
 
       // Should still return file-level results (empty in this case since "test" doesn't match "archive.zip")
       expect(results).toEqual([]);
+    });
+
+    it("honors extension and inclusive size filters during a filename fallback", async () => {
+      const fm = mockFileManager([
+        makeFile("/disk/match.E01"),
+        makeFile("/disk/match.zip"),
+        { ...makeFile("/disk/match-small.e01"), size: 1023 },
+        { ...makeFile("/disk/match-large.e01"), size: 1025 },
+      ]);
+      const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: mockProjectManager() as any });
+      const results = await handleSearch("match", { fileTypes: [".e01"], sizeRange: { min: 1024, max: 1024 } });
+      expect(results.map(r => r.name)).toEqual(["match.E01"]);
+    });
+
+    it("keeps evidence matches and warns rather than querying stale project records after a failed refresh", async () => {
+      const fm = mockFileManager([makeFile("/disk/match.E01")]);
+      const pm = { ...mockProjectManager(), project: () => ({ name: "Test Project" }) };
+      const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: pm as any });
+      mockInvoke.mockRejectedValueOnce(new Error("refresh failed"));
+      const warn = vi.fn();
+      const results = await handleSearch("match", {}, warn);
+      expect(results.map(r => r.name)).toEqual(["match.E01"]);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Project records could not be searched"));
     });
 
     it("sorts results by score descending", async () => {
@@ -256,8 +298,10 @@ describe("createSearchHandlers", () => {
       const fm = mockFileManager(files);
       const { handleSearch } = createSearchHandlers({ fileManager: fm as any, projectManager: mockProjectManager() as any });
 
-      const results = await handleSearch("match", {} as any);
-      expect(results.length).toBeLessThanOrEqual(300);
+      const warn = vi.fn();
+      const results = await handleSearch("match", {}, warn);
+      expect(results).toHaveLength(300);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("300 of 400"));
     });
 
     it("includes FTS cross-entity results when project is loaded", async () => {

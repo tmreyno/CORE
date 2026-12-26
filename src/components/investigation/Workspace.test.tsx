@@ -1,8 +1,29 @@
 import {it,expect,vi} from "vitest";
 import {render} from "solid-js/web";
-import {FileReview,restoreFiles,layoutDefaults,Timeline,type ReviewFile} from "./Workspace";
+import {createSignal, Show} from "solid-js";
+import {FileReview,restoreFiles,layoutDefaults,Timeline,timelineEntry,type ReviewFile} from "./Workspace";
 import {ViewerContext,ViewerMemory,useDocumentPosition} from "./viewerMemory";
 import type {ActivityLogEntry} from "../../types/project";
+it("resolves timeline links from entry views and review decisions without guessing the source", () => {
+  const files: ReviewFile[] = ["first", "second"].map(containerPath => ({
+    source: containerPath,
+    status: "Reviewed",
+    at: "2026-01-01",
+    entry: { containerPath, entryPath: "docs/name", size: 23, name: "name", isDir: false, itemAddr: 542 },
+  }));
+  const view = { file_path: "docs/name", details: { containerPath: "second" } };
+  const decision = { file_path: "second::docs/name" };
+  expect(timelineEntry(view, files)).toBe(files[1].entry);
+  expect(timelineEntry(decision, files)).toBe(files[1].entry);
+  expect(timelineEntry({ file_path: view.file_path }, files)).toBeUndefined();
+  expect(timelineEntry({ ...view, details: { containerPath: "missing" } }, files)).toBeUndefined();
+  files.push({ ...files[1], entry: { ...files[1].entry, itemAddr: 1500 } });
+  expect(timelineEntry(view, files)).toBeUndefined();
+  expect(timelineEntry(decision, files)).toBeUndefined();
+  expect(timelineEntry({ ...view, details: { ...view.details, itemAddr: 1500 } }, files)).toBe(files[2].entry);
+  expect(timelineEntry({ ...decision, details: { ...view.details, itemAddr: 1500 } }, files)).toBe(files[2].entry);
+  expect(timelineEntry({ ...decision, details: { itemAddr: 542 } }, files)).toBe(files[1].entry);
+});
 it("keeps identical filenames in distinct sources separate and reopens the right decision",()=>{
  const files:ReviewFile[]=["a","b"].map((source,i)=>({source,at:"2026-01-01",status:i?"Relevant":"Excluded",entry:{containerPath:source,entryPath:"docs/name",size:23,name:"name",isDir:false}}));
  const restored=restoreFiles(JSON.parse(JSON.stringify(files)));
@@ -29,6 +50,25 @@ it("shows latest decisions first, filters by event group and keeps the full hist
  expect(host.textContent).toContain("First");expect(host.textContent).not.toContain("Second");
  expect(events[0].description).toBe("First");
  }finally{dispose();host.remove();}
+});
+it("attaches to a document viewport mounted after content is ready", async () => {
+  const memory = new ViewerMemory(vi.fn());
+  memory.restore([["doc", { top: 340 }]]);
+  const [visible, setVisible] = createSignal(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  function Doc() {
+    const ref = useDocumentPosition(() => "doc", () => true);
+    return <Show when={visible()}><div ref={ref} /></Show>;
+  }
+  const dispose = render(() => <ViewerContext.Provider value={memory}><Doc /></ViewerContext.Provider>, host);
+  try {
+    setVisible(true);
+    await vi.waitFor(() => expect(host.firstElementChild?.scrollTop).toBe(340));
+  } finally {
+    dispose();
+    host.remove();
+  }
 });
 it("round trips document scrolling through a fresh viewer memory",async()=>{
  const memory=new ViewerMemory(vi.fn());

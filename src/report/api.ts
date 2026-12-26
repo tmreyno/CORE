@@ -502,7 +502,7 @@ function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | ---: | ---: | ---: | --- |");
     for (const summary of evidence.hashAlgorithmSummaries) {
       lines.push(
-        `| ${summary.algorithmLabel || summary.algorithm} | ${summary.count} | ${summary.evidenceFileCount} | ${summary.sourceCount} | ${hashTime(summary.latestComputedAt)} |`,
+        appendixRow`| ${summary.algorithmLabel || summary.algorithm} | ${summary.count} | ${summary.evidenceFileCount} | ${summary.sourceCount} | ${hashTime(summary.latestComputedAt)} |`,
       );
     }
     lines.push("");
@@ -515,7 +515,7 @@ function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | ---: | ---: | --- |");
     for (const summary of evidence.verificationResultSummaries) {
       lines.push(
-        `| ${summary.result} | ${summary.count} | ${summary.hashCount} | ${summary.latestVerifiedAt || "-"} |`,
+        appendixRow`| ${summary.result} | ${summary.count} | ${summary.hashCount} | ${summary.latestVerifiedAt || "-"} |`,
       );
     }
     lines.push("");
@@ -528,7 +528,7 @@ function buildHashAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | --- | --- | --- | --- | --- |");
     for (const record of evidence.hashRecords.slice(0, 250)) {
       lines.push(
-        `| ${record.item || "-"} | ${record.source_id || "-"} | ${record.algorithm} | \`${record.value}\` | ${hashTime(record.computed_at)} | ${record.verified == null ? "Not recorded" : record.verified ? "Match" : "Mismatch"} |`,
+        appendixRow`| ${record.item || "-"} | ${record.source_id || "-"} | ${record.algorithm} | \`${record.value}\` | ${hashTime(record.computed_at)} | ${record.verified == null ? "Not recorded" : record.verified ? "Match" : "Mismatch"} |`,
       );
     }
     if (evidence.hashRecords.length > 250) {
@@ -559,7 +559,7 @@ function buildArtifactAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| Category | Count |");
     lines.push("| --- | ---: |");
     for (const summary of evidence.artifactCategories) {
-      lines.push(`| ${summary.category} | ${summary.count} |`);
+      lines.push(appendixRow`| ${summary.category} | ${summary.count} |`);
     }
     lines.push("");
   }
@@ -573,7 +573,7 @@ function buildArtifactAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | ---: | ---: | ---: | ---: | ---: | --- |");
     for (const summary of evidence.artifactExtractorSummaries) {
       lines.push(
-        `| ${summary.extractor} | ${summary.count} | ${summary.totalSizeDisplay} | ${summary.textCount} | ${summary.categoryCount} | ${summary.evidenceFileCount} | ${summary.latestExtractedAt || "-"} |`,
+        appendixRow`| ${summary.extractor} | ${summary.count} | ${summary.totalSizeDisplay} | ${summary.textCount} | ${summary.categoryCount} | ${summary.evidenceFileCount} | ${summary.latestExtractedAt || "-"} |`,
       );
     }
     lines.push("");
@@ -588,7 +588,7 @@ function buildArtifactAppendix(evidence: ProjectDbReportEvidence): string {
     lines.push("| --- | --- | --- | ---: | --- | --- | --- |");
     for (const artifact of evidence.artifactSummaries.slice(0, 250)) {
       lines.push(
-        `| ${artifact.name} | ${artifact.category} | ${artifact.typeDescription} | ${artifact.sizeDisplay} | ${artifactMetadataSummary(artifact.metadata)} | ${artifact.sourceId} | ${artifact.extractor} |`,
+        appendixRow`| ${artifact.name} | ${artifact.category} | ${artifact.typeDescription} | ${artifact.sizeDisplay} | ${artifactMetadataSummary(artifact.metadata)} | ${artifact.sourceId} | ${artifact.extractor} |`,
       );
     }
     if (evidence.artifactSummaries.length > 250) {
@@ -602,8 +602,38 @@ function buildArtifactAppendix(evidence: ProjectDbReportEvidence): string {
   return lines.join("\n").trim();
 }
 
+// A filename or parsed field must stay in its own row and column.
+function appendixRow(parts: TemplateStringsArray, ...values: unknown[]): string {
+  return values.reduce<string>((row, value, i) => {
+    const cell = String(value ?? "-")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/\|/g, "&#124;").replace(/\r\n?|\n/g, "&#10;");
+    return row + cell + parts[i + 1];
+  }, parts[0]);
+}
+
 function artifactMetadataSummary(metadata: Record<string, string>): string {
+  // Include interpretation limits before the six-field appendix preview cap.
   const pairs = [
+    ["evtx.status", "event log coverage"],
+    ["evtx.reason", "event log warning"],
+    ["evtx.recordCount", "physical records"],
+    ["evtx.sampleCount", "records sampled"],
+    ["evtx.sourceSha256", "log SHA-256"],
+    ["system.identityStatus", "identity status"],
+    ["system.identityError", "identity warning"],
+    ["registry.role", "Registry file"],
+    ["sqlite.schemaStatus", "SQLite status"],
+    ["sqlite.schemaError", "SQLite warning"],
+    ["sqlite.walStatus", "WAL"],
+    ["sqlite.rollbackJournal", "rollback journal"],
+    ["sqlite.recordScope", "row coverage"],
+    ["browser.chromium.visits.count", "Chromium visits"],
+    ["browser.chromium.downloads.count", "Chromium downloads"],
+    ["browser.chromium.cookies.count", "Chromium cookies"],
+    ["browser.firefox.visits.count", "Firefox visits"],
+    ["browser.firefox.downloadAnnotations.count", "Firefox download annotations"],
+    ["browser.firefox.cookies.count", "Firefox cookies"],
     ["image.dimensions", "dimensions"],
     ["image.format", "format"],
     ["exif.make", "make"],
@@ -905,7 +935,7 @@ function buildSourceAnalysisAppendix(
     lines.push("| --- | ---: | ---: | ---: | ---: | --- |");
     for (const summary of evidence.sourceAnalysisCategorySummaries) {
       lines.push(
-        `| ${summary.category} | ${summary.count} | ${summary.evidenceFileCount} | ${summary.avgEntropy.toFixed(3)} | ${summary.textLikeCount} | ${summary.latestAnalyzedAt || "-"} |`,
+        appendixRow`| ${summary.category} | ${summary.count} | ${summary.evidenceFileCount} | ${summary.avgEntropy.toFixed(3)} | ${summary.textLikeCount} | ${summary.latestAnalyzedAt || "-"} |`,
       );
     }
     lines.push("");
@@ -920,7 +950,7 @@ function buildSourceAnalysisAppendix(
     lines.push("| --- | --- | --- | ---: | ---: | ---: | --- | --- |");
     for (const summary of evidence.sourceAnalysisSummaries.slice(0, 250)) {
       lines.push(
-        `| ${summary.sourceId} | ${summary.primaryCategory} | ${summary.primarySignature || "-"} | ${summary.bytesAnalyzedDisplay} | ${summary.entropy.toFixed(3)} | ${(summary.printableRatio * 100).toFixed(1)}% | ${summary.isLikelyText ? "yes" : "no"} | ${summary.analyzer} |`,
+        appendixRow`| ${summary.sourceId} | ${summary.primaryCategory} | ${summary.primarySignature || "-"} | ${summary.bytesAnalyzedDisplay} | ${summary.entropy.toFixed(3)} | ${(summary.printableRatio * 100).toFixed(1)}% | ${summary.isLikelyText ? "yes" : "no"} | ${summary.analyzer} |`,
       );
     }
     if (evidence.sourceAnalysisSummaries.length > 250) {
@@ -946,7 +976,7 @@ function buildSourceAnalysisAppendix(
     lines.push("| --- | --- | --- | ---: | --- |");
     for (const indicator of indicatorRows) {
       lines.push(
-        `| ${indicator.sourceId} | ${indicator.indicatorType} | ${indicator.value} | 0x${indicator.offset.toString(16).toUpperCase()} | ${indicator.confidence} |`,
+        appendixRow`| ${indicator.sourceId} | ${indicator.indicatorType} | ${indicator.value} | 0x${indicator.offset.toString(16).toUpperCase()} | ${indicator.confidence} |`,
       );
     }
     lines.push("");
@@ -969,7 +999,7 @@ function buildAnnotationAppendix(evidence: ProjectDbReportEvidence): string {
   lines.push("| --- | --- | --- | --- | --- | --- | --- |");
   for (const annotation of annotations.slice(0, 250)) {
     lines.push(
-      `| ${annotation.filePath} | ${annotation.annotationType} | ${annotationRange(annotation)} | ${annotation.label} | ${annotation.content || "-"} | ${annotation.createdBy} | ${annotation.createdAt} |`,
+      appendixRow`| ${annotation.filePath} | ${annotation.annotationType} | ${annotationRange(annotation)} | ${annotation.label} | ${annotation.content || "-"} | ${annotation.createdBy} | ${annotation.createdAt} |`,
     );
   }
   if (annotations.length > 250) {

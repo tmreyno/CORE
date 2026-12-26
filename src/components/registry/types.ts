@@ -25,6 +25,7 @@ export interface RegistryValue {
   dataType: string;
   data: string;
   size: number;
+  decodeWarning?: boolean;
 }
 
 export interface RegistryHiveInfo {
@@ -36,10 +37,13 @@ export interface RegistryHiveInfo {
   totalValues: number;
   rootSubkeyCount: number;
   rootValueCount: number;
+  capped?: boolean;
+  recoveryRequired?: boolean;
 }
 
 export interface RegistrySubkeysResponse {
   parentPath: string;
+  capped?: boolean;
   subkeys: RegistryKey[];
 }
 

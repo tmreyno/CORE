@@ -101,16 +101,22 @@ impl ProjectDatabase {
             }
         }
 
-        // Search bookmarks
+        // Match across the bookmark, including its saved query. Never use a
+        // snippet of the serialized viewer state as the investigator's label.
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT target_path, name, snippet(fts_bookmarks, -1, '<mark>', '</mark>', '...', 32), rank
+            "SELECT target_path, snippet(fts_bookmarks, 1, '<mark>', '</mark>', '...', 16),
+                    snippet(fts_bookmarks, 2, '<mark>', '</mark>', '...', 24), rank, context
              FROM fts_bookmarks WHERE fts_bookmarks MATCH ?1 ORDER BY rank LIMIT ?2",
         ) {
             if let Ok(rows) = stmt.query_map(params![query, max], |row| {
                 Ok(FtsSearchResult {
                     source: "bookmarks".to_string(),
                     id: row.get::<_, String>(0)?,
-                    snippet: row.get(2)?,
+                    snippet: bookmark_result_label(
+                        row.get(1)?,
+                        row.get::<_, Option<String>>(2)?.as_deref(),
+                        row.get::<_, Option<String>>(4)?.as_deref(),
+                    ),
                     rank: row.get(3)?,
                 })
             }) {
@@ -208,6 +214,28 @@ impl ProjectDatabase {
     }
 }
 
+fn bookmark_result_label(mut name: String, notes: Option<&str>, context: Option<&str>) -> String {
+    if let Some(notes) = notes.filter(|s| !s.trim().is_empty()) {
+        name.push_str(" · ");
+        name.push_str(notes);
+    }
+    if let Some(value) = context.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) {
+        if let Some(query) = value
+            .get("searchQuery")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            name.push_str(" · Search “");
+            name.extend(query.chars().take(120));
+            if query.chars().nth(120).is_some() {
+                name.push('…');
+            }
+            name.push('”');
+        }
+    }
+    name
+}
+
 fn normalized_fts_limit(limit: Option<i64>) -> i64 {
     limit.unwrap_or(DEFAULT_FTS_LIMIT).clamp(1, MAX_FTS_LIMIT)
 }
@@ -223,5 +251,18 @@ mod tests {
         assert_eq!(normalized_fts_limit(Some(0)), 1);
         assert_eq!(normalized_fts_limit(Some(25)), 25);
         assert_eq!(normalized_fts_limit(Some(MAX_FTS_LIMIT + 1)), MAX_FTS_LIMIT);
+    }
+
+    #[test]
+    fn bookmark_results_keep_the_name_note_and_query_without_serialized_state() {
+        let context = r#"{"entry":{"size":41},"searchQuery":"Z942"}"#;
+        assert_eq!(
+            bookmark_result_label("GATE.TXT".into(), Some("<mark>dock</mark>"), Some(context)),
+            "GATE.TXT · <mark>dock</mark> · Search “Z942”"
+        );
+        assert_eq!(
+            bookmark_result_label("Arrival.txt".into(), None, Some("legacy")),
+            "Arrival.txt"
+        );
     }
 }

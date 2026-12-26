@@ -362,13 +362,10 @@ export async function handleProjectSetupComplete(
     source: "handleProjectSetupComplete",
     context: { locations },
   });
-  toast.success(
-    "Project Ready",
-    `Found ${fileManager.discoveredFiles().length} files`,
-  );
-  announce(
-    `Project setup complete. Found ${fileManager.discoveredFiles().length} evidence files.`,
-  );
+  const sourceCount = fileManager.discoveredFiles().length;
+  const discovered = `Found ${sourceCount} evidence source${sourceCount === 1 ? "" : "s"}`;
+  toast.success("Project Ready", discovered);
+  announce(`Project setup complete. ${discovered}.`);
 
   setPendingProjectRoot(null);
 

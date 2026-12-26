@@ -16,6 +16,7 @@ use super::traits::{FilesystemDriver, FilesystemInfo, FilesystemType, SeekableBl
 use crate::vfs::{normalize_path, DirEntry, FileAttr, VfsError};
 use ntfs::NtfsReadSeek;
 
+mod compressed;
 mod metadata;
 mod record;
 pub use metadata::{NtfsMetadata, NtfsStream, NtfsTimes};
@@ -378,15 +379,22 @@ impl FilesystemDriver for NtfsDriver {
         let data_attr = item.to_attribute().map_err(invalid)?;
         if data_attr
             .flags()
-            .intersects(ntfs::NtfsAttributeFlags::COMPRESSED | ntfs::NtfsAttributeFlags::ENCRYPTED)
+            .contains(ntfs::NtfsAttributeFlags::ENCRYPTED)
         {
             return Err(VfsError::IoError(
-                "Cannot decode compressed or encrypted NTFS stream".into(),
+                "Cannot read encrypted NTFS stream".into(),
             ));
         }
 
         let file_size = data_attr.value_length();
         let actual_size = bounded_ntfs_read_len(file_size, offset, size)?;
+        if data_attr
+            .flags()
+            .contains(ntfs::NtfsAttributeFlags::COMPRESSED)
+        {
+            return compressed::read(&mut io, &fs, &data_attr, offset, actual_size)
+                .map_err(|e| VfsError::IoError(e.to_string()));
+        }
         if actual_size == 0 {
             return Ok(Vec::new());
         }

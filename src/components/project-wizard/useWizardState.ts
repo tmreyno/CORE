@@ -267,9 +267,15 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       ];
       const commonCaseDocPaths = [
         "4.Case.Documents",
+        "4.CaseDocs",
+        "4.CaseDocuments",
+        "4.Case Docs",
+        "4.Case Documents",
         "Case.Documents",
         "Case Documents",
         "CaseDocuments",
+        "CaseDocs",
+        "Case Docs",
         "Documents",
         "Paperwork",
         "Forms",

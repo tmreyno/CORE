@@ -1,3 +1,4 @@
+import { addRecentProject } from "../../../components/preferences";
 import { describe, expect, it, vi } from "vitest";
 import { mockInvoke } from "../../../__tests__/setup";
 import { dbSync } from "../useProjectDbSync";
@@ -108,6 +109,7 @@ describe("Project I/O save serialization", () => {
       path: "/cases/seed.cffx",
     });
 
+    expect(addRecentProject).toHaveBeenCalledWith("/cases/seed.cffx", expect.any(String));
     expect(mockInvoke).toHaveBeenCalledWith(
       "project_save",
       expect.objectContaining({
@@ -169,6 +171,7 @@ describe("Save As database handoff", () => {
         project: expect.objectContaining({ db_path: "second.ffxdb" }),
       }));
       expect(setters.setProjectPath).toHaveBeenCalledWith(copy);
+      expect(addRecentProject).toHaveBeenCalledWith(copy, expect.any(String));
     } finally {
       finishWrite();
       flush.mockRestore();
@@ -188,6 +191,7 @@ describe("Save As database handoff", () => {
       sourcePath: original, path: copy,
     }));
     expect(setters.setProjectPath).not.toHaveBeenCalled();
+    expect(addRecentProject).not.toHaveBeenCalled();
     expect(setters.setProject).not.toHaveBeenCalled();
     expect(setters.setModified).not.toHaveBeenCalled();
   });

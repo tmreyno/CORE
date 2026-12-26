@@ -149,7 +149,15 @@ export const ProjectSetupWizard: Component<ProjectSetupWizardProps> = (props) =>
           <Show when={state.step() === 1}>
             <div class="px-4 py-2 text-xs break-all border-t border-border max-h-36 overflow-auto" aria-live="polite">
               <button class="text-accent mr-3" disabled={state.scanning()} onClick={state.useRecommendedFolders}>Use recommended folders</button>
-              <strong>{state.discoveredEvidence().length} evidence files · {state.discoveredDatabases().length} databases</strong>
+              <strong>
+                {state.evidenceCount()} evidence source{state.evidenceCount() === 1 ? "" : "s"}
+                <Show when={!isAcquireEdition()}>
+                  {" · "}{state.databaseCount()} database{state.databaseCount() === 1 ? "" : "s"}
+                </Show>
+              </strong>
+              <Show when={state.evidenceCount() > 0}>
+                <span class="ml-2 text-txt-muted">Each segmented image counts as one source.</span>
+              </Show>
               <Show when={props.pendingPaths?.length}>
                 <details><summary>Also include dropped images ({props.pendingPaths?.length})</summary>
                   <pre class="max-h-24 overflow-auto">{props.pendingPaths?.join("\n")}</pre>

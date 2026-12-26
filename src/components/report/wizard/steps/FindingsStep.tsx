@@ -21,6 +21,7 @@ import { SEVERITIES } from "../../constants";
 import type { Severity } from "../../types";
 import { useWizard } from "../WizardContext";
 import type { SectionVisibility } from "../types";
+import { hasFullEvidenceSelection } from "../utils/evidenceUtils";
 
 export function FindingsStep() {
   const ctx = useWizard();
@@ -360,8 +361,10 @@ function SectionVisibilityPanel() {
     ctx.setEnabledSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const fullSelection = createMemo(() => hasFullEvidenceSelection(ctx.groupedEvidence(), ctx.selectedEvidence()));
+  const unavailable = (key: keyof SectionVisibility) => key === "appendices" && !fullSelection();
   const enabledCount = () =>
-    Object.values(ctx.enabledSections()).filter(Boolean).length;
+    sections.filter(({key}) => !unavailable(key) && ctx.enabledSections()[key]).length;
 
   return (
     <div class="p-2.5 bg-surface/30 rounded-lg border border-border/30">
@@ -381,7 +384,7 @@ function SectionVisibilityPanel() {
       <div class="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-4 gap-1.5">
         <For each={sections}>
           {(section) => {
-            const enabled = () => ctx.enabledSections()[section.key];
+            const enabled = () => !unavailable(section.key) && ctx.enabledSections()[section.key];
             return (
               <button
                 type="button"
@@ -391,7 +394,9 @@ function SectionVisibilityPanel() {
                     : "border-border/30 bg-bg/30 hover:bg-bg/50 opacity-60"
                 }`}
                 onClick={() => toggleSection(section.key)}
-                title={section.description}
+                disabled={unavailable(section.key)}
+                aria-pressed={enabled()}
+                title={unavailable(section.key) ? "Select all evidence to include project-wide appendices" : section.description}
               >
                 <div class={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
                   enabled() ? "bg-accent border-accent" : "border-border/50"

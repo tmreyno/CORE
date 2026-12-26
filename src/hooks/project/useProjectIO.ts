@@ -838,6 +838,8 @@ export function createProjectIO(
           setters.setError(null);
           setters.setLastAutoSave(new Date());
         });
+        // A first save and Save As both create a new destination for Resume.
+        if (savedPath !== sourcePath) addRecentProject(savedPath, proj.name);
         log.debug("saveProject: State updated, modified=false");
 
         // Log the save

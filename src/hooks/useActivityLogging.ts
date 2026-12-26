@@ -141,7 +141,7 @@ export function useActivityLogging(deps: UseActivityLoggingDeps): void {
         projectManager.logActivity(
           "file",
           "scan",
-          `Discovered ${count} evidence files in: ${getBasename(scanDir) || scanDir}`,
+          `Discovered ${count} evidence source${count === 1 ? "" : "s"} in ${getBasename(scanDir) || scanDir}`,
           scanDir,
           { fileCount: count },
         );

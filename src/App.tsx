@@ -32,7 +32,7 @@ import { useWorkspaceProfiles } from "./hooks/useWorkspaceProfiles";
 import type { DiscoveredFile } from "./types";
 import type { ViewerMetadata } from "./types/viewerMetadata";
 import { ViewerContext,ViewerMemory } from "./components/investigation/viewerMemory";
-import { FileReview,Resume,Timeline,restoreFiles,fileKey,layouts,layoutDefaults,verdicts,eventGroup,type ReviewFile,type Layout,type SavedLayout,type Verdict } from "./components/investigation/Workspace";
+import { FileReview,Resume,Timeline,timelineEntry,restoreFiles,fileKey,layouts,layoutDefaults,verdicts,eventGroup,type ReviewFile,type Layout,type SavedLayout,type Verdict } from "./components/investigation/Workspace";
 import { entryTarget,resolveEntry } from "./components/bookmarks/entryTarget";
 import { BookmarkEditDialog } from "./components/bookmarks/BookmarkEditDialog";
 import type { SelectedEntry } from "./components/EvidenceTree";
@@ -442,6 +442,16 @@ function App() {
       centerPaneTabs.setViewMode(tab.type === "export" ? "export" : tab.entry || tab.documentEntry ? "document" : "info");
     });
   };
+  // Closing the active tab also changes the parent evidence and viewer mode.
+  // Keep these updates atomic so the incoming viewer never sees the old source.
+  const closeInvestigationTab = (id: string) => {
+    const active = centerPaneTabs.activeTabId() === id;
+    batch(() => {
+      centerPaneTabs.closeTab(id);
+      const next = centerPaneTabs.activeTabId();
+      if (active && next) activateTab(next);
+    });
+  };
   const travel = (direction: number) => {
     const index = adjacent(direction);
     if (index < 0) return;
@@ -779,7 +789,7 @@ function App() {
   
   // Search handlers from useAppActions
   const { handleSearch, handleSearchResultSelect } = createSearchHandlers({
-    onOpenEntry: entry => entryNav.handleSelectEntry(entry),
+    onOpenEntry: openReviewFile,
     fileManager,
     projectManager,
     onOpenEvidenceFile: centerPaneTabs.openEvidenceFile,
@@ -864,7 +874,7 @@ function App() {
     const active = centerPaneTabs.activeTab();
     if (active?.entry || active?.documentEntry) modes.set(active.id,entryContentViewMode());
     return {
-      version:1, panelMode:leftPanelMode(),findingsTab:bookmarkNotesTab(),
+      version:1, center:reportsVisible() ? "reports" : overview() ? "dashboard" : "viewer", panelMode:leftPanelMode(),findingsTab:bookmarkNotesTab(),
       findingsFilter:findingsFilter(), pendingOnly:pendingOnly(),
       modes:[...modes],positions:[...textPositions].slice(-100),
       search:captureSearch?.() ?? restoredWorkspace()?.search, lastResult:lastResult(),
@@ -1038,7 +1048,7 @@ function App() {
     if (!projectActionBusy() && projectManager.hasProject() && !projectManager.modified()) projectManager.markModified();
   };
   createEffect(on([fileManager.selectedFiles,fileManager.typeFilter,centerPaneTabs.activeTabId,treeExpansionState,
-    leftPanelTab,layout,presets,activityView,entryContentViewMode,findingsFilter,pendingOnly,reviewedSources,bookmarkNotesTab,leftPanelMode,
+    leftPanelTab,layout,presets,overview,reportsVisible,activityView,entryContentViewMode,findingsFilter,pendingOnly,reviewedSources,bookmarkNotesTab,leftPanelMode,
     leftWidth,rightWidth,leftCollapsed,rightCollapsed,lastResult],reviewChanged,{defer:true}));
   const notifyProjectActionBusy = () => {
     toast.info(
@@ -1052,11 +1062,22 @@ function App() {
       notifyProjectActionBusy();
       return;
     }
+    const restoreCenter = () => {
+      if (!projectManager.hasProject()) return;
+      const saved = restoredWorkspace();
+      const active = centerPaneTabs.activeTab();
+      const mode = active && reviewModes.get(active.id);
+      if (mode && (active.entry || active.documentEntry)) setEntryContentViewMode(mode);
+      // Tab restoration runs before this point and would otherwise dismiss these views.
+      setOverview(saved?.center === "dashboard");
+      setReportsVisible(saved?.center === "reports");
+    };
     projectLoadInProgress = true;
     try {
       if (!path) {
         if (!projectManager.hasProject() || !isTauri) {
           await _handleLoadProject();
+          restoreCenter();
           return;
         }
 
@@ -1076,12 +1097,8 @@ function App() {
       const canProceed = await closeCurrentProject("switch-project");
       if (!canProceed) return;
       await globalLoading.run("Loading project…", () => _handleLoadProject(path));
+      restoreCenter();
     } finally {
-      if (projectManager.hasProject()) {
-        const active = centerPaneTabs.activeTab();
-        const mode = active && reviewModes.get(active.id);
-        if (mode && (active.entry || active.documentEntry)) setEntryContentViewMode(mode);
-      }
       projectLoadInProgress = false;
     }
   };
@@ -1339,7 +1356,7 @@ function App() {
     if(!decision && previous?.source===source && reviewList()[0]===previous)return;
     const {metadata:_metadata,ntfs:_ntfs,...target}=entry;
     setRecords(prev=>new Map(prev).set(key,{entry:target,source,status,at:new Date().toISOString()}));
-    if(decision)projectManager.logActivity("file","assess",decision+" · "+entry.name,entryTarget(entry).target_path);
+    if(decision)projectManager.logActivity("file","assess",decision+" · "+entry.name,entryTarget(entry).target_path,{itemAddr:entry.itemAddr});
     reviewChanged();
   }
   createEffect(on(reviewEntry,entry=>{if(entry)assess(entry);}));
@@ -1366,10 +1383,10 @@ function App() {
     if(group==="Reports & exports" && /report/i.test(e.action+" "+e.description))return ()=>{setOverview(false);setReportsVisible(true);};
     if(group==="Findings")return ()=>{showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);setFindingsFilter(e.file_path??"");};
     if(!e.file_path)return;
-    const file=sourcesByPath().get(e.file_path);
+    const file=e.details?.containerPath == null && sourcesByPath().get(e.file_path);
     if(file)return ()=>{showPanel("evidence");void entryNav.handleSelectEvidenceFile(file);};
-    const record=reviewList().find(r=>entryTarget(r.entry).target_path===e.file_path);
-    if(record)return ()=>openReviewFile(record.entry);
+    const entry=timelineEntry(e,reviewList());
+    if(entry)return ()=>openReviewFile(entry);
   }
   function applyLayout(name:Layout,reset=false){
     const fallback=layoutDefaults(name);
@@ -1486,7 +1503,7 @@ function App() {
     onShowBookmarks: actions.show_bookmarks.run,
     onCloseActiveTab: () => {
       const tabId = centerPaneTabs.activeTabId();
-      if (tabId) centerPaneTabs.closeTab(tabId);
+      if (tabId) closeInvestigationTab(tabId);
     },
     onCloseAllTabs: () => centerPaneTabs.closeAllTabs(),
     onDeduplication: actions.deduplication.run,
@@ -1548,7 +1565,7 @@ function App() {
     onWelcomeScreen: () => setShowWelcomeModal(true),
     onCloseActiveTab: () => {
       const tabId = centerPaneTabs.activeTabId();
-      if (tabId) centerPaneTabs.closeTab(tabId);
+      if (tabId) closeInvestigationTab(tabId);
     },
     onToggleAutoSave: () => {
       const enabled = !projectManager.autoSaveEnabled();
@@ -2450,7 +2467,7 @@ function App() {
             tabs={centerPaneTabs.tabs}
             activeTabId={centerPaneTabs.activeTabId}
             onTabSelect={activateTab}
-            onTabClose={centerPaneTabs.closeTab}
+            onTabClose={closeInvestigationTab}
             onTabsChange={centerPaneTabs.setTabs}
             viewMode={centerPaneTabs.viewMode}
             onViewModeChange={centerPaneTabs.setViewMode}
@@ -2479,7 +2496,7 @@ function App() {
                       textPositions={textPositions}
                       viewMode={entryContentViewMode()}
                       onBack={() => {
-                        centerPaneTabs.closeTab(tab().id);
+                        closeInvestigationTab(tab().id);
                       }}
                       onViewModeChange={mode => {
                         reviewModes.set(tab().id, mode);
@@ -2499,7 +2516,7 @@ function App() {
                       entry={tab().entry!}
                       textPositions={textPositions}
                       viewMode={entryContentViewMode()}
-                      onBack={() => centerPaneTabs.closeTab(tab().id)}
+                      onBack={() => closeInvestigationTab(tab().id)}
                       onViewModeChange={mode => {
                         reviewModes.set(tab().id, mode);
                         setEntryContentViewMode(mode);
@@ -2576,7 +2593,7 @@ function App() {
                           readOnly={tab().collectionReadOnly}
                           discoveredFiles={fileManager.discoveredFiles()}
                           fileInfoMap={fileManager.fileInfoMap()}
-                          onClose={() => centerPaneTabs.closeTab(tab().id)}
+                          onClose={() => closeInvestigationTab(tab().id)}
                           onOpenCollection={(id, ro) => centerPaneTabs.openEvidenceCollection(id, ro)}
                           onLinkedNodesChange={setLinkedDataNodes}
                         />

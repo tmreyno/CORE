@@ -4,13 +4,8 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-use crate::common::{EvidenceByteSource, EvidenceSourceRef};
-use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use crate::common::EvidenceByteSource;
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
 
 const SQLITE_ARTIFACT_COPY_CHUNK_BYTES: usize = 1024 * 1024;
 
@@ -21,6 +16,16 @@ pub(super) fn copy_artifact_source(
     writer: &mut impl Write,
     label: &str,
 ) -> Result<(), String> {
+    let check_size = || {
+        let actual = byte_source.len().map_err(|e| e.to_string())?;
+        if actual != expected_size {
+            return Err(format!(
+                "{label} size changed: expected {expected_size}, got {actual}"
+            ));
+        }
+        Ok(())
+    };
+    check_size()?;
     let mut offset = 0u64;
 
     while offset < expected_size {
@@ -35,9 +40,9 @@ pub(super) fn copy_artifact_source(
                 "Short read materializing {label} source {source_id}: expected {expected_size} bytes but read {offset} bytes"
             ));
         }
-        if chunk.len() as u64 > remaining {
+        if chunk.len() > read_size {
             return Err(format!(
-                "Invalid oversized read materializing {label} source {source_id}: {} bytes returned with {remaining} bytes remaining",
+                "Invalid oversized read materializing {label} source {source_id}: {} bytes returned for {read_size} requested",
                 chunk.len()
             ));
         }
@@ -48,7 +53,7 @@ pub(super) fn copy_artifact_source(
         offset = checked_sqlite_copy_offset_add(offset, chunk.len(), source_id)?;
     }
 
-    Ok(())
+    check_size()
 }
 
 pub(super) fn checked_sqlite_copy_offset_add(
@@ -66,40 +71,4 @@ pub(super) fn checked_sqlite_copy_offset_add(
             "SQLite artifact copy offset overflow for {source_id}: offset {offset} + {bytes_read} bytes"
         )
     })
-}
-
-pub(super) fn artifact_source_cache_key(source_ref: &EvidenceSourceRef, size: u64) -> String {
-    let mut hasher = DefaultHasher::new();
-    source_ref.display_id().hash(&mut hasher);
-    size.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
-pub(super) fn artifact_source_cache_get(
-    cache: &LazyLock<Mutex<HashMap<String, PathBuf>>>,
-    cache_key: &str,
-) -> Option<PathBuf> {
-    let path = cache.lock().ok()?.get(cache_key).cloned()?;
-    if path.exists() {
-        Some(path)
-    } else {
-        None
-    }
-}
-
-pub(super) fn artifact_source_cache_insert(
-    cache: &LazyLock<Mutex<HashMap<String, PathBuf>>>,
-    max_entries: usize,
-    cache_key: String,
-    path: PathBuf,
-) {
-    let Ok(mut cache) = cache.lock() else {
-        return;
-    };
-    if cache.len() >= max_entries {
-        if let Some(first_key) = cache.keys().next().cloned() {
-            cache.remove(&first_key);
-        }
-    }
-    cache.insert(cache_key, path);
 }

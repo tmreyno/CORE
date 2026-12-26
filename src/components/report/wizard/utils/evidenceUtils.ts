@@ -16,6 +16,15 @@ import type { FileHashInfo } from "../../../../types/hash";
 
 type ReportStatus = { status: string; error?: string };
 
+/** Project-wide summaries require an exact selection, including after a revision. */
+export function hasFullEvidenceSelection(
+  groups: readonly EvidenceGroup[],
+  selected: ReadonlySet<string>,
+): boolean {
+  return groups.length > 0 && selected.size === groups.length &&
+    groups.every(group => selected.has(group.primaryFile.path));
+}
+
 /** Metadata reads can fail before hashing starts. Successful reads must not erase a failed verification. */
 export function reportErrors(
   verification: ReadonlyMap<string, ReportStatus>,

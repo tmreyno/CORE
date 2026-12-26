@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { useEvidenceAvailability } from "../../hooks/useEvidenceAvailability";
 import { indexingLabel, type SearchIndexTask } from "../search/IndexControls";
+import { coverageDescription } from "../search/EvidenceCoverage";
 
 export function ProjectHealth(props: {
   review?: import("solid-js").JSX.Element;
@@ -119,9 +120,13 @@ export function ProjectHealth(props: {
           >
             {(s) => (
               <p class="text-txt-muted">
-                {s().numDocs.toLocaleString()} indexed entries ·{" "}
-                {(s().contentIndexedDocs ?? 0).toLocaleString()} with text or
-                metadata
+                {s().coverage
+                  ? coverageDescription(s().coverage!)
+                  : `${s().numDocs.toLocaleString()} indexed entries`}
+                <Show when={s().contentIndexedDocs}>
+                  {" "}
+                  · {s().contentIndexedDocs.toLocaleString()} with indexed text
+                </Show>
               </p>
             )}
           </Show>

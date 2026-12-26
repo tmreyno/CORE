@@ -56,7 +56,9 @@ pub async fn search_open_index(
         let t0 = std::time::Instant::now();
         let index_dir = search::index_path_from_ffxdb(&ffxdbPath);
         let idx = search::SearchIndex::open_or_create(&index_dir)?;
-        let stats = idx.stats();
+        let stats = idx
+            .stats()
+            .map_err(|err| format!("Search statistics failed: {err}"))?;
         search::set_search_index(&label, Arc::new(idx));
         info!(
             "Search index opened for window '{}' at {:?} (took {:?})",
@@ -113,6 +115,7 @@ pub async fn search_get_stats(window: tauri::Window) -> Result<IndexStats, Strin
     let idx = search::get_search_index(&label).ok_or("No search index open for this window")?;
     tauri::async_runtime::spawn_blocking(move || idx.stats())
         .await
+        .map_err(|err| format!("Task failed: {err}"))?
         .map_err(|err| format!("Search statistics failed: {err}"))
 }
 
@@ -153,8 +156,17 @@ pub async fn search_index_container(
         idx.commit()?;
 
         let mut issues = Vec::new();
-        let result =
-            search::indexer::index_with_issues(&idx, &container, indexContent, &state, &mut issues);
+        let mut read_warnings = Vec::new();
+        let result = search::indexer::index_with_issues(
+            &idx,
+            &container,
+            indexContent,
+            &state,
+            &mut issues,
+            &mut read_warnings,
+        );
+        idx.commit()?;
+        issues.extend(read_warnings);
 
         if state.is_cancelled() {
             return Err("Indexing cancelled".into());
@@ -166,10 +178,10 @@ pub async fn search_index_container(
             state.progress(&container, IndexPhase::Done, ""),
         );
 
-        if result.is_ok() && !issues.is_empty() {
+        if !issues.is_empty() {
             return Err(format!("Partial index. {}", issues.join(" · ")));
         }
-        result
+        Ok(result)
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?
@@ -178,13 +190,14 @@ pub async fn search_index_container(
 /// Index all containers at once.
 ///
 /// Takes an array of container file paths and indexes them sequentially
-/// with progress events for the overall operation.
+/// with progress events for the overall operation. None means the existing
+/// commit was reused. A replacement may have the same number of documents.
 #[tauri::command]
 pub async fn search_index_all(
     window: tauri::Window,
     #[allow(non_snake_case)] containerPaths: Vec<String>,
     #[allow(non_snake_case)] indexContent: bool,
-) -> Result<u64, String> {
+) -> Result<Option<u64>, String> {
     let label = window.label().to_string();
     let idx = search::get_search_index(&label).ok_or("No search index open for this window")?;
 
@@ -200,7 +213,7 @@ pub async fn search_index_all(
             .as_deref()
             .is_some_and(|revision| idx.matches_inventory(revision))
         {
-            return Ok(idx.searcher().num_docs());
+            return Ok(None);
         }
         // A changed inventory can also mean evidence was removed. Replace
         // the prior set so those hits cannot survive a rescan.
@@ -224,7 +237,7 @@ pub async fn search_index_all(
             },
         );
 
-        result
+        result.map(Some)
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?
@@ -303,4 +316,20 @@ pub async fn search_query(
     tauri::async_runtime::spawn_blocking(move || search::query::search(&idx, &options))
         .await
         .map_err(|e| format!("Task failed: {}", e))?
+}
+
+/// Write every indexed evidence match from the displayed search.
+#[tauri::command]
+pub async fn search_export_results(
+    window: tauri::Window,
+    options: SearchOptions,
+    destination: std::path::PathBuf,
+    snapshot: String,
+) -> Result<search::export::ExportReceipt, String> {
+    let idx = search::get_search_index(window.label()).ok_or("No open project index")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        search::export::export_results(&idx, options, &destination, Some(&snapshot))
+    })
+    .await
+    .map_err(|e| format!("Export task failed: {e}"))?
 }

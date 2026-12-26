@@ -16,6 +16,7 @@ import { batch, type Setter } from "solid-js";
 import { logger } from "../utils/logger";
 import { getBasename } from "../utils/pathUtils";
 import type { SelectedEntry } from "../components/EvidenceTree";
+import { entryTarget } from "../components/bookmarks/entryTarget";
 import type { DiscoveredFile, CaseDocument } from "../types";
 import type { CenterPaneTabsState } from "./useCenterPaneTabs";
 import type { FileManager } from "./useFileManager";
@@ -94,8 +95,10 @@ export function useEntryNavigation(deps: UseEntryNavigationDeps): EntryNavigatio
 
     log.debug(`Selected entry: ${entry.entryPath} from ${entry.containerPath}`);
 
-    logActivity?.("file", "view", `Viewed entry: ${entry.name || entry.entryPath}`, entry.entryPath, {
+    // A bare internal path otherwise becomes a project-relative disk path on reload.
+    logActivity?.("file", "view", `Viewed entry: ${entry.name || entry.entryPath}`, entryTarget(entry).target_path, {
       containerPath: entry.containerPath,
+      itemAddr: entry.itemAddr,
     });
   };
 

@@ -360,7 +360,7 @@ describe("useActivityLogging", () => {
         expect(logActivity).toHaveBeenCalledWith(
           "file",
           "scan",
-          expect.stringContaining("3 evidence files"),
+          expect.stringContaining("3 evidence sources"),
           "/evidence/case001",
           expect.objectContaining({ fileCount: 3 }),
         );

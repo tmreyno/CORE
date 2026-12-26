@@ -126,33 +126,40 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
     if (!query || query.length < 1) return [];
 
     const results: SearchResult[] = [];
-    let tanvitySearched = false;
-    if (query.length === 1) warn?.("Enter at least two characters to search inside evidence and project records.");
+    let tantivySearched = false;
+    const extensions = filters.fileTypes?.map(t => t.trim().replace(/^\./, "").toLowerCase()).filter(Boolean);
+    const matchMode = filters.useRegex ? "regex" : filters.matchMode ??
+      (filters.caseSensitive || filters.contentOnly ? "substring" : "standard");
+    const stored = matchMode !== "standard" && filters.source !== "records";
+    if (stored && !filters.source) warn?.("This match mode searches indexed evidence only.");
+    if (!stored && query.length === 1) warn?.("Enter at least two characters to search inside evidence and project records.");
 
     // Tier 1: Tantivy index search
-    if (query.length >= 2 && filters.source !== "records") {
+    if ((stored || (isTauri && query.length >= 2)) && filters.source !== "records") {
       try {
         const opts: TantivySearchOptions = {
           query,
           limit: 200,
+          matchMode,
+          contentOnly: filters.contentOnly ?? false,
+          caseSensitive: filters.caseSensitive ?? false,
           cursor: page?.cursor,
           containerPath: filters.containerPath,
           searchContent: filters.searchContent ?? true,
           includeDirs: filters.includeDirs ?? false,
         };
-        // Map filter file types to extensions
-        if (filters.fileTypes && filters.fileTypes.length > 0) {
-          opts.extensions = filters.fileTypes.map(t => t.replace(/^\./, ""));
-        }
+        if (extensions?.length) opts.extensions = extensions;
         if (filters.sizeRange?.min !== undefined) opts.minSize = filters.sizeRange.min;
         if (filters.sizeRange?.max !== undefined) opts.maxSize = filters.sizeRange.max;
 
         const searchResults = await searchQuery(opts);
-        tanvitySearched = true;
+        tantivySearched = true;
         page?.report({
           totalHits: searchResults.totalHits,
           count: searchResults.hits.length,
           nextCursor: searchResults.nextCursor,
+          snapshot: searchResults.snapshot,
+          options: { ...opts, cursor: undefined },
         });
 
         for (const hit of searchResults.hits) {
@@ -166,23 +173,30 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
             score: Math.round(hit.score * 100),
             containerPath: hit.containerPath || undefined,
             containerType: hit.containerType || undefined,
-            matchType: hit.contentMatch ? "content" : "name",
+            matchType: hit.contentMatch ? "content" : hit.artifactMatch ? "artifact" : "name",
+            coverage: hit.coverage,
           });
         }
       } catch (err) {
-        if (page?.cursor) throw err;
+        if (page?.cursor || stored || !/no (search )?index (available|open)/i.test(String(err))) throw err;
         if (isTauri) warn?.("Evidence index unavailable. Only top-level filenames and paths were checked for evidence.");
         log.warn("Tantivy search failed (index may not be open), falling back:", err);
       }
     }
 
     // Fallback: in-memory filename search when Tantivy not available
-    if (!tanvitySearched && filters.source !== "records") {
+    if (!tantivySearched && filters.source !== "records") {
       const lowerQuery = query.toLowerCase();
       const files = fileManager.discoveredFiles();
       for (const file of files) {
         if (filters.containerPath && filters.containerPath !== file.path) continue;
         const name = getBasename(file.path) || file.path;
+        if (extensions?.length) {
+          const dot = name.lastIndexOf(".");
+          if (dot <= 0 || !extensions.includes(name.slice(dot + 1).toLowerCase())) continue;
+        }
+        if (filters.sizeRange?.min !== undefined && file.size < filters.sizeRange.min) continue;
+        if (filters.sizeRange?.max !== undefined && file.size > filters.sizeRange.max) continue;
         const matchesName = name.toLowerCase().includes(lowerQuery);
         const matchesPath = file.path.toLowerCase().includes(lowerQuery);
         if (matchesName || matchesPath) {
@@ -200,9 +214,10 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
     }
 
     // Tier 2: FTS5 cross-entity search (bookmarks, notes, activity log, annotations, artifacts, analysis facts)
-    if (!page?.cursor && filters.source !== "evidence" && !filters.containerPath && isTauri && query.length >= 2 && projectManager.project()) {
+    if (!stored && !page?.cursor && filters.source !== "evidence" && !filters.containerPath && isTauri && query.length >= 2 && projectManager.project()) {
       try {
-        await commands.projectDb.rebuildFts().catch(() => {});
+        // Never present stale records from a failed refresh as current matches.
+        await commands.projectDb.rebuildFts();
         const ftsResults = await commands.projectDb.searchFts(query, 30);
 
         for (const r of ftsResults) {
@@ -225,7 +240,8 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
       }
     }
     
-    // Sort by score (highest first) and limit results
+    // Fallback searches do not have an index cursor for another page.
+    if (results.length > 300) warn?.(`Showing the top 300 of ${results.length} matches. Narrow the search to see more.`);
     return results.sort((a, b) => b.score - a.score).slice(0, 300);
   };
   

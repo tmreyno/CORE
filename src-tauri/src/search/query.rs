@@ -9,7 +9,9 @@
 //! Parses user queries, applies filters, executes search, and generates
 //! result snippets with highlighted matches.
 
+use regex::{Regex, RegexBuilder};
 use std::ops::Bound;
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
@@ -18,7 +20,7 @@ use tantivy::index::SegmentId;
 use tantivy::query::{AllQuery, BooleanQuery, Occur, Query, QueryParser, RangeQuery, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::snippet::SnippetGenerator;
-use tantivy::{TantivyDocument, Term};
+use tantivy::{DocAddress, DocSet, Searcher, TantivyDocument, Term, TERMINATED};
 use tracing::debug;
 
 use super::SearchIndex;
@@ -59,12 +61,28 @@ pub struct SearchHit {
     pub is_dir: bool,
     /// File category
     pub file_category: String,
+    pub coverage: String,
     /// BM25 relevance score
     pub score: f32,
     /// Snippet with `<mark>` highlighted matches (from content or filename)
     pub snippet: String,
     /// Whether this was a content match (vs metadata/filename match)
     pub content_match: bool,
+    pub artifact_match: bool,
+}
+
+/// Standard uses the index grammar. All other modes match stored fields
+/// directly, including punctuation and tokens too long for the tokenizer.
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MatchMode {
+    #[default]
+    Standard,
+    WholeWord,
+    Substring,
+    Phrase,
+    Wildcard,
+    Regex,
 }
 
 /// Search options.
@@ -73,6 +91,12 @@ pub struct SearchHit {
 pub struct SearchOptions {
     /// The user's search query string
     pub query: String,
+    #[serde(default)]
+    pub match_mode: MatchMode,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub content_only: bool,
     /// Maximum results to return
     #[serde(default = "default_limit")]
     pub limit: usize,
@@ -114,9 +138,57 @@ fn normalized_search_limit(limit: usize) -> usize {
     limit.clamp(1, MAX_SEARCH_RESULTS)
 }
 
-fn normalized_search_options(options: &SearchOptions) -> SearchOptions {
+pub(super) fn validate_options(options: &SearchOptions) -> Result<(), String> {
+    if options.query.chars().count() > MAX_SEARCH_QUERY_CHARS {
+        return Err("Search expression exceeds the 2048-character limit".into());
+    }
+    if options.match_mode == MatchMode::Standard {
+        if options.content_only || options.case_sensitive {
+            return Err(
+                "Select a stored text mode for content-only or case-sensitive search".into(),
+            );
+        }
+    } else if options.query.is_empty()
+        || (options.match_mode == MatchMode::Phrase && options.query.trim().is_empty())
+    {
+        return Err("A search expression is required".into());
+    }
+    if options.content_only && !options.search_content {
+        return Err("Content-only search requires content search".into());
+    }
+    for values in [
+        &options.extensions,
+        &options.categories,
+        &options.container_types,
+    ] {
+        if values.len() > MAX_SEARCH_FILTER_VALUES
+            || values
+                .iter()
+                .any(|v| v.chars().count() > MAX_SEARCH_FILTER_VALUE_CHARS)
+        {
+            return Err("Too many search filters or a filter value is too long".into());
+        }
+    }
+    if options
+        .container_path
+        .as_ref()
+        .is_some_and(|s| s.chars().count() > MAX_SEARCH_FILTER_VALUE_CHARS)
+    {
+        return Err("The container path exceeds the search filter limit".into());
+    }
+    Ok(())
+}
+
+pub(super) fn normalized_search_options(options: &SearchOptions) -> SearchOptions {
     SearchOptions {
-        query: truncate_input_chars(options.query.trim(), MAX_SEARCH_QUERY_CHARS),
+        query: if options.match_mode == MatchMode::Standard {
+            truncate_input_chars(options.query.trim(), MAX_SEARCH_QUERY_CHARS)
+        } else {
+            options.query.clone()
+        },
+        match_mode: options.match_mode,
+        case_sensitive: options.case_sensitive,
+        content_only: options.content_only,
         limit: normalized_search_limit(options.limit),
         cursor: options.cursor.clone(),
         container_types: normalized_filter_values(&options.container_types),
@@ -190,6 +262,7 @@ pub struct SearchResults {
     /// Total number of matching documents (before limit)
     pub total_hits: u64,
     pub next_cursor: Option<String>,
+    pub snapshot: String,
     /// How long the search took (ms)
     pub elapsed_ms: u64,
     /// Current page facet counts by category
@@ -209,37 +282,28 @@ pub struct FacetCount {
 // Query Execution
 // =============================================================================
 
-/// Execute a search against the index.
-pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResults, String> {
-    let start = std::time::Instant::now();
-    let searcher = index.searcher();
-    let fields = &index.fields;
-    let options = normalized_search_options(options);
-    let result_limit = options.limit;
-
-    // Build the query
-    let query = build_query(index, &options)?;
-
-    // Bind continuation to the normalized request and immutable segment versions.
-    // Keep exact score bits so ties cannot move across a page boundary.
+/// Page size may change between the preview and an export of the same search.
+pub(super) fn snapshot(searcher: &Searcher, options: &SearchOptions) -> Result<String, String> {
+    let mut options = normalized_search_options(options);
+    options.limit = DEFAULT_SEARCH_LIMIT;
     let mut hash = Sha256::new();
     hash.update(serde_json::to_vec(&options).map_err(|e| e.to_string())?);
     for segment in searcher.segment_readers() {
         hash.update(segment.segment_id().uuid_string());
         hash.update(segment.delete_opstamp().unwrap_or_default().to_le_bytes());
     }
-    let snapshot = format!("{:x}", hash.finalize());
-    let boundary = if let Some(cursor) = &options.cursor {
-        let (stamp, bits, segment, doc): (String, u32, SegmentId, u32) =
-            serde_json::from_str(cursor).map_err(|_| "Invalid search cursor")?;
-        if stamp != snapshot || !f32::from_bits(bits).is_finite() {
-            return Err("Search index or filters changed. Restart the search.".into());
-        }
-        Some((f32::from_bits(bits), Reverse((segment, doc))))
-    } else {
-        None
-    };
+    Ok(format!("{:x}", hash.finalize()))
+}
 
+type Rank = (f32, Reverse<(SegmentId, u32)>);
+type RankedDoc = ((bool, Rank), DocAddress);
+
+fn indexed_page(
+    searcher: &Searcher,
+    query: &dyn Query,
+    boundary: Option<Rank>,
+    result_limit: usize,
+) -> Result<(usize, Vec<RankedDoc>), String> {
     // Count every filtered match. Rank entries after the boundary ahead of
     // earlier pages, keeping at most one page plus a lookahead per segment.
     let page = TopDocs::with_limit(result_limit + 1).tweak_score(
@@ -252,14 +316,206 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
         },
     );
     let (total, mut top_docs) = searcher
-        .search(&query, &(Count, page))
+        .search(query, &(Count, page))
         .map_err(|e| format!("Search failed: {}", e))?;
     top_docs.retain(|((eligible, _), _)| *eligible);
+    Ok((total, top_docs))
+}
+
+fn stored_matcher(options: &SearchOptions) -> Result<Option<Regex>, String> {
+    let q = &options.query;
+    let source = match options.match_mode {
+        MatchMode::Standard => return Ok(None),
+        MatchMode::WholeWord => format!(r"\b{{start-half}}{}\b{{end-half}}", regex::escape(q)),
+        MatchMode::Substring => regex::escape(q),
+        MatchMode::Phrase => {
+            let words = q.split_whitespace().map(regex::escape).collect::<Vec<_>>();
+            format!(r"\b{{start-half}}{}\b{{end-half}}", words.join(r"\s+"))
+        }
+        MatchMode::Wildcard => regex::escape(q).replace(r"\*", ".*").replace(r"\?", "."),
+        MatchMode::Regex => q.clone(),
+    };
+    RegexBuilder::new(&source)
+        .case_insensitive(!options.case_sensitive)
+        .dot_matches_new_line(options.match_mode == MatchMode::Wildcard)
+        .size_limit(4 * 1024 * 1024)
+        .build()
+        .map(Some)
+        .map_err(|e| format!("Invalid or oversized search expression. {e}"))
+}
+
+fn stored_match<'a>(
+    doc: &'a TantivyDocument,
+    fields: &super::SearchFields,
+    options: &SearchOptions,
+    pattern: &Regex,
+) -> Option<(&'a str, regex::Match<'a>, bool)> {
+    for (field, content) in [
+        (fields.content, true),
+        (fields.filename, false),
+        (fields.entry_path, false),
+    ] {
+        if (content && !options.search_content) || (!content && options.content_only) {
+            continue;
+        }
+        let Some(text) = doc
+            .get_first(field)
+            .and_then(|v| v.as_str())
+            .filter(|t| !t.is_empty())
+        else {
+            continue;
+        };
+        if let Some(matched) = pattern.find(text) {
+            return Some((text, matched, content));
+        }
+    }
+    None
+}
+
+fn highlight_literal(text: &str, matched: regex::Match<'_>) -> String {
+    fn escape(raw: &str) -> String {
+        raw.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+    let before = &text[..matched.start()];
+    let from = before.char_indices().rev().nth(79).map_or(0, |(n, _)| n);
+    let context = text[matched.end()..].chars().take(80).collect::<String>();
+    let keyword = truncate_chars(matched.as_str(), 512);
+    format!(
+        "{}<b>{}</b>{}",
+        escape(&before[from..]),
+        escape(&keyword),
+        escape(&context)
+    )
+}
+
+/// One bit per document, scoped to one index and one normalized query.
+/// Subsequent pages do not need to decompress all searchable text again.
+pub(super) struct LiteralMatches {
+    snapshot: String,
+    segments: Vec<Vec<u64>>,
+    total: usize,
+}
+
+impl LiteralMatches {
+    fn page(&self, searcher: &Searcher, boundary: Option<Rank>, limit: usize) -> Vec<RankedDoc> {
+        let mut docs = Vec::with_capacity(limit);
+        let mut order = searcher
+            .segment_readers()
+            .iter()
+            .enumerate()
+            .collect::<Vec<_>>();
+        order.sort_unstable_by_key(|(_, reader)| reader.segment_id());
+        for (ord, reader) in order {
+            let segment = reader.segment_id();
+            for (word, &bits) in self.segments[ord].iter().enumerate() {
+                let mut rest = bits;
+                while rest != 0 {
+                    let doc = word as u32 * 64 + rest.trailing_zeros();
+                    rest &= rest - 1;
+                    let rank = (1.0, Reverse((segment, doc)));
+                    if boundary.is_none_or(|last| rank < last) {
+                        docs.push(((true, rank), DocAddress::new(ord as u32, doc)));
+                        if docs.len() == limit {
+                            return docs;
+                        }
+                    }
+                }
+            }
+        }
+        docs
+    }
+}
+
+fn literal_matches(
+    index: &SearchIndex,
+    searcher: &Searcher,
+    options: &SearchOptions,
+    snapshot: &str,
+    filters: &dyn Query,
+    pattern: &Regex,
+) -> Result<Arc<LiteralMatches>, String> {
+    let cache = || {
+        index
+            .literal_matches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    };
+    if let Some(previous) = cache().as_ref().filter(|hits| hits.snapshot == snapshot) {
+        return Ok(previous.clone());
+    }
+    let weight = filters
+        .weight(tantivy::query::EnableScoring::disabled_from_searcher(
+            searcher,
+        ))
+        .map_err(|e| e.to_string())?;
+    let mut hits = LiteralMatches {
+        snapshot: snapshot.to_owned(),
+        segments: Vec::new(),
+        total: 0,
+    };
+    for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+        let mut mask = vec![0u64; (segment.max_doc() as usize).div_ceil(64)];
+        let mut scorer = weight.scorer(segment, 1.0).map_err(|e| e.to_string())?;
+        while scorer.doc() != TERMINATED {
+            let id = scorer.doc();
+            if !segment.is_deleted(id) {
+                let doc = searcher
+                    .doc::<TantivyDocument>(DocAddress::new(ord as u32, id))
+                    .map_err(|e| format!("Cannot read stored search document. {e}"))?;
+                if stored_match(&doc, &index.fields, options, pattern).is_some() {
+                    mask[(id / 64) as usize] |= 1u64 << (id % 64);
+                    hits.total += 1;
+                }
+            }
+            scorer.advance();
+        }
+        hits.segments.push(mask);
+    }
+    let hits = Arc::new(hits);
+    *cache() = Some(hits.clone());
+    Ok(hits)
+}
+
+/// Execute a search against the index.
+pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResults, String> {
+    let start = std::time::Instant::now();
+    let searcher = index.searcher();
+    let fields = &index.fields;
+    validate_options(options)?;
+    let options = normalized_search_options(options);
+    let result_limit = options.limit;
+
+    // Build the query
+    let query = build_query(index, &options)?;
+
+    // Bind continuation to the normalized request and immutable segment versions.
+    // Keep exact score bits so ties cannot move across a page boundary.
+    let snapshot = snapshot(&searcher, &options)?;
+    let boundary = if let Some(cursor) = &options.cursor {
+        let (stamp, bits, segment, doc): (String, u32, SegmentId, u32) =
+            serde_json::from_str(cursor).map_err(|_| "Invalid search cursor")?;
+        if stamp != snapshot || !f32::from_bits(bits).is_finite() {
+            return Err("Search index or filters changed. Restart the search.".into());
+        }
+        Some((f32::from_bits(bits), Reverse((segment, doc))))
+    } else {
+        None
+    };
+
+    let matcher = stored_matcher(&options)?;
+    let (total, mut top_docs) = if let Some(pattern) = &matcher {
+        let hits = literal_matches(index, &searcher, &options, &snapshot, &*query, pattern)?;
+        (hits.total, hits.page(&searcher, boundary, result_limit + 1))
+    } else {
+        indexed_page(&searcher, &*query, boundary, result_limit)?
+    };
     let next_cursor = if top_docs.len() > result_limit {
         top_docs.truncate(result_limit);
         let ((_, (score, Reverse((segment, doc)))), _) = top_docs[result_limit - 1];
         Some(
-            serde_json::to_string(&(snapshot, score.to_bits(), segment, doc))
+            serde_json::to_string(&(&snapshot, score.to_bits(), segment, doc))
                 .map_err(|e| e.to_string())?,
         )
     } else {
@@ -272,6 +528,12 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
 
     let content_snippet_gen = if options.search_content {
         SnippetGenerator::create(&searcher, &query, fields.content).ok()
+    } else {
+        None
+    };
+
+    let artifact_snippet_gen = if options.search_content && matcher.is_none() {
+        SnippetGenerator::create(&searcher, &query, fields.artifact).ok()
     } else {
         None
     };
@@ -309,25 +571,24 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
 
-        // Generate snippet — prefer content snippet if available
-        let (snippet, content_match) = if let Some(ref gen) = content_snippet_gen {
-            let content_snip = gen.snippet_from_doc(&doc);
-            let snippet_html = bounded_snippet_html(content_snip.to_html());
-            if snippet_html.contains("<b>") {
-                (snippet_html, true)
-            } else {
-                // Fall back to filename snippet
-                let fn_snip = filename_snippet_gen.snippet_from_doc(&doc);
-                let fn_html = bounded_snippet_html(fn_snip.to_html());
-                if fn_html.contains("<b>") {
-                    (fn_html, false)
-                } else {
-                    (String::new(), false)
-                }
-            }
+        let snippet_for = |gen: &SnippetGenerator| {
+            let html = bounded_snippet_html(gen.snippet_from_doc(&doc).to_html());
+            html.contains("<b>").then_some(html)
+        };
+        let (snippet, content_match, artifact_match) = if let Some(pattern) = &matcher {
+            let (source, matched, content) = stored_match(&doc, fields, &options, pattern)
+                .ok_or("A cached search hit no longer matches the stored document")?;
+            (highlight_literal(source, matched), content, false)
+        } else if let Some(text) = content_snippet_gen.as_ref().and_then(snippet_for) {
+            (text, true, false)
+        } else if let Some(text) = artifact_snippet_gen.as_ref().and_then(snippet_for) {
+            (text, false, true)
         } else {
-            let fn_snip = filename_snippet_gen.snippet_from_doc(&doc);
-            (bounded_snippet_html(fn_snip.to_html()), false)
+            (
+                snippet_for(&filename_snippet_gen).unwrap_or_default(),
+                false,
+                false,
+            )
         };
 
         hits.push(SearchHit {
@@ -341,9 +602,11 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
             modified,
             is_dir: is_dir_val == 1,
             file_category,
+            coverage: get_text(&doc, fields.coverage),
             score,
             snippet,
             content_match,
+            artifact_match,
         });
     }
 
@@ -363,6 +626,7 @@ pub fn search(index: &SearchIndex, options: &SearchOptions) -> Result<SearchResu
         hits,
         total_hits: total as u64,
         next_cursor,
+        snapshot,
         elapsed_ms,
         category_counts,
         container_type_counts,
@@ -378,7 +642,7 @@ fn build_query(index: &SearchIndex, options: &SearchOptions) -> Result<Box<dyn Q
     let mut subqueries: Vec<(Occur, Box<dyn Query>)> = Vec::new();
 
     // Main text query — search filename and optionally content
-    if !options.query.is_empty() {
+    if options.match_mode == MatchMode::Standard && !options.query.is_empty() {
         let text_query = build_text_query(index, &options.query, options.search_content)?;
         subqueries.push((Occur::Must, text_query));
     }
@@ -446,6 +710,24 @@ fn build_query(index: &SearchIndex, options: &SearchOptions) -> Result<Box<dyn Q
     }
 }
 
+/// Tantivy parses "A AND NOT B" as a required A and a required
+/// negative-only subquery. Give each such subquery a positive universe
+/// so that its exclusions produce a complement instead of zero matches.
+fn with_negative_universe(query: &dyn Query) -> Box<dyn Query> {
+    let Some(boolean) = query.downcast_ref::<BooleanQuery>() else {
+        return query.box_clone();
+    };
+    let mut clauses: Vec<_> = boolean
+        .clauses()
+        .iter()
+        .map(|(occur, child)| (*occur, with_negative_universe(child.as_ref())))
+        .collect();
+    if !clauses.is_empty() && clauses.iter().all(|(occur, _)| *occur == Occur::MustNot) {
+        clauses.push((Occur::Must, Box::new(AllQuery)));
+    }
+    Box::new(BooleanQuery::new(clauses))
+}
+
 /// Build the text query for the user's search string.
 /// Searches across filename and optionally content fields with boosting.
 fn build_text_query(
@@ -456,7 +738,12 @@ fn build_text_query(
     let fields = &index.fields;
 
     let search_fields = if search_content {
-        vec![fields.filename, fields.entry_path, fields.content]
+        vec![
+            fields.filename,
+            fields.entry_path,
+            fields.content,
+            fields.artifact,
+        ]
     } else {
         vec![fields.filename, fields.entry_path]
     };
@@ -473,10 +760,30 @@ fn build_text_query(
     // Enable fuzzy search for typo tolerance (1 edit distance)
     parser.set_field_fuzzy(fields.filename, true, 1, true);
 
-    let query = parser
-        .parse_query(query_str)
-        .map_err(|e| format!("Failed to parse query '{}': {}", query_str, e))?;
+    let query = match parser.parse_query(query_str) {
+        Err(tantivy::query::QueryParserError::AllButQueryForbidden) => {
+            parser.parse_query(&format!("* AND ({query_str})"))
+        }
+        parsed => parsed,
+    }
+    .map_err(|e| format!("Failed to parse query '{}': {}", query_str, e))?;
+    let query = with_negative_universe(query.as_ref());
 
+    if !search_content {
+        // Default fields alone do not prevent explicit field selectors.
+        let mut forbidden = false;
+        query.query_terms(&mut |term, _| {
+            forbidden |= term.field() == fields.content || term.field() == fields.artifact;
+        });
+        // Range queries may not visit individual terms.
+        if forbidden
+            || query_str
+                .split([' ', '\t', '\n', '\r', '(', '-', '+'])
+                .any(|s| s.starts_with("content:") || s.starts_with("artifact:"))
+        {
+            return Err("Enable content search before using content or artifact fields".into());
+        }
+    }
     Ok(query)
 }
 
@@ -534,6 +841,9 @@ mod tests {
             query: String::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             cursor: None,
+            match_mode: MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: Vec::new(),
             extensions: Vec::new(),
             categories: Vec::new(),
@@ -611,6 +921,180 @@ mod tests {
         assert!(search(&idx, &o).is_err());
         o.cursor = None;
         assert_eq!(search(&idx, &o).unwrap().total_hits, 0);
+    }
+
+    fn fixture() -> (tempfile::TempDir, SearchIndex) {
+        let tmp = tempfile::tempdir().unwrap();
+        let idx = SearchIndex::open_or_create(tmp.path()).unwrap();
+        for (id, name, text) in [
+            ("a", "case.txt", "Blue Moon café ab7 & <tag>"),
+            ("b", "sample.txt", "blue\nmoon CAFÉ ab8"),
+            ("c", "Blues.txt", "moonblue moon cafe ab98"),
+            ("d", "Blue.txt", "moon"),
+            ("e", "other.log", "Bluebell\nBlack Moon"),
+        ] {
+            idx.add_with_coverage(
+                id,
+                "sample.E01",
+                "e01",
+                name,
+                name,
+                "txt",
+                text,
+                text.len() as u64,
+                0,
+                false,
+                "text",
+                "extracted",
+                "artifactmarker",
+            )
+            .unwrap();
+        }
+        idx.commit().unwrap();
+        idx.reader.reload().unwrap();
+        (tmp, idx)
+    }
+
+    #[test]
+    fn literal_modes_preserve_case_boundaries_and_content_scope() {
+        let (_tmp, idx) = fixture();
+        let mut options = search_options_for_test();
+        options.content_only = true;
+        for (mode, q, case, expected) in [
+            (MatchMode::WholeWord, "Blue", false, "ab"),
+            (MatchMode::WholeWord, "Blue", true, "a"),
+            (MatchMode::WholeWord, "CAFÉ", false, "ab"),
+            (MatchMode::Substring, "é", true, "a"),
+            (MatchMode::Substring, "blue", false, "abce"),
+            // The end of "moonblue moon" is a literal substring too.
+            (MatchMode::Substring, "Blue Moon", false, "ac"),
+            (MatchMode::Phrase, "Blue Moon", false, "ab"),
+            (MatchMode::Phrase, "Blue Moon", true, "a"),
+            (MatchMode::Wildcard, "Bl*Moon", true, "ae"),
+            (MatchMode::Wildcard, "ab?", false, "abc"),
+            (MatchMode::Regex, r"ab\d\b", false, "ab"),
+            (MatchMode::Substring, "artifactmarker", false, ""),
+        ] {
+            options.match_mode = mode;
+            options.query = q.into();
+            options.case_sensitive = case;
+            let results = search(&idx, &options).unwrap();
+            assert_eq!(results.total_hits, expected.len() as u64, "{q}");
+            let mut ids = results
+                .hits
+                .iter()
+                .map(|h| h.doc_id.as_str())
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(ids.join(""), expected, "{q}");
+            for h in results.hits {
+                assert!(h.content_match && h.snippet.contains("<b>"));
+                assert!(!h.snippet.contains("<tag>"));
+                assert_eq!(h.coverage, "extracted");
+            }
+        }
+        options.query = "Blue".into();
+        options.content_only = false;
+        options.search_content = false;
+        options.match_mode = MatchMode::WholeWord;
+        let r = search(&idx, &options).unwrap();
+        assert_eq!(r.total_hits, 1);
+        assert_eq!(r.hits[0].doc_id, "d");
+        assert!(!r.hits[0].content_match);
+    }
+
+    #[test]
+    fn standard_boolean_queries_preserve_artifact_and_text_distinction() {
+        let (_tmp, idx) = fixture();
+        let mut o = search_options_for_test();
+        for (q, count) in [
+            ("content:blue AND content:moon", 2),
+            ("content:blue OR content:moon", 5),
+            ("content:moon AND NOT content:blue", 3),
+            ("NOT content:blue", 3),
+            ("content:moon AND NOT (content:blue OR content:cafe)", 2),
+            ("artifactmarker", 5),
+            ("content:artifactmarker", 0),
+            ("filename:bluu", 2),
+        ] {
+            o.query = q.into();
+            assert_eq!(search(&idx, &o).unwrap().total_hits, count, "{q}");
+        }
+    }
+
+    #[test]
+    fn explicit_artifact_and_content_fields_respect_the_search_scope() {
+        let (_tmp, idx) = fixture();
+        let mut o = search_options_for_test();
+        o.query = "artifact:artifactmarker".into();
+        let r = search(&idx, &o).unwrap();
+        assert!(r.hits.iter().all(|h| h.artifact_match && !h.content_match));
+        o.search_content = false;
+        assert!(search(&idx, &o).is_err());
+        o.query = "content:blue".into();
+        assert!(search(&idx, &o).is_err());
+    }
+
+    #[test]
+    fn cached_stored_matches_are_bound_to_versions_and_the_search_expression() {
+        let (_tmp, idx) = fixture();
+        let mut o: SearchOptions = serde_json::from_value(serde_json::json!({
+            "query":"moon","matchMode":"wholeWord","contentOnly":true,"limit":1
+        }))
+        .unwrap();
+        let first = search(&idx, &o).unwrap();
+        assert_eq!(first.total_hits, 5);
+        o.limit = 4;
+        o.cursor = first.next_cursor;
+        let rest = search(&idx, &o).unwrap();
+        assert_eq!(first.snapshot, rest.snapshot);
+        assert_eq!(rest.total_hits, 5);
+        assert_eq!(rest.hits.len(), 4);
+        assert!(rest.next_cursor.is_none());
+        assert!(rest.hits.iter().all(|h| h.doc_id != first.hits[0].doc_id));
+        o.case_sensitive = true;
+        assert!(search(&idx, &o).is_err());
+        o.case_sensitive = false;
+        idx.delete_container("sample.E01").unwrap();
+        idx.commit().unwrap();
+        idx.reader.reload().unwrap();
+        assert!(search(&idx, &o).is_err());
+        o.cursor = None;
+        assert_eq!(search(&idx, &o).unwrap().total_hits, 0);
+    }
+
+    #[test]
+    fn long_terms_and_single_characters_bypass_the_standard_tokenizer() {
+        let (_tmp, idx) = fixture();
+        let text = format!("{}日", "x".repeat(80));
+        idx.add_document(
+            "long",
+            "sample.E01",
+            "e01",
+            "x.txt",
+            "x.txt",
+            "txt",
+            &text,
+            text.len() as u64,
+            0,
+            false,
+            "text",
+        )
+        .unwrap();
+        idx.commit().unwrap();
+        idx.reader.reload().unwrap();
+        let mut o = search_options_for_test();
+        o.content_only = true;
+        o.match_mode = MatchMode::Substring;
+        for q in [text, "日".to_string()] {
+            o.query = q;
+            assert_eq!(search(&idx, &o).unwrap().total_hits, 1);
+        }
+        o.query = "x".repeat(MAX_SEARCH_QUERY_CHARS + 1);
+        assert!(search(&idx, &o).is_err());
+        o.query = "(".into();
+        o.match_mode = MatchMode::Regex;
+        assert!(search(&idx, &o).is_err());
     }
 
     #[test]

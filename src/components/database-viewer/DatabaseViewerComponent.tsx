@@ -60,11 +60,19 @@ export function DatabaseViewer(props: DatabaseViewerProps) {
             {db.dbInfo()!.tables.length} tables
           </span>
           <span class="text-xs text-txt-muted">{formatBytes(db.dbInfo()!.fileSize)}</span>
-          <span class="text-xs text-txt-muted">v{db.dbInfo()!.sqliteVersion}</span>
+          <span class="text-xs text-txt-muted">Reader v{db.dbInfo()!.sqliteVersion}</span>
           <span class="text-xs text-txt-muted ml-auto">
             {db.dbInfo()!.pageCount.toLocaleString()} pages · {db.dbInfo()!.pageSize} B/page
           </span>
         </div>
+
+        <Show when={db.dbInfo()!.walStatus}>
+          <div class="px-3 py-1 text-xs text-txt-muted border-b border-border">
+            Live rows only · WAL {db.dbInfo()!.walStatus}
+            <Show when={db.dbInfo()!.inactiveJournal}> · Inactive rollback journal, no replay</Show>
+            {" · Deleted rows are excluded"}
+          </div>
+        </Show>
 
         {/* Split: Table List + Data */}
         <div class="flex flex-1 min-h-0">
@@ -154,6 +162,9 @@ export function DatabaseViewer(props: DatabaseViewerProps) {
           {/* Right: Schema + Data */}
           <div class="flex-1 flex flex-col min-w-0">
             <Show when={db.selectedTable()}>
+              <Show when={db.tableError()}>
+                <div role="alert" class="p-3 text-xs text-error">{db.tableError()}</div>
+              </Show>
               {/* Schema Section (collapsible) */}
               <Show when={db.schema()}>
                 <div class="border-b border-border">
@@ -242,12 +253,12 @@ export function DatabaseViewer(props: DatabaseViewerProps) {
                               {db.currentPage() * PAGE_SIZE + idx() + 1}
                             </td>
                             <For each={row}>
-                              {(cell) => (
+                              {(cell, column) => (
                                 <td
                                   class="px-2 py-1 text-txt-secondary font-mono truncate max-w-[300px]"
                                   title={cell}
                                 >
-                                  {cell === "NULL" ? (
+                                  {cell == null || db.tableRows()?.nullFlags?.[idx()]?.[column()] ? (
                                     <span class="text-txt-muted italic">NULL</span>
                                   ) : (
                                     cell

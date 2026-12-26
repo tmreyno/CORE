@@ -19,13 +19,13 @@ use super::normalization::{
     MAX_ARTIFACT_METADATA_ENTRIES, MAX_ARTIFACT_PREVIEW_CHARS,
 };
 use super::registry::{
-    cached_registry_identity_source_path, collect_windows_driver_service_metadata,
-    collect_windows_mounted_device_name, collect_windows_network_list_metadata,
-    collect_windows_profile_list_metadata, extract_windows_volume_guid_name,
-    is_useful_windows_network_value, is_windows_drive_letter, is_windows_driver_image_path,
-    is_windows_registry_identity_source, registry_sam_account_metadata_from_names,
-    registry_security_metadata_from_names, registry_value_text, registry_value_texts,
-    split_windows_registry_network_list, windows_driver_service_metadata_to_map,
+    collect_windows_driver_service_metadata, collect_windows_mounted_device_name,
+    collect_windows_network_list_metadata, collect_windows_profile_list_metadata,
+    extract_windows_volume_guid_name, is_useful_windows_network_value, is_windows_drive_letter,
+    is_windows_driver_image_path, is_windows_registry_identity_source,
+    registry_sam_account_metadata_from_names, registry_security_metadata_from_names,
+    registry_value_text, registry_value_texts, split_windows_registry_network_list,
+    stage_registry_identity_source, windows_driver_service_metadata_to_map,
     windows_driver_service_type_name, windows_mounted_devices_metadata_to_map,
     windows_network_category_name, windows_network_list_metadata_to_map,
     windows_profile_list_metadata_to_map, windows_profile_name_from_path,
@@ -36,10 +36,7 @@ use super::registry::{
     WINDOWS_SOFTWARE_OEM_INFORMATION_REGISTRY_VALUES, WINDOWS_SYSTEM_INFORMATION_REGISTRY_VALUES,
 };
 use super::source_cache::checked_sqlite_copy_offset_add;
-use super::sqlite::{
-    cached_sqlite_artifact_source_path, copy_sqlite_artifact_source, is_sqlite_artifact,
-    sqlite_artifact_metadata_from_source, sqlite_total_rows,
-};
+use super::sqlite::{is_sqlite_artifact, sqlite_artifact_metadata_from_source, sqlite_total_rows};
 use super::{
     extract_project_db_artifact_record, persistence, push_unique_limited,
     MAX_ARTIFACT_METADATA_VALUE_CHARS,
@@ -2738,6 +2735,9 @@ fn system_identity_source_classifier_matches_known_identity_files() {
         "/Windows/System32/config/SOFTWARE"
     ));
     assert!(is_system_identity_source("/Windows/System32/config/SAM"));
+    assert!(is_system_identity_source(
+        "/Windows/System32/config/SECURITY"
+    ));
     assert!(is_system_identity_source("/etc/machine-id"));
     assert!(is_system_identity_source("/var/lib/dbus/machine-id"));
     assert!(is_system_identity_source("/etc/machine-info"));
@@ -3597,7 +3597,14 @@ fn copy_sqlite_artifact_source_accepts_chunked_reads() {
     let source = TestByteSource::new(10, b"0123456789", 3);
     let mut output = Vec::new();
 
-    copy_sqlite_artifact_source(&source, source.len().unwrap(), &mut output).unwrap();
+    super::source_cache::copy_artifact_source(
+        &source,
+        source.len().unwrap(),
+        "test-source.sqlite",
+        &mut output,
+        "SQLite artifact",
+    )
+    .unwrap();
 
     assert_eq!(output, b"0123456789");
 }
@@ -3607,7 +3614,14 @@ fn copy_sqlite_artifact_source_rejects_short_reads() {
     let source = TestByteSource::new(8, b"abc", 8);
     let mut output = Vec::new();
 
-    let err = copy_sqlite_artifact_source(&source, source.len().unwrap(), &mut output).unwrap_err();
+    let err = super::source_cache::copy_artifact_source(
+        &source,
+        source.len().unwrap(),
+        "test-source.sqlite",
+        &mut output,
+        "SQLite artifact",
+    )
+    .unwrap_err();
 
     assert!(err.contains("Short read materializing SQLite artifact source"));
     assert!(err.contains("expected 8 bytes but read 3 bytes"));
@@ -3623,63 +3637,41 @@ fn checked_sqlite_copy_offset_add_rejects_overflow() {
 }
 
 #[test]
-fn sqlite_artifact_source_cache_reuses_vfs_copy() {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let source_ref = EvidenceSourceRef::VfsEntry {
-        container_path: format!("/cases/system-{nonce}.E01"),
-        entry_path: "/Users/alice/Library/Application Support/app/state.db".to_string(),
-        container_type: Some("e01".to_string()),
-    };
-    let source = TestByteSource::with_source_ref(source_ref.clone(), 10, b"0123456789", 3);
-
-    let first = cached_sqlite_artifact_source_path(
-        &source,
-        &source_ref,
-        source.len().unwrap(),
-        &source_ref.display_id(),
-    )
-    .unwrap();
-    let second = cached_sqlite_artifact_source_path(
-        &source,
-        &source_ref,
-        source.len().unwrap(),
-        &source_ref.display_id(),
-    )
-    .unwrap();
-
-    assert_eq!(first, second);
-    assert_eq!(std::fs::read(first).unwrap(), b"0123456789");
+fn sqlite_artifact_rechecks_same_size_replacement() {
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let conn = Connection::open(tmp.path()).unwrap();
+    conn.execute_batch("CREATE TABLE data(id); INSERT INTO data VALUES(1);")
+        .unwrap();
+    let source: HashSourceInput =
+        serde_json::from_value(serde_json::json!({"path":tmp.path()})).unwrap();
+    let before = sqlite_artifact_metadata_from_source(&source).unwrap();
+    let size = std::fs::metadata(tmp.path()).unwrap().len();
+    conn.execute_batch("INSERT INTO data VALUES(2);").unwrap();
+    assert_eq!(size, std::fs::metadata(tmp.path()).unwrap().len());
+    let after = sqlite_artifact_metadata_from_source(&source).unwrap();
+    assert_ne!(before["sqlite.sourceSha256"], after["sqlite.sourceSha256"]);
+    assert_eq!(after["sqlite.totalRows"], "2");
 }
 
 #[test]
-fn registry_identity_source_cache_reuses_vfs_copy() {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let source_ref = EvidenceSourceRef::VfsEntry {
-        container_path: format!("/cases/windows-{nonce}.ad1"),
+fn registry_identity_rechecks_same_size_vfs_source_and_removes_private_copies() {
+    let reference = EvidenceSourceRef::VfsEntry {
+        container_path: "/cases/windows.ad1".to_string(),
         entry_path: "/Windows/System32/config/SYSTEM".to_string(),
         container_type: Some("ad1".to_string()),
     };
-    let source = TestByteSource::with_source_ref(source_ref.clone(), 8, b"reg-hive", 2);
-    let source_id = source_ref.display_id();
-
-    let first =
-        cached_registry_identity_source_path(&source, source.len().unwrap(), &source_id).unwrap();
-    let second =
-        cached_registry_identity_source_path(&source, source.len().unwrap(), &source_id).unwrap();
-
-    assert_eq!(first, second);
-    assert_eq!(std::fs::read(&first).unwrap(), b"reg-hive");
-    assert!(first
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .ends_with(".system.hive"));
+    let id = reference.display_id();
+    let first = TestByteSource::with_source_ref(reference.clone(), 8, b"old-hive", 2);
+    let second = TestByteSource::with_source_ref(reference, 8, b"new-hive", 2);
+    let a = stage_registry_identity_source(&first, 8, &id).unwrap();
+    let b = stage_registry_identity_source(&second, 8, &id).unwrap();
+    assert_ne!(a.path(), b.path());
+    assert_eq!(std::fs::read(a.path()).unwrap(), b"old-hive");
+    assert_eq!(std::fs::read(b.path()).unwrap(), b"new-hive");
+    let path = a.path().to_path_buf();
+    drop(a);
+    assert!(!path.exists());
+    assert!(stage_registry_identity_source(&second, 7, &id).is_err());
 }
 
 #[test]

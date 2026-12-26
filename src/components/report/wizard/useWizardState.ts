@@ -31,6 +31,7 @@ import type {
 import type { ProjectDbReportEvidence } from "../../../report/api";
 import { REPORT_PRESETS, REPORT_TYPE_DEFAULTS, type ReportPreset, type ReportPresetConfig } from "../constants";
 import { getPreference } from "../../preferences";
+import { reportTimeline } from "./utils/reportTimeline";
 import { generateReportNumber } from "./utils/reportNumbering";
 import type { WizardStep, SectionVisibility, EvidenceGroup, ReportWizardProps, WizardStepConfig } from "./types";
 import { getStepsForReportType } from "./types";
@@ -313,22 +314,6 @@ export function useWizardState(props: ReportWizardProps): WizardState {
   } = useFindingsState();
 
   // ==========================================================================
-  // PROJECT TIMELINE (DERIVED)
-  // ==========================================================================
-
-  const projectTimeline = createMemo((): TimelineEvent[] => {
-    const activityLog = props.activityLog;
-    if (!activityLog || activityLog.length === 0) return [];
-    return activityLog.map(entry => ({
-      timestamp: entry.timestamp,
-      event_type: entry.category,
-      description: `[${entry.action}] ${entry.description}`,
-      source: entry.user || "system",
-      evidence_ref: undefined,
-      artifact_path: entry.file_path || undefined,
-    }));
-  });
-
   const [projectDbEvidence, setProjectDbEvidence] =
     createSignal<ProjectDbReportEvidence | null>(null);
 
@@ -354,6 +339,12 @@ export function useWizardState(props: ReportWizardProps): WizardState {
     conclusions: true,
     appendices: true,
   });
+
+  // ==========================================================================
+  // Derive both preview and export from the same evidence selection.
+  const projectTimeline = createMemo((): TimelineEvent[] =>
+    reportTimeline(props.activityLog ?? [], groupedEvidence(), selectedEvidence(), enabledSections().timeline)
+  );
 
   // ==========================================================================
   // PREVIEW STATE

@@ -108,7 +108,9 @@ export async function renderPdfPage(
 ): Promise<void> {
   // Calculate scale to fit container width
   const viewport = page.getViewport({ scale: 1 });
-  const fitScale = Math.max(0.5, (containerWidth - 80) / viewport.width);
+  // The measured scroller already excludes the optional thumbnail rail.
+  // Reserve the two 16px gutters and allow wide pages to fit narrow panes.
+  const fitScale = Math.max(1, containerWidth - 32) / viewport.width;
   const actualScale = scale * fitScale;
   
   const scaledViewport = page.getViewport({ scale: actualScale });

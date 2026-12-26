@@ -6,7 +6,7 @@
 
 import { Component, Show } from "solid-js";
 import { HiOutlineFolder, HiOutlineDocument, HiOutlineBookmark, HiOutlineDocumentText, HiOutlineClock } from "../icons";
-import { formatBytes } from "../../utils";
+import { formatBytes, getBasename } from "../../utils";
 
 import type { SearchResult } from "./types";
 
@@ -49,7 +49,7 @@ export const SearchResultItem: Component<SearchResultItemProps> = (props) => {
 
   return (
     <button
-      class={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
+      class={`flex-1 min-w-0 flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
         props.isSelected ? "bg-accent/20" : "hover:bg-bg-panel"
       }`}
       onClick={props.onSelect}
@@ -70,10 +70,12 @@ export const SearchResultItem: Component<SearchResultItemProps> = (props) => {
               )}
             </Show>
           </div>
-          <div
-            class="text-sm text-txt truncate [&>mark]:bg-accent/30 [&>mark]:text-accent [&>mark]:rounded-sm [&>mark]:px-0.5"
-            innerHTML={props.result.matchContext || props.result.name}
-          />
+          <div class="text-sm text-txt truncate [&>mark]:bg-accent/30 [&>mark]:text-accent [&>mark]:rounded-sm [&>mark]:px-0.5">
+            {/* FTS5 returns raw record text. Render only its match delimiters. */}
+            {(props.result.matchContext || props.result.name)
+              .split(/<mark>([\s\S]*?)<\/mark>/g)
+              .map((text, i) => i % 2 ? <mark>{text}</mark> : text)}
+          </div>
           <div class="text-xs text-txt-muted truncate mt-0.5">{props.result.path}</div>
         </Show>
 
@@ -84,14 +86,20 @@ export const SearchResultItem: Component<SearchResultItemProps> = (props) => {
             <span class="px-1 py-0.5 bg-accent/20 rounded text-2xs uppercase">
               {props.result.containerType || "container"}
             </span>
-            <span class="truncate" title={props.result.containerPath}>
-              {props.result.containerPath}
+            <span class="truncate max-w-[48%]" title={props.result.containerPath}>
+              {getBasename(props.result.containerPath ?? "")}
             </span>
             <span class="text-txt-muted">→</span>
-            <span class="truncate text-txt-secondary">{props.result.path}</span>
+            <span class="truncate text-txt-secondary" title={props.result.path}>{props.result.path}</span>
           </div>
+          <Show when={props.result.coverage && !props.result.isDir}>
+            <span class="text-2xs text-txt-muted">
+              Text coverage · {props.result.coverage?.replace(/_/g, " ")}
+              {props.result.matchType === "artifact" ? " · Artifact metadata match" : ""}
+            </span>
+          </Show>
           {/* Content match snippet */}
-          <Show when={props.result.matchType === "content" && props.result.matchContext}>
+          <Show when={(props.result.matchType === "content" || props.result.matchType === "artifact") && props.result.matchContext}>
             <div
               class="text-xs text-txt-secondary mt-1 line-clamp-2 [&>mark]:bg-accent/30 [&>mark]:text-accent [&>mark]:rounded-sm [&>mark]:px-0.5 [&>b]:bg-accent/30 [&>b]:text-accent [&>b]:font-normal [&>b]:rounded-sm [&>b]:px-0.5"
               innerHTML={props.result.matchContext}
@@ -112,7 +120,7 @@ export const SearchResultItem: Component<SearchResultItemProps> = (props) => {
         </Show>
       </div>
       <Show when={!isFts()}>
-        <span class="file-size">{formatBytes(props.result.size)}</span>
+        <span class="file-size shrink-0">{formatBytes(props.result.size)}</span>
       </Show>
     </button>
   );

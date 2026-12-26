@@ -28,15 +28,19 @@ export interface ColumnInfo {
 }
 
 export interface DatabaseInfo {
+  snapshotId?: string;
   path: string;
   fileSize: number;
   pageSize: number;
   pageCount: number;
   sqliteVersion: string;
+  walStatus?: string;
+  inactiveJournal?: boolean;
   tables: TableSummary[];
 }
 
 export interface TableSchema {
+  snapshotId?: string;
   name: string;
   columns: ColumnInfo[];
   rowCount: number;
@@ -45,9 +49,11 @@ export interface TableSchema {
 }
 
 export interface TableRows {
+  snapshotId?: string;
   tableName: string;
   columns: string[];
   rows: string[][];
+  nullFlags?: boolean[][];
   page: number;
   pageSize: number;
   totalCount: number;

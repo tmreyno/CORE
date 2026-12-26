@@ -27,16 +27,26 @@ pub(super) fn normalized_to_db_artifact(
     let extractor = normalize_artifact_extractor(Some(extractor));
     let source_ref_json = serde_json::to_string(&artifact.source_ref)
         .map_err(|e| format!("Failed to serialize artifact source ref: {e}"))?;
+    // A shortened identity is not a valid locator. Keep previews bounded,
+    // but reject provenance which cannot be represented losslessly.
+    if artifact.source_id != artifact.source_ref.display_id()
+        || [&artifact.id, &artifact.source_id]
+            .into_iter()
+            .chain(evidence_file_id.iter())
+            .any(|v| v.trim().is_empty() || v.chars().count() > MAX_ARTIFACT_FIELD_CHARS)
+        || source_ref_json.chars().count() > MAX_ARTIFACT_JSON_CHARS
+    {
+        return Err("Invalid or oversized artifact provenance".into());
+    }
     let metadata = bounded_artifact_metadata(&artifact.metadata);
     let metadata_json = serde_json::to_string(&metadata)
         .map_err(|e| format!("Failed to serialize artifact metadata: {e}"))?;
 
     let record = DbNormalizedArtifact {
-        id: truncate_chars_with_suffix(&artifact.id, MAX_ARTIFACT_FIELD_CHARS),
-        evidence_file_id: evidence_file_id
-            .map(|value| truncate_chars_with_suffix(&value, MAX_ARTIFACT_FIELD_CHARS)),
-        source_id: truncate_chars_with_suffix(&artifact.source_id, MAX_ARTIFACT_FIELD_CHARS),
-        source_ref_json: bounded_artifact_json_text(&source_ref_json, MAX_ARTIFACT_JSON_CHARS),
+        id: artifact.id.clone(),
+        evidence_file_id,
+        source_id: artifact.source_id.clone(),
+        source_ref_json,
         name: truncate_chars_with_suffix(&artifact.name, MAX_ARTIFACT_FIELD_CHARS),
         extension: artifact
             .extension
@@ -91,8 +101,9 @@ pub(super) fn bounded_artifact_record_for_response(
         .evidence_file_id
         .map(|value| truncate_chars_with_suffix(&value, MAX_ARTIFACT_FIELD_CHARS));
     artifact.source_id = truncate_chars_with_suffix(&artifact.source_id, MAX_ARTIFACT_FIELD_CHARS);
-    artifact.source_ref_json =
-        bounded_artifact_json_text(&artifact.source_ref_json, MAX_ARTIFACT_JSON_CHARS);
+    if artifact.source_ref_json.chars().count() > MAX_ARTIFACT_JSON_CHARS {
+        artifact.source_ref_json = r#"{"truncated":true}"#.into();
+    }
     artifact.name = truncate_chars_with_suffix(&artifact.name, MAX_ARTIFACT_FIELD_CHARS);
     artifact.extension = artifact
         .extension

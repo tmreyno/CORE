@@ -137,6 +137,17 @@ describe("useEntryNavigation", () => {
   // handleSelectEntry
   // ---------------------------------------------------------------------------
   describe("handleSelectEntry", () => {
+    it("logs the container and item address so a timeline link can identify the selected entry", () => {
+      const logActivity = vi.fn();
+      const nav = testWithRoot(() => useEntryNavigation({ ...deps, logActivity }));
+      const entry = makeEntry({ itemAddr: 542 });
+      nav.handleSelectEntry(entry);
+      expect(logActivity).toHaveBeenCalledWith("file", "view", expect.any(String), `${entry.containerPath}::${entry.entryPath}`, {
+        containerPath: entry.containerPath,
+        itemAddr: 542,
+      });
+    });
+
     it("sets selected container entry via legacy setter", () => {
       const nav = testWithRoot(() => useEntryNavigation(deps));
       const entry = makeEntry();

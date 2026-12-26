@@ -3,8 +3,12 @@
 // Database Viewer - SQLite database inspection for forensic analysis
 // =============================================================================
 
-use rusqlite::{types::Value as SqlValue, Connection, OpenFlags};
+mod snapshot;
+use rusqlite::types::Value as SqlValue;
+#[cfg(test)]
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+pub(crate) use snapshot::DatabaseSnapshot;
 use std::path::Path;
 
 use super::error::{DocumentError, DocumentResult};
@@ -32,6 +36,7 @@ pub(crate) fn ensure_database_preview_size_allowed(path: &Path) -> DocumentResul
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseInfo {
+    pub snapshot_id: String,
     pub path: String,
     pub file_size: u64,
     pub page_count: i64,
@@ -40,6 +45,8 @@ pub struct DatabaseInfo {
     pub views: Vec<String>,
     pub journal_mode: String,
     pub sqlite_version: String,
+    pub wal_status: String,
+    pub inactive_journal: bool,
 }
 
 /// Summary of a table (name + row count)
@@ -68,6 +75,7 @@ pub struct ColumnInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableSchema {
+    pub snapshot_id: String,
     pub name: String,
     pub columns: Vec<ColumnInfo>,
     pub row_count: i64,
@@ -79,9 +87,11 @@ pub struct TableSchema {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableRows {
+    pub snapshot_id: String,
     pub table_name: String,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    pub null_flags: Vec<Vec<bool>>,
     pub total_count: i64,
     pub page: usize,
     pub page_size: usize,
@@ -92,31 +102,8 @@ pub struct TableRows {
 // Helper Functions
 // =============================================================================
 
-/// Open a SQLite database in read-only immutable mode (forensic safe)
-///
-/// Uses `immutable=1` URI parameter to prevent SQLite from looking for
-/// WAL/journal files which may not exist on extracted forensic evidence.
-fn open_readonly(path: impl AsRef<Path>) -> DocumentResult<Connection> {
-    let path = path.as_ref();
-    ensure_database_preview_size_allowed(path)?;
-
-    // Try immutable mode first (skips WAL/journal, ideal for forensic files)
-    let uri = format!("file:{}?immutable=1", path.to_string_lossy());
-    if let Ok(conn) = Connection::open_with_flags(
-        &uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | OpenFlags::SQLITE_OPEN_URI,
-    ) {
-        return Ok(conn);
-    }
-
-    // Fall back to standard read-only (for databases with accessible journals)
-    Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| DocumentError::Parse(format!("Failed to open database: {}", e)))
+fn sqlite_error(e: rusqlite::Error) -> DocumentError {
+    DocumentError::Parse(format!("SQLite query failed: {e}"))
 }
 
 /// Format a SQLite value to a display string
@@ -179,20 +166,13 @@ fn database_has_more(offset: usize, page_size: usize, total_count: i64) -> bool 
         .is_some_and(|next_offset| next_offset < total_count)
 }
 
-/// Sanitize a table name for use in SQL queries (prevent injection)
+/// SQLite identifiers can contain punctuation. Double embedded quotes so
+/// an identifier stays a single token even when it came from the evidence.
 fn sanitize_table_name(name: &str) -> DocumentResult<String> {
-    // Only allow alphanumeric, underscores, and dots
-    if name
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == '-')
-    {
-        Ok(format!("\"{}\"", name))
-    } else {
-        Err(DocumentError::Parse(format!(
-            "Invalid table name: {}",
-            name
-        )))
+    if name.contains('\0') {
+        return Err(DocumentError::Parse("Invalid table name".into()));
     }
+    Ok(format!(r#""{}""#, name.replace('"', r#""""#)))
 }
 
 // =============================================================================
@@ -201,29 +181,36 @@ fn sanitize_table_name(name: &str) -> DocumentResult<String> {
 
 /// Get overview information about a SQLite database
 pub fn get_database_info(path: impl AsRef<Path>) -> DocumentResult<DatabaseInfo> {
-    let path = path.as_ref();
-    let conn = open_readonly(path)?;
+    database_info(&DatabaseSnapshot::local(path.as_ref())?)
+}
 
-    // Get file size
-    let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+pub(crate) fn database_info(snapshot: &DatabaseSnapshot) -> DocumentResult<DatabaseInfo> {
+    let conn = &snapshot.conn;
+    let file_size = snapshot.size;
+    let status: String = conn
+        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+        .map_err(sqlite_error)?;
+    if status != "ok" {
+        return Err(DocumentError::Corrupted("SQLite quick_check failed".into()));
+    }
 
     // Get page count and size
     let page_count: i64 = conn
         .query_row("PRAGMA page_count", [], |r| r.get(0))
-        .unwrap_or(0);
+        .map_err(sqlite_error)?;
     let page_size: i64 = conn
         .query_row("PRAGMA page_size", [], |r| r.get(0))
-        .unwrap_or(4096);
+        .map_err(sqlite_error)?;
 
     // Get journal mode
     let journal_mode: String = conn
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
-        .unwrap_or_else(|_| "unknown".to_string());
+        .map_err(sqlite_error)?;
 
     // Get SQLite version
     let sqlite_version: String = conn
         .query_row("SELECT sqlite_version()", [], |r| r.get(0))
-        .unwrap_or_else(|_| "unknown".to_string());
+        .map_err(sqlite_error)?;
 
     // Get list of tables
     let mut stmt = conn
@@ -249,17 +236,15 @@ pub fn get_database_info(path: impl AsRef<Path>) -> DocumentResult<DatabaseInfo>
             .query_row(&format!("SELECT COUNT(*) FROM {}", safe_name), [], |r| {
                 r.get(0)
             })
-            .unwrap_or(0);
+            .map_err(sqlite_error)?;
 
-        // Get column count via PRAGMA
-        let column_count = conn
-            .prepare(&format!("PRAGMA table_info({})", safe_name))
-            .map(|mut s| {
-                s.query_map([], |_| Ok(()))
-                    .map(|rows| rows.count())
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
+        let column_count: usize = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_xinfo(?1) WHERE hidden != 1",
+                [name],
+                |r| r.get(0),
+            )
+            .map_err(sqlite_error)?;
 
         tables.push(TableSummary {
             is_system: name.starts_with("sqlite_"),
@@ -285,7 +270,10 @@ pub fn get_database_info(path: impl AsRef<Path>) -> DocumentResult<DatabaseInfo>
     }
 
     Ok(DatabaseInfo {
-        path: path.to_string_lossy().to_string(),
+        snapshot_id: snapshot.snapshot_id(),
+        path: snapshot.source_id.clone(),
+        wal_status: snapshot.wal_status.clone(),
+        inactive_journal: snapshot.journal_sha256.is_some(),
         file_size,
         page_count,
         page_size,
@@ -301,24 +289,30 @@ pub fn get_table_schema(
     db_path: impl AsRef<Path>,
     table_name: &str,
 ) -> DocumentResult<TableSchema> {
-    let db_path = db_path.as_ref();
-    let conn = open_readonly(db_path)?;
+    table_schema(&DatabaseSnapshot::local(db_path.as_ref())?, table_name)
+}
+
+pub(crate) fn table_schema(
+    snapshot: &DatabaseSnapshot,
+    table_name: &str,
+) -> DocumentResult<TableSchema> {
+    let conn = &snapshot.conn;
     let safe_name = sanitize_table_name(table_name)?;
 
-    // Get columns via PRAGMA table_info
+    // Include generated columns, as SELECT * does.
     let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({})", safe_name))
+        .prepare("SELECT * FROM pragma_table_xinfo(?1) WHERE hidden != 1 ORDER BY cid")
         .map_err(|e| DocumentError::Parse(format!("Failed to get table info: {}", e)))?;
 
     let column_iter = stmt
-        .query_map([], |row| {
+        .query_map([table_name], |row| {
             Ok(ColumnInfo {
                 index: row.get::<_, i32>(0)? as usize,
                 name: row.get(1)?,
-                data_type: row.get::<_, String>(2).unwrap_or_else(|_| "".to_string()),
-                nullable: row.get::<_, i32>(3).unwrap_or(1) == 0, // notnull=0 means nullable
-                default_value: row.get::<_, Option<String>>(4).unwrap_or(None),
-                is_primary_key: row.get::<_, i32>(5).unwrap_or(0) != 0,
+                data_type: row.get::<_, String>(2)?,
+                nullable: row.get::<_, i32>(3)? == 0, // notnull=0 means nullable
+                default_value: row.get::<_, Option<String>>(4)?,
+                is_primary_key: row.get::<_, i32>(5)? != 0,
             })
         })
         .map_err(|e| DocumentError::Parse(format!("Failed to read column info: {}", e)))?;
@@ -335,16 +329,16 @@ pub fn get_table_schema(
         .query_row(&format!("SELECT COUNT(*) FROM {}", safe_name), [], |r| {
             r.get(0)
         })
-        .unwrap_or(0);
+        .map_err(sqlite_error)?;
 
     // Get CREATE TABLE statement
     let create_sql: Option<String> = conn
         .query_row(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+            "SELECT sql FROM sqlite_master WHERE type IN ('table','view') AND name=?1 COLLATE NOCASE",
             [table_name],
             |r| r.get(0),
         )
-        .ok();
+        .map_err(sqlite_error)?;
 
     // Get indexes
     let mut idx_stmt = conn
@@ -363,6 +357,7 @@ pub fn get_table_schema(
     }
 
     Ok(TableSchema {
+        snapshot_id: snapshot.snapshot_id(),
         name: table_name.to_string(),
         columns,
         row_count,
@@ -378,8 +373,21 @@ pub fn query_table_rows(
     page: usize,
     page_size: usize,
 ) -> DocumentResult<TableRows> {
-    let db_path = db_path.as_ref();
-    let conn = open_readonly(db_path)?;
+    table_rows(
+        &DatabaseSnapshot::local(db_path.as_ref())?,
+        table_name,
+        page,
+        page_size,
+    )
+}
+
+pub(crate) fn table_rows(
+    snapshot: &DatabaseSnapshot,
+    table_name: &str,
+    page: usize,
+    page_size: usize,
+) -> DocumentResult<TableRows> {
+    let conn = &snapshot.conn;
     let safe_name = sanitize_table_name(table_name)?;
 
     // Clamp page_size
@@ -391,7 +399,7 @@ pub fn query_table_rows(
         .query_row(&format!("SELECT COUNT(*) FROM {}", safe_name), [], |r| {
             r.get(0)
         })
-        .unwrap_or(0);
+        .map_err(sqlite_error)?;
 
     // Get column names
     let stmt = conn
@@ -409,28 +417,34 @@ pub fn query_table_rows(
 
     let col_count = columns.len();
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut null_flags = Vec::new();
 
     let row_iter = stmt
         .query_map(rusqlite::params![page_size as i64, offset as i64], |row| {
             let mut row_data = Vec::with_capacity(col_count);
+            let mut nulls = Vec::with_capacity(col_count);
             for i in 0..col_count {
                 let val: SqlValue = row.get(i)?;
+                nulls.push(matches!(val, SqlValue::Null));
                 row_data.push(format_sql_value(&val));
             }
-            Ok(row_data)
+            Ok((row_data, nulls))
         })
         .map_err(|e| DocumentError::Parse(format!("Failed to query rows: {}", e)))?;
 
     for row_data in row_iter {
-        rows.push(
-            row_data.map_err(|e| DocumentError::Parse(format!("Failed to read row: {}", e)))?,
-        );
+        let (values, flags) =
+            row_data.map_err(|e| DocumentError::Parse(format!("Failed to read row: {}", e)))?;
+        rows.push(values);
+        null_flags.push(flags);
     }
 
     Ok(TableRows {
+        snapshot_id: snapshot.snapshot_id(),
         table_name: table_name.to_string(),
         columns,
         rows,
+        null_flags,
         total_count,
         page,
         page_size,
@@ -623,10 +637,12 @@ mod tests {
     }
 
     #[test]
-    fn test_sanitize_table_name_invalid() {
-        assert!(sanitize_table_name("users; DROP TABLE").is_err());
-        assert!(sanitize_table_name("table'name").is_err());
-        assert!(sanitize_table_name("table\"name").is_err());
+    fn quotes_identifiers_without_interpreting_punctuation() {
+        assert_eq!(sanitize_table_name("a\"b").unwrap(), r#""a""b""#);
+        assert!(sanitize_table_name("bad\0name").is_err());
+        let (_tmp, path) = create_test_db();
+        assert!(query_table_rows(&path, "users; DROP TABLE", 0, 10).is_err());
+        assert!(get_table_schema(&path, "users").is_ok());
     }
 
     #[test]
@@ -639,22 +655,13 @@ mod tests {
     fn test_get_table_schema_nonexistent_table() {
         let (_tmp, path) = create_test_db();
         let result = get_table_schema(&path, "nonexistent_table");
-        // Should succeed but with empty columns (PRAGMA table_info returns nothing)
-        assert!(result.is_ok());
-        let schema = result.unwrap();
-        assert_eq!(schema.columns.len(), 0);
+        assert!(result.is_err());
     }
 
     #[test]
-    fn test_empty_database() {
+    fn missing_header_cannot_claim_an_empty_database() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
-        let conn = Connection::open(tmp.path()).unwrap();
-        conn.execute_batch("SELECT 1").unwrap(); // Initialize DB
-        drop(conn);
-
-        let info = get_database_info(tmp.path()).unwrap();
-        assert_eq!(info.tables.len(), 0);
-        assert_eq!(info.views.len(), 0);
+        assert!(get_database_info(tmp.path()).is_err());
     }
 
     #[test]
@@ -689,6 +696,7 @@ mod tests {
         assert_eq!(rows.rows.len(), 2);
         assert_eq!(rows.rows[0][1], "(NULL)");
         assert_eq!(rows.rows[1][0], "(NULL)");
+        assert_eq!(rows.null_flags, vec![vec![false, true], vec![true, false]]);
     }
 
     #[test]

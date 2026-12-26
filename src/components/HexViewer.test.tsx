@@ -28,14 +28,9 @@ vi.mock("./preferences", () => ({
   getPreference: vi.fn(() => 50), // 50MB max preview
 }));
 
-// Mock sub-components used by HexViewer
-vi.mock("./hex/HexToolbar", () => ({
-  HexToolbar: () => <div data-testid="hex-toolbar">HexToolbar</div>,
-}));
-
 vi.mock("./hex/HexLine", () => ({
   HexLine: (props: any) => (
-    <div data-testid="hex-line" data-offset={props.offset}>
+    <div data-testid="hex-line" data-offset={props.line.offset}>
       HexLine
     </div>
   ),
@@ -128,6 +123,38 @@ describe("HexViewer", () => {
   });
 
   describe("Disk file rendering", () => {
+    it.each([false, true])("uses the header, not the .bin suffix, to identify embedded disks (boot signature %s)", async (boot) => {
+      const entry = { ...mockContainerEntry, name: "exact-64k.bin", entryPath: "docs/exact-64k.bin" };
+      mockReadBytesFromSource.mockResolvedValue({ bytes: createMockBytes(512), totalSize: 512 });
+      mockInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "viewer_detect_type_source") return {
+          description: "Raw Disk Image", extension: "bin", is_forensic_format: true,
+        };
+        if (cmd === "viewer_parse_header_source") return {
+          format: "Raw Disk Image", fields: [], regions: boot
+            ? [{ name: "Boot Signature", start: 510, end: 512, color_class: "region-signature" }]
+            : [],
+        };
+        return undefined;
+      });
+      const { container, dispose } = renderComponent(() => <HexViewer entry={entry} />);
+      try {
+        await vi.waitFor(() => expect(container.textContent).toContain(boot ? "Raw Disk Image" : "Binary Data"));
+        if (!boot) expect(container.textContent).not.toContain("Raw Disk Image");
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Go to offset"]')!;
+        expect(input.placeholder).toContain("0x");
+        input.value = "0x14D";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        expect(container.textContent).toContain("Selection 0x14D");
+        const header = container.querySelector(".sticky")!;
+        expect(header.classList.contains("top-0")).toBe(true);
+        expect(header.parentElement!.classList.contains("p-2")).toBe(false);
+      } finally {
+        dispose();
+      }
+    });
+
     it("loads bytes from disk file", async () => {
       const mockBytes = createMockBytes(256);
       mockReadBytesFromSource.mockResolvedValueOnce({
@@ -186,6 +213,29 @@ describe("HexViewer", () => {
   });
 
   describe("Large source navigation", () => {
+    it("keeps a later buffered jump when an older distant read finishes", async () => {
+      let jump!: (offset: number) => void;
+      let resolveRead!: (data: { bytes: number[]; totalSize: number }) => void;
+      const data = { bytes: createMockBytes(64), totalSize: 1024 * 1024 };
+      mockReadBytesFromSource
+        .mockResolvedValueOnce(data)
+        .mockReturnValueOnce(new Promise(resolve => { resolveRead = resolve; }));
+      const { container, dispose } = renderComponent(() => (
+        <HexViewer file={mockDiskFile} onNavigatorReady={fn => { jump = fn; }} />
+      ));
+      try {
+        await tick();
+        const pending = jump(0x20000);
+        await jump(16);
+        resolveRead(data);
+        await pending;
+        expect(container.querySelector<HTMLElement>('[data-testid="hex-line"]')?.dataset.offset).toBe("0");
+        expect(container.textContent).toContain("Selection 0x10");
+      } finally {
+        dispose();
+      }
+    });
+
     it("loads a bounded window when navigating beyond the backend chunk limit", async () => {
       let navigateTo: ((offset: number, size?: number) => void) | undefined;
       mockReadBytesFromSource
@@ -552,6 +602,40 @@ describe("HexViewer", () => {
 });
 
 import { ViewerMemory,ViewerContext } from "./investigation/viewerMemory";
+it("reopens a distant Hex jump even when the new window never scrolled", async () => {
+  const memory = new ViewerMemory(vi.fn());
+  mockGetSourceKey.mockReturnValue("distant");
+  mockReadBytesFromSource.mockReset().mockImplementation(async (_file, _entry, _offset, size) =>
+    ({ bytes: createMockBytes(size), totalSize: mockContainerEntry.size }),
+  );
+  let jump!: (offset: number) => void;
+  const open = (state: ViewerMemory) => renderComponent(() => (
+    <ViewerContext.Provider value={state}>
+      <HexViewer entry={mockContainerEntry} onNavigatorReady={fn => { jump = fn; }} />
+    </ViewerContext.Provider>
+  ));
+  const first = open(memory);
+  const firstLine = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('[data-testid="hex-line"]')?.dataset.offset;
+  try {
+    await vi.waitFor(() => expect(firstLine(first.container)).toBe("0"));
+    await jump(0x2000d);
+    expect(firstLine(first.container)).toBe(String(0x20000));
+    expect(memory.get("hex:distant")).toEqual({ offset: 0x2000d, size: 4, firstByte: 0x20000 });
+  } finally {
+    first.dispose();
+  }
+  const restored = new ViewerMemory(vi.fn());
+  restored.restore(JSON.parse(JSON.stringify(memory.snapshot())));
+  const second = open(restored);
+  try {
+    await vi.waitFor(() => expect(firstLine(second.container)).toBe(String(0x20000)));
+    expect(second.container.textContent).toContain("0x2000D");
+    expect(second.container.textContent).toContain("0x20010");
+  } finally {
+    second.dispose();
+  }
+});
 it("restores an exact byte range and limits rendered lines for a large window",async()=>{
  const memory=new ViewerMemory(vi.fn());
  mockGetSourceKey.mockReturnValue("large");

@@ -45,6 +45,15 @@ pub(super) async fn enrich_system_identity_artifact_metadata(
         return Ok(());
     }
 
+    // Header strings can be stale, deleted or unrelated to the active
+    // control set. Only a structured hive parse can establish identity.
+    let hive = is_windows_registry_identity_source(&source_id);
+    if hive {
+        artifact
+            .metadata
+            .retain(|key, _| !key.starts_with("system."));
+        artifact.confidence = "low".to_string();
+    }
     let source = source.clone();
     let metadata_result =
         tauri::async_runtime::spawn_blocking(move || system_identity_metadata_from_source(&source))
@@ -57,6 +66,11 @@ pub(super) async fn enrich_system_identity_artifact_metadata(
             artifact.category = "systeminfo".to_string();
             artifact.type_description = "System Identification Artifact".to_string();
             artifact.confidence = "high".to_string();
+        }
+        Ok(_) if hive => {
+            artifact
+                .metadata
+                .insert("system.identityStatus".into(), "noVerifiedValues".into());
         }
         Ok(_) => {}
         Err(error) => {
@@ -108,12 +122,7 @@ pub(super) fn is_system_identity_source(source_id: &str) -> bool {
         || source_id.ends_with("/library/receipts/installhistory.plist")
         || source_id.ends_with("/var/db/diskmanagement.plist")
         || is_macos_hardware_identity_source(&source_id)
-        || source_id.ends_with("/windows/system32/config/system")
-        || source_id.ends_with("/windows/system32/config/software")
-        || source_id.ends_with("/windows/system32/config/sam")
-        || source_id.ends_with("/config/system")
-        || source_id.ends_with("/config/software")
-        || source_id.ends_with("/config/sam")
+        || is_windows_registry_identity_source(&source_id)
     {
         return true;
     }

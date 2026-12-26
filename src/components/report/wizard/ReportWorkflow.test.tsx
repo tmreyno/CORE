@@ -113,6 +113,44 @@ it("carries a plain bookmark through the examination wizard and records a reusab
   }
 });
 
+it("explains the omitted project appendices when only one of three sources is selected", async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  vi.stubGlobal("__APP_VERSION__", "test");
+  mockInvoke.mockImplementation(async (cmd: string) => cmd === "preview_report" ? "<p>Test preview</p>" : []);
+  const files = ["lean.ad1", "other.ad1", "pc.E01"].map(filename => ({
+    filename, path: "/case/" + filename, size: 1024,
+    container_type: filename.endsWith(".ad1") ? "AD1" : "E01",
+  }));
+  const dispose = render(() => (
+    <ReportWizard
+      onClose={vi.fn()} files={files}
+      fileInfoMap={new Map()} fileHashMap={new Map()}
+      caseNumber="LAB-1" projectExaminer="Test Examiner"
+      initialReportType="forensic_examination"
+    />
+  ), host);
+  const button = (name: string) => Array.from(host.querySelectorAll("button"))
+    .find(b => b.textContent?.trim().startsWith(name))!;
+  try {
+    await Promise.resolve();
+    button("Next").click();
+    button("Next").click();
+    button("Deselect All").click();
+    Array.from(host.querySelectorAll("span")).find(s => s.textContent === "lean.ad1")!.click();
+    expect(host.textContent).toContain("1 of 3 selected");
+    button("Next").click();
+    expect(button("Appendices").disabled).toBe(true);
+    expect(button("Appendices").getAttribute("aria-pressed")).toBe("false");
+    button("Next").click();
+    expect(host.textContent).toContain("Project-wide appendices are omitted");
+  } finally {
+    dispose();
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps focus and edits the right finding across 500 entries", async () => {
   vi.stubGlobal("__APP_VERSION__", "test");
   const host = document.createElement("div");

@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { OfficeViewer } from "./OfficeViewer";
+import { documentKey, ViewerContext, ViewerMemory } from "./investigation/viewerMemory";
 import { mockInvoke } from "../__tests__/setup";
 
 vi.mock("../utils/platform", () => ({
@@ -77,6 +78,60 @@ describe("OfficeViewer", () => {
   });
 
   describe("DOCX rendering", () => {
+    it("keeps a reader's scroll before the first animation frame", async () => {
+      const path = "/case/Training.docx";
+      const memory = new ViewerMemory(vi.fn());
+      memory.restore([[documentKey(path), { top: 220 }]]);
+      mockInvoke.mockResolvedValueOnce(mockDocxData);
+      let restore!: FrameRequestCallback;
+      const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+        restore = callback;
+        return 0;
+      });
+      const { container, dispose } = renderComponent(() => (
+        <ViewerContext.Provider value={memory}>
+          <OfficeViewer path={path} />
+        </ViewerContext.Provider>
+      ));
+      try {
+        await vi.waitFor(() => expect(restore).toBeDefined());
+        const viewport = container.querySelector<HTMLElement>('[aria-label="Office document content"]')!;
+        expect(viewport.tabIndex).toBe(0);
+        viewport.scrollTop = 540;
+        viewport.dispatchEvent(new Event("scroll"));
+        restore(0);
+        expect(viewport.scrollTop).toBe(540);
+        expect(memory.get(documentKey(path))?.top).toBe(540);
+      } finally {
+        dispose();
+        frame.mockRestore();
+      }
+    });
+
+    it.each([
+      { path: "/case/Training.docx", entryPath: "/case/Training.docx", containerType: "disk", size: 2048 },
+      { containerPath: "/evidence/case.ad1", entryPath: "docs/Training.docx", containerType: "ad1", size: 2048 },
+    ])("restores and saves scroll on a dynamically mounted DOCX viewport ($containerType)", async (source) => {
+      const path = "/case/Training.docx";
+      const key = documentKey(path, source);
+      const memory = new ViewerMemory(vi.fn());
+      memory.restore([[key, { top: 220, left: 4 }]]);
+      mockInvoke.mockResolvedValueOnce(mockDocxData);
+      const { container, dispose } = renderComponent(() => (
+        <ViewerContext.Provider value={memory}>
+          <OfficeViewer path={path} source={source} />
+        </ViewerContext.Provider>
+      ));
+      try {
+        const viewport = () => container.querySelector<HTMLElement>(".overflow-y-auto")!;
+        await vi.waitFor(() => expect(viewport()?.scrollTop).toBe(220));
+        viewport().scrollTop = 780;
+        viewport().dispatchEvent(new Event("scroll"));
+        expect(memory.get(key)?.top).toBe(780);
+      } finally {
+        dispose();
+      }
+    });
     it("calls office_read_document with correct path", async () => {
       mockInvoke.mockResolvedValueOnce(mockDocxData);
 

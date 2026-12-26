@@ -20,11 +20,11 @@ export function RegistrySection(props: { data: RegistryMetadataSection }) {
           mono
         />
         <MetadataRow
-          label="Total Keys"
+          label={props.data.capped ? "Keys (capped)" : "Total Keys"}
           value={String(props.data.totalKeys)}
         />
         <MetadataRow
-          label="Total Values"
+          label={props.data.capped ? "Values (capped)" : "Total Values"}
           value={String(props.data.totalValues)}
         />
         <Show when={props.data.lastModified}>

@@ -2,7 +2,29 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { SearchPanel } from "./SearchPanelComponent";
+import { SearchResultItem } from "./SearchResultItem";
 import type { SearchPanelProps } from "./types";
+
+it("keeps bookmark text literal while displaying full-text search highlights", () => {
+  const host = document.createElement("div");
+  const dispose = render(() => (
+    <SearchResultItem
+      result={{
+        id: "fts:bookmarks:1", path: "Letters.ad1::Arrival.txt", name: "Arrival.txt",
+        matchType: "bookmarks", size: 0, isDir: false, score: 1,
+        matchContext: "Arrival.txt · <em>Gate</em> · Search “<mark>Z942</mark>”",
+      }}
+      isSelected={false} onSelect={vi.fn()} onMouseEnter={vi.fn()}
+    />
+  ), host);
+  try {
+    expect(host.textContent).toContain("Arrival.txt · <em>Gate</em> · Search “Z942”");
+    expect(host.querySelector("mark")?.textContent).toBe("Z942");
+    expect(host.querySelector("em")).toBeNull();
+  } finally {
+    dispose();
+  }
+});
 
 it("distinguishes a failed search, a partial index and a completed search after restoration", async () => {
   const host = document.createElement("div");
@@ -11,7 +33,8 @@ it("distinguishes a failed search, a partial index and a completed search after 
   const [indexing, setIndexing] = createSignal(false);
   const index = {
     opening: () => false, indexReady: () => true, indexing, indexProgress: () => null,
-    paused: () => false, stopping: () => false, changing: () => false, controlError: () => "", control: vi.fn(), retry: vi.fn(),
+    paused: () => false, stopping: () => false, changing: () => false, controlError: () => "", control: vi.fn(),
+    retry: vi.fn(() => setIndexing(true)),
     indexError: warning, stats: () => ({ contentIndexedDocs: 24 }),
     rebuildIndex: vi.fn(() => setIndexing(true)),
   } as unknown as SearchPanelProps["searchIndex"];
@@ -25,7 +48,9 @@ it("distinguishes a failed search, a partial index and a completed search after 
     button("Retry search").click();
     await vi.waitFor(() => expect(host.textContent).toContain("Search coverage was limited"));
     expect(host.textContent).toContain("Wishes 5.png");
-    button("Rebuild content index").click();
+    expect(host.textContent).not.toContain("Rebuild content index");
+    button("Retry indexing").click();
+    expect(index!.retry).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("Updating search index");
     button("Pause indexing").click();
     expect(index!.control).toHaveBeenCalledWith("pause");
@@ -35,6 +60,9 @@ it("distinguishes a failed search, a partial index and a completed search after 
     setIndexing(false);
     await vi.waitFor(() => expect(host.textContent).toContain("No results found"));
     expect(host.textContent).not.toContain("Wishes 5.png");
+    expect(host.textContent).not.toContain("Retry indexing");
+    button("Rebuild content index").click();
+    expect(index!.rebuildIndex).toHaveBeenCalledWith(true);
   } finally {
     dispose();
     host.remove();

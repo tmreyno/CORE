@@ -14,6 +14,9 @@
 //! The index is stored alongside the project `.ffxdb` file as a directory
 //! named `<project>.ffxdb-index/`.
 
+pub mod coverage;
+pub mod export;
+mod extract;
 pub mod indexer;
 pub(crate) mod inventory;
 pub mod query;
@@ -27,7 +30,10 @@ use std::time::Duration;
 
 use tantivy::directory::MmapDirectory;
 use tantivy::schema::*;
-use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
+use tantivy::{
+    doc, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, SegmentReader, TantivyDocument,
+    Term, TERMINATED,
+};
 use tracing::info;
 
 // =============================================================================
@@ -82,6 +88,8 @@ pub struct SearchFields {
     pub filename: Field,
     pub extension: Field,
     pub content: Field,
+    pub coverage: Field,
+    pub artifact: Field,
     pub size: Field,
     pub modified: Field,
     pub is_dir: Field,
@@ -143,6 +151,8 @@ fn build_schema() -> (Schema, SearchFields) {
     // file_category: "document", "email", "code", "image", "database", "binary", "other"
     let file_category = builder.add_text_field("file_category", STRING | STORED);
 
+    let coverage = builder.add_text_field("coverage", STRING | STORED);
+    let artifact = builder.add_text_field("artifact", TEXT | STORED);
     let schema = builder.build();
     let fields = SearchFields {
         doc_id,
@@ -152,6 +162,8 @@ fn build_schema() -> (Schema, SearchFields) {
         filename,
         extension,
         content,
+        coverage,
+        artifact,
         size,
         modified,
         is_dir,
@@ -174,6 +186,8 @@ pub struct SearchIndex {
     job: Mutex<std::sync::Weak<indexer::IndexingState>>,
     writer: Mutex<Option<IndexWriter>>,
     reader: IndexReader,
+    literal_matches: Mutex<Option<Arc<query::LiteralMatches>>>,
+    legacy_content_requested: Option<bool>,
     index_path: PathBuf,
 }
 
@@ -227,6 +241,20 @@ impl SearchIndex {
                 .map_err(|e| format!("Failed to create search index: {}", e))?
         };
 
+        // Preserve the old disposable index. Its combined metadata/content field
+        // cannot establish which entries were searched. Rebuild in a versioned child.
+        if index.schema() != schema {
+            if index.schema().get_field("coverage").is_ok() || index_dir.ends_with("coverage-v1") {
+                return Err("Incompatible search schema. Rebuild the search index.".into());
+            }
+            let mut next = Self::open_or_create(&index_dir.join("coverage-v1"))?;
+            next.legacy_content_requested = index
+                .load_metas()
+                .ok()
+                .and_then(|meta| inventory::saved_mode(meta.payload.as_deref()));
+            return Ok(next);
+        }
+
         // Create a writer with 50 MB heap budget
         let writer = index
             .writer(50_000_000)
@@ -247,6 +275,8 @@ impl SearchIndex {
             job: Default::default(),
             writer: Mutex::new(Some(writer)),
             reader,
+            literal_matches: Mutex::default(),
+            legacy_content_requested: None,
             index_path: index_dir.to_path_buf(),
         })
     }
@@ -272,6 +302,40 @@ impl SearchIndex {
         is_dir: bool,
         file_category: &str,
     ) -> Result<(), String> {
+        self.add_with_coverage(
+            doc_id,
+            container_path,
+            container_type,
+            entry_path,
+            filename,
+            extension,
+            content,
+            size,
+            modified,
+            is_dir,
+            file_category,
+            "unknown",
+            "",
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_with_coverage(
+        &self,
+        doc_id: &str,
+        container_path: &str,
+        container_type: &str,
+        entry_path: &str,
+        filename: &str,
+        extension: &str,
+        content: &str,
+        size: u64,
+        modified: i64,
+        is_dir: bool,
+        file_category: &str,
+        coverage: &str,
+        artifact: &str,
+    ) -> Result<(), String> {
         let mut writer_guard = self
             .writer
             .lock()
@@ -293,6 +357,8 @@ impl SearchIndex {
                 self.fields.filename => filename,
                 self.fields.extension => extension,
                 self.fields.content => content,
+                self.fields.coverage => coverage,
+                self.fields.artifact => artifact,
                 self.fields.size => size,
                 self.fields.modified => modified,
                 self.fields.is_dir => if is_dir { 1u64 } else { 0u64 },
@@ -394,7 +460,7 @@ impl SearchIndex {
     }
 
     /// Get statistics about the index.
-    pub fn stats(&self) -> IndexStats {
+    pub fn stats(&self) -> tantivy::Result<IndexStats> {
         let searcher = self.searcher();
         let num_docs = searcher.num_docs();
         let num_segments = searcher.segment_readers().len() as u64;
@@ -406,57 +472,71 @@ impl SearchIndex {
         let mut container_type_counts = HashMap::new();
         let mut extension_counts = HashMap::new();
 
-        // Statistics need every live document, without scoring or allocating
-        // a ranked hit for each entry in a large evidence set.
+        // Read the fast size column and the three exact-value posting lists.
+        // Loading all stored documents would decompress every extracted text
+        // and artifact on each project reopen, even for an unchanged inventory.
         for segment in searcher.segment_readers() {
-            let Ok(store) = segment.get_store_reader(1) else {
-                continue;
-            };
-            for doc in store
-                .iter::<TantivyDocument>(segment.alive_bitset())
-                .flatten()
-            {
-                let size = get_u64_field(&doc, self.fields.size);
-                let has_content = get_text_field(&doc, self.fields.content)
-                    .map(|content| !content.trim().is_empty())
-                    .unwrap_or(false);
+            let sizes = segment.fast_fields().u64("size")?;
+            let has_content = content_flags(segment, &self.fields)?;
+            for doc in segment.doc_ids_alive() {
+                total_indexed_bytes =
+                    total_indexed_bytes.saturating_add(sizes.first(doc).unwrap_or_default());
+                content_docs += u64::from(has_content[doc as usize]);
+            }
 
-                total_indexed_bytes = total_indexed_bytes.saturating_add(size);
-                if has_content {
-                    content_docs = content_docs.saturating_add(1);
+            for (field, summaries) in [
+                (self.fields.file_category, &mut category_counts),
+                (self.fields.container_type, &mut container_type_counts),
+                (self.fields.extension, &mut extension_counts),
+            ] {
+                let inverted = segment.inverted_index(field)?;
+                let mut terms = inverted.terms().stream()?;
+                while terms.advance() {
+                    if terms.key().is_empty() {
+                        continue;
+                    }
+                    let mut postings = inverted
+                        .read_postings_from_terminfo(terms.value(), IndexRecordOption::Basic)?;
+                    let label = String::from_utf8_lossy(terms.key()).into_owned();
+                    let summary =
+                        summaries
+                            .entry(label.clone())
+                            .or_insert_with(|| IndexFacetSummary {
+                                label,
+                                ..Default::default()
+                            });
+                    while postings.doc() != TERMINATED {
+                        let doc = postings.doc();
+                        if !segment.is_deleted(doc) {
+                            summary.count += 1;
+                            summary.total_size_bytes = summary
+                                .total_size_bytes
+                                .saturating_add(sizes.first(doc).unwrap_or_default());
+                            summary.content_indexed_docs += u64::from(has_content[doc as usize]);
+                        }
+                        postings.advance();
+                    }
                 }
-
-                add_summary(
-                    &mut category_counts,
-                    get_text_field(&doc, self.fields.file_category),
-                    size,
-                    has_content,
-                );
-                add_summary(
-                    &mut container_type_counts,
-                    get_text_field(&doc, self.fields.container_type),
-                    size,
-                    has_content,
-                );
-                add_summary(
-                    &mut extension_counts,
-                    get_text_field(&doc, self.fields.extension),
-                    size,
-                    has_content,
-                );
             }
         }
 
-        IndexStats {
+        let meta = self.index.load_metas()?;
+        let content_requested = inventory::saved_mode(meta.payload.as_deref()).or(self
+            .legacy_content_requested
+            .filter(|_| meta.opstamp == 0 && num_docs == 0));
+        Ok(IndexStats {
+            content_requested,
             num_docs,
             num_segments,
             index_size_bytes: index_size,
             total_indexed_bytes,
             content_indexed_docs: content_docs,
+            coverage: coverage::summary(self)
+                .unwrap_or_else(|_| serde_json::json!({"status":"unavailable"})),
             category_counts: sorted_summaries(category_counts),
             container_type_counts: sorted_summaries(container_type_counts),
             extension_counts: sorted_summaries(extension_counts),
-        }
+        })
     }
 }
 
@@ -464,11 +544,14 @@ impl SearchIndex {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexStats {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_requested: Option<bool>,
     pub num_docs: u64,
     pub num_segments: u64,
     pub index_size_bytes: u64,
     pub total_indexed_bytes: u64,
     pub content_indexed_docs: u64,
+    pub coverage: serde_json::Value,
     pub category_counts: Vec<IndexFacetSummary>,
     pub container_type_counts: Vec<IndexFacetSummary>,
     pub extension_counts: Vec<IndexFacetSummary>,
@@ -507,43 +590,40 @@ fn dir_size(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-fn get_text_field(doc: &TantivyDocument, field: Field) -> Option<String> {
-    doc.get_first(field)
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-fn get_u64_field(doc: &TantivyDocument, field: Field) -> u64 {
-    doc.get_first(field)
-        .and_then(|value| value.as_u64())
-        .unwrap_or(0)
-}
-
-fn add_summary(
-    summaries: &mut HashMap<String, IndexFacetSummary>,
-    label: Option<String>,
-    size: u64,
-    has_content: bool,
-) {
-    let Some(label) = label else {
-        return;
-    };
-    let summary = summaries
-        .entry(label.clone())
-        .or_insert_with(|| IndexFacetSummary {
-            label,
-            ..Default::default()
-        });
-    summary.count = summary.count.saturating_add(1);
-    summary.total_size_bytes = summary.total_size_bytes.saturating_add(size);
-    if has_content {
-        summary.content_indexed_docs = summary.content_indexed_docs.saturating_add(1);
+/// A positive field norm proves there is text. Tokenless output (punctuation,
+/// very long tokens) still counts for literal search. Only read stored text
+/// when a potentially text-bearing entry cannot be resolved from its norm.
+fn content_flags(segment: &SegmentReader, fields: &SearchFields) -> tantivy::Result<Vec<bool>> {
+    let norms = segment.get_fieldnorms_reader(fields.content)?;
+    let mut flags: Vec<_> = (0..segment.max_doc())
+        .map(|doc| norms.fieldnorm(doc) > 0)
+        .collect();
+    let coverage = segment.inverted_index(fields.coverage)?;
+    let store = segment.get_store_reader(1)?;
+    for status in ["extracted", "partial", "unknown"] {
+        let term = Term::from_field_text(fields.coverage, status);
+        let Some(mut postings) = coverage.read_postings(&term, IndexRecordOption::Basic)? else {
+            continue;
+        };
+        while postings.doc() != TERMINATED {
+            let doc = postings.doc();
+            let flag = &mut flags[doc as usize];
+            if !*flag && !segment.is_deleted(doc) {
+                let stored = store.get::<TantivyDocument>(doc)?;
+                *flag = stored
+                    .get_first(fields.content)
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|text| !text.trim().is_empty());
+            }
+            postings.advance();
+        }
     }
+    Ok(flags)
 }
 
 fn sorted_summaries(summaries: HashMap<String, IndexFacetSummary>) -> Vec<IndexFacetSummary> {
-    let mut summaries: Vec<_> = summaries.into_values().collect();
+    // The dictionary can still contain terms whose postings were all deleted.
+    let mut summaries: Vec<_> = summaries.into_values().filter(|s| s.count > 0).collect();
     summaries.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.label.cmp(&b.label)));
     summaries
 }
@@ -603,14 +683,21 @@ pub fn classify_extension(ext: &str) -> &'static str {
 pub fn is_text_eligible(category: &str) -> bool {
     matches!(
         category,
-        "text" | "code" | "config" | "markup" | "email" | "document" | "spreadsheet"
+        "text"
+            | "code"
+            | "config"
+            | "markup"
+            | "email"
+            | "document"
+            | "spreadsheet"
+            | "presentation"
     )
 }
 
 /// Check if a file extension represents text-extractable content.
 pub fn is_text_extractable_ext(ext: &str) -> bool {
     let category = classify_extension(ext);
-    is_text_eligible(category)
+    is_text_eligible(category) || extract::is_plain_text("", &ext.to_ascii_lowercase(), category)
 }
 
 /// Derive the index directory path from a .ffxdb path.
@@ -819,6 +906,7 @@ mod tests {
         assert!(is_text_extractable_ext("eml"));
         assert!(is_text_extractable_ext("pdf"));
         assert!(is_text_extractable_ext("csv"));
+        assert!(is_text_extractable_ext("MANIFEST"));
     }
 
     #[test]
@@ -891,7 +979,7 @@ mod tests {
         let idx = SearchIndex::open_or_create(tmp.path()).unwrap();
 
         // Empty index
-        let stats = idx.stats();
+        let stats = idx.stats().unwrap();
         assert_eq!(stats.num_docs, 0);
         assert!(stats.index_size_bytes > 0); // Tantivy writes metadata files
 
@@ -920,7 +1008,7 @@ mod tests {
 
         idx.commit().unwrap();
 
-        let stats = idx.stats();
+        let stats = idx.stats().unwrap();
         assert_eq!(stats.num_docs, 1);
         assert_eq!(stats.total_indexed_bytes, 1024);
         assert_eq!(stats.content_indexed_docs, 1);
@@ -933,6 +1021,55 @@ mod tests {
         assert_eq!(stats.extension_counts[0].label, "pdf");
 
         idx.destroy().unwrap();
+    }
+
+    #[test]
+    fn search_index_stats_count_live_text_including_tokenless_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let idx = SearchIndex::open_or_create(tmp.path()).unwrap();
+        idx.add_with_coverage(
+            "removed",
+            "a",
+            "ad1",
+            "a",
+            "a",
+            "old",
+            "stale",
+            200,
+            0,
+            false,
+            "deleted",
+            "extracted",
+            "",
+        )
+        .unwrap();
+        idx.commit().unwrap();
+        idx.delete_container("a").unwrap();
+        for (id, content, status, ext) in [
+            ("a", "+++---", "extracted", "txt"),
+            ("b", "", "partial", "txt"),
+            ("c", " \n", "unknown", "txt"),
+            ("d", "", "unreadable", ""),
+            ("e", "readable", "partial", "txt"),
+        ] {
+            idx.add_with_coverage(
+                id, "b", "e01", id, id, ext, content, 15, 0, false, "text", status, "metadata",
+            )
+            .unwrap();
+        }
+        idx.commit().unwrap();
+        let stats = idx.stats().unwrap();
+        assert_eq!(stats.num_docs, 5);
+        assert_eq!(stats.total_indexed_bytes, 75);
+        assert_eq!(stats.content_indexed_docs, 2);
+        assert_eq!(stats.category_counts.len(), 1);
+        assert_eq!(stats.container_type_counts.len(), 1);
+        assert_eq!(stats.extension_counts.len(), 1);
+        let txt = &stats.extension_counts[0];
+        assert_eq!(txt.label, "txt");
+        assert_eq!(txt.count, 4);
+        assert_eq!(txt.total_size_bytes, 60);
+        assert_eq!(txt.content_indexed_docs, 2);
     }
 
     #[test]
@@ -965,7 +1102,7 @@ mod tests {
         idx.commit().unwrap();
         idx.reader.reload().unwrap();
 
-        let stats = idx.stats();
+        let stats = idx.stats().unwrap();
         assert_eq!(stats.num_docs, 3);
         assert_eq!(stats.total_indexed_bytes, 900);
         assert_eq!(stats.content_indexed_docs, 1);
@@ -1037,7 +1174,7 @@ mod tests {
         idx.commit().unwrap();
         idx.reader.reload().unwrap();
 
-        let stats = idx.stats();
+        let stats = idx.stats().unwrap();
         // After upsert, should only have 1 document
         assert_eq!(stats.num_docs, 1);
 
@@ -1094,14 +1231,14 @@ mod tests {
         idx.commit().unwrap();
         idx.reader.reload().unwrap();
 
-        assert_eq!(idx.stats().num_docs, 3);
+        assert_eq!(idx.stats().unwrap().num_docs, 3);
 
         // Delete all docs from c1
         idx.delete_container("/case/c1.ad1").unwrap();
         idx.commit().unwrap();
         idx.reader.reload().unwrap();
 
-        assert_eq!(idx.stats().num_docs, 1);
+        assert_eq!(idx.stats().unwrap().num_docs, 1);
 
         idx.destroy().unwrap();
     }
@@ -1136,7 +1273,7 @@ mod tests {
         {
             let idx = SearchIndex::open_or_create(&path).unwrap();
             idx.reader.reload().unwrap();
-            assert_eq!(idx.stats().num_docs, 1);
+            assert_eq!(idx.stats().unwrap().num_docs, 1);
             idx.destroy().unwrap();
         }
     }
@@ -1185,6 +1322,9 @@ mod tests {
             query: "vacation".to_string(),
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1242,6 +1382,9 @@ mod tests {
             query: "warehouse midnight".to_string(),
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1300,6 +1443,9 @@ mod tests {
             query: "report".to_string(),
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec!["pdf".to_string()],
             categories: vec![],
@@ -1357,6 +1503,9 @@ mod tests {
             query: String::new(), // All docs
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec![],
             categories: vec!["email".to_string()],
@@ -1428,6 +1577,9 @@ mod tests {
             query: String::new(),
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1476,6 +1628,9 @@ mod tests {
             query: String::new(),
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],
@@ -1517,6 +1672,9 @@ mod tests {
             query: String::new(),
             limit: 10,
             cursor: None,
+            match_mode: query::MatchMode::Standard,
+            case_sensitive: false,
+            content_only: false,
             container_types: vec![],
             extensions: vec![],
             categories: vec![],

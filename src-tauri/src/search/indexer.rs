@@ -19,7 +19,7 @@ use crate::ad1;
 use crate::archive;
 use crate::common::{
     extract_normalized_artifact, read_range_fully, ArtifactExtractionOptions, EvidenceByteSource,
-    LocalFileByteSource, NormalizedArtifact,
+    EvidenceSourceRef, EvidenceSourceResult, LocalFileByteSource, NormalizedArtifact,
 };
 use crate::containers::{open_container_entry_source_with_options, ContainerEntrySourceOptions};
 use crate::ewf;
@@ -139,12 +139,16 @@ impl IndexingState {
         )
     }
 
-    fn scan_progress(&self, path: &str, discovered: usize) {
+    fn stream_progress(&self, path: &str, content: bool, current: &str) {
         if let Some(emit) = &self.emit {
-            let mut progress = self.progress(path, IndexPhase::Scanning, "");
-            // The denominator is unknown during traversal. Send per-container
-            // progress separately from the cumulative counters.
-            progress.files_indexed = discovered as u64;
+            let phase = if content {
+                IndexPhase::ExtractingContent
+            } else {
+                IndexPhase::IndexingMetadata
+            };
+            // Crawling and indexing happen together. Keep both counters
+            // cumulative across images, without implying a known total.
+            let mut progress = self.progress(path, phase, current);
             progress.files_total = 0;
             progress.percent = 0.0;
             emit(progress);
@@ -255,7 +259,7 @@ fn crawl_ad1_recursive(
         return Err("AD1 folder depth exceeds the search limit".into());
     }
     for item in items {
-        if !stream.ready(state, container_path) {
+        if !stream.ready(state) {
             return Ok(());
         }
         let ext = Path::new(&item.name)
@@ -390,16 +394,13 @@ struct EntryStream<'a> {
 }
 
 impl EntryStream<'_> {
-    fn ready(&mut self, state: &IndexingState, container_path: &str) -> bool {
+    fn ready(&mut self, state: &IndexingState) -> bool {
         if state.is_cancelled() || self.truncated {
             return false;
         }
         if self.seen >= MAX_STREAM_ENTRIES {
             self.truncated = true;
             return false;
-        }
-        if self.seen.is_multiple_of(1000) {
-            state.scan_progress(container_path, self.seen);
         }
         true
     }
@@ -488,7 +489,7 @@ fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem + ?Sized>(
 
     let long_names = long_directory_inodes(&listing);
     for item in &listing {
-        if !stream.ready(state, container_path) {
+        if !stream.ready(state) {
             return Ok(());
         }
         let full_path = if dir_path == "/" {
@@ -555,60 +556,47 @@ fn crawl_vfs_recursive<V: crate::common::vfs::VirtualFileSystem + ?Sized>(
 }
 
 /// Crawl disk files (items directly on the filesystem, e.g., case documents).
-fn crawl_disk_files(paths: &[String]) -> Vec<CrawledEntry> {
+fn crawl_disk_files(paths: &[String]) -> Result<Vec<CrawledEntry>, String> {
     let mut entries = Vec::new();
     for path in paths {
-        let p = Path::new(path);
-        if p.is_dir() {
-            crawl_disk_dir(p, &mut entries);
-        } else if p.is_file() {
-            if let Some(entry) = make_disk_entry(p) {
-                entries.push(entry);
-            }
-        }
+        crawl_disk_path(Path::new(path), &mut entries, 0)?;
     }
-    entries
+    Ok(entries)
 }
 
-fn crawl_disk_dir(dir: &Path, entries: &mut Vec<CrawledEntry>) {
-    crawl_disk_dir_limited(dir, entries, 0);
-}
-
-fn crawl_disk_dir_limited(dir: &Path, entries: &mut Vec<CrawledEntry>, depth: usize) {
-    if depth > MAX_SEARCH_CRAWL_DEPTH {
-        warn!(
-            "Skipping search disk crawl directory {}: maximum depth {} exceeded",
-            dir.display(),
-            MAX_SEARCH_CRAWL_DEPTH
-        );
-        return;
-    }
-    if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
-        warn!(
-            "Stopping search disk crawl at {} entries",
-            MAX_SEARCH_CRAWLED_ENTRIES
-        );
-        return;
-    }
-
-    if let Ok(read_dir) = std::fs::read_dir(dir) {
-        for entry in read_dir.flatten() {
-            if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
-                warn!(
-                    "Stopping search disk crawl at {} entries",
-                    MAX_SEARCH_CRAWLED_ENTRIES
-                );
-                return;
-            }
-
-            let path = entry.path();
-            if path.is_dir() {
-                crawl_disk_dir_limited(&path, entries, depth + 1);
-            } else if let Some(crawled) = make_disk_entry(&path) {
-                entries.push(crawled);
-            }
+// A traversal gap is a failed inventory, never a successful empty result.
+fn crawl_disk_path(
+    path: &Path,
+    entries: &mut Vec<CrawledEntry>,
+    depth: usize,
+) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?;
+    if meta.is_dir() {
+        if depth > MAX_SEARCH_CRAWL_DEPTH {
+            return Err(format!("Disk search depth exceeded at {}", path.display()));
         }
+        for child in
+            std::fs::read_dir(path).map_err(|e| format!("Cannot list {}: {e}", path.display()))?
+        {
+            let child = child.map_err(|e| format!("Cannot enumerate {}: {e}", path.display()))?;
+            crawl_disk_path(&child.path(), entries, depth + 1)?;
+        }
+    } else if meta.is_file() {
+        if entries.len() >= MAX_SEARCH_CRAWLED_ENTRIES {
+            return Err(format!(
+                "Disk search exceeds the {MAX_SEARCH_CRAWLED_ENTRIES} entry limit"
+            ));
+        }
+        entries
+            .push(make_disk_entry(path).ok_or_else(|| format!("Cannot index {}", path.display()))?);
+    } else {
+        return Err(format!(
+            "Unsupported link or special file in search input: {}",
+            path.display()
+        ));
     }
+    Ok(())
 }
 
 fn make_disk_entry(path: &Path) -> Option<CrawledEntry> {
@@ -649,104 +637,167 @@ fn make_disk_entry(path: &Path) -> Option<CrawledEntry> {
 // =============================================================================
 
 /// Maximum content size to index per file (256 KB of text).
-const MAX_CONTENT_SIZE: usize = 256 * 1024;
+pub(super) const MAX_CONTENT_SIZE: usize = 256 * 1024;
+/// Enough input to fill the text budget even for UTF-16 ASCII with a BOM.
+const MAX_TEXT_PREFIX_BYTES: u64 = (2 * MAX_CONTENT_SIZE + 2) as u64;
 /// Maximum file size to read for expensive content extraction.
-const MAX_CONTENT_SOURCE_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_DOCX_XML_SCAN_BYTES: u64 = MAX_CONTENT_SIZE as u64;
+pub(super) const MAX_CONTENT_SOURCE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_INDEX_BINARY_ANALYSIS_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_INDEX_METADATA_LIST_ITEMS: usize = 32;
 const MAX_INDEX_METADATA_VALUE_CHARS: usize = 180;
 const MAX_SEARCH_CRAWL_DEPTH: usize = 128;
 const MAX_SEARCH_CRAWLED_ENTRIES: usize = 250_000;
 
-/// Extract searchable content from a file inside a container.
-///
-/// Returns artifact metadata plus extracted text where available, truncated to
-/// MAX_CONTENT_SIZE. This keeps non-text artifacts such as images searchable by
-/// type and header metadata without requiring a full file read.
-fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) -> String {
-    extract_content_tracking_errors(container_path, entry, &IndexingState::new())
+struct IndexedText {
+    content: String,
+    artifact: String,
+    coverage: &'static str,
 }
 
-fn extract_content_tracking_errors(
+impl IndexedText {
+    fn skipped(coverage: &'static str) -> Self {
+        Self {
+            content: String::new(),
+            artifact: String::new(),
+            coverage,
+        }
+    }
+}
+
+fn index_text(
     container_path: &str,
     entry: &CrawledEntry,
+    enabled: bool,
     state: &IndexingState,
-) -> String {
+) -> IndexedText {
     if entry.is_dir {
-        return String::new();
+        return IndexedText::skipped("directory");
     }
-
+    if entry.empty_stream {
+        return IndexedText::skipped("empty");
+    }
+    if !enabled {
+        // A failed VFS getattr is different from a known zero-length file.
+        // In content mode the live length lookup below retries the read.
+        if entry.size == 0 && matches!(entry.container_type.as_str(), "e01" | "raw") {
+            state.record_read_error(&entry.entry_path);
+            return IndexedText::skipped("unreadable");
+        }
+        return IndexedText::skipped("metadata_only");
+    }
+    let unreadable = |reason: String| {
+        state.record_read_error(&entry.entry_path);
+        debug!(
+            "Search content unavailable for {}: {}",
+            entry.entry_path, reason
+        );
+        IndexedText::skipped("unreadable")
+    };
     let source = match open_entry_byte_source(container_path, entry) {
-        Ok(source) => source,
-        Err(e) => {
-            state.record_read_error(&entry.entry_path);
-            debug!(
-                "Artifact source open failed for {}: {}",
-                entry.entry_path, e
-            );
-            return String::new();
-        }
+        Ok(s) => s,
+        Err(e) => return unreadable(e),
     };
-
-    let mut artifact = match extract_index_artifact(source.as_ref()) {
-        Ok(artifact) => artifact,
-        Err(e) => {
-            state.record_read_error(&entry.entry_path);
-            debug!("Artifact extraction failed for {}: {}", entry.entry_path, e);
-            return String::new();
-        }
+    let size = match checked_entry_length(source.as_ref(), entry.size) {
+        Ok(n) => n,
+        Err(e) => return unreadable(e),
     };
-    enrich_index_binary_artifact_metadata(source.as_ref(), &mut artifact, entry);
-
-    let mut content_parts = artifact_search_terms(&artifact);
-
-    if let Some(preview) = artifact.content_preview.as_ref() {
-        if !preview.is_empty() {
-            content_parts.push(preview.clone());
-        }
+    if size == 0 {
+        return IndexedText::skipped("empty");
     }
-
-    if !entry.text_eligible || artifact.size > MAX_CONTENT_SOURCE_BYTES {
-        return truncate_index_content(content_parts.join("\n"));
-    }
-
-    let read_size = match bounded_entry_read_size(source.as_ref(), entry.size) {
-        Ok(size) => size,
-        Err(e) => {
-            state.record_read_error(&entry.entry_path);
-            debug!("Content read sizing failed for {}: {}", entry.entry_path, e);
-            return truncate_index_content(content_parts.join("\n"));
-        }
+    let mut input = IndexInput {
+        source: source.as_ref(),
+        size,
+        prefix: Vec::new(),
     };
-
-    if read_size == 0 {
-        return truncate_index_content(content_parts.join("\n"));
+    let (text, mut status) = match input.extract_entry_text(entry) {
+        Ok(result) => result,
+        Err(e) => return unreadable(e),
+    };
+    let mut artifact = match extract_index_artifact(&input) {
+        Ok(a) => a,
+        Err(e) => return unreadable(e),
+    };
+    enrich_index_binary_artifact_metadata(&input, &mut artifact, entry);
+    // Keep derived metadata separate from text. A preview can duplicate or
+    // exhaust the document text budget and generate misleading content hits.
+    let metadata = truncate_index_content(artifact_search_terms(&artifact).join("\n"));
+    if text.len() > MAX_CONTENT_SIZE {
+        status = "partial";
     }
-
-    match extract_entry_text(source.as_ref(), entry, read_size) {
-        Ok(extracted_text) if !extracted_text.is_empty() => content_parts.push(extracted_text),
-        Ok(_) => {}
-        Err(e) => {
-            state.record_read_error(&entry.entry_path);
-            debug!("Content read failed for {}: {}", entry.entry_path, e);
-        }
+    let content = truncate_index_content(text);
+    if !content.is_empty() {
+        state.content_extracted.fetch_add(1, Ordering::Relaxed);
     }
-
-    truncate_index_content(content_parts.join("\n"))
+    IndexedText {
+        content,
+        artifact: metadata,
+        coverage: status,
+    }
 }
 
-fn extract_entry_text(
-    source: &dyn EvidenceByteSource,
-    entry: &CrawledEntry,
-    read_size: usize,
-) -> Result<String, String> {
-    let bytes = read_range_fully(source, 0, read_size).map_err(|e| e.to_string())?;
-    Ok(extract_text_from_bytes(
-        &bytes,
-        &entry.extension,
-        &entry.category,
-    ))
+/// Reuse the bytes already read for text when extracting the artifact header.
+/// In particular, each AD1 range read reopens the segments and chunk table.
+struct IndexInput<'a> {
+    source: &'a dyn EvidenceByteSource,
+    size: u64,
+    prefix: Vec<u8>,
+}
+
+impl EvidenceByteSource for IndexInput<'_> {
+    fn source_ref(&self) -> EvidenceSourceRef {
+        self.source.source_ref()
+    }
+
+    fn len(&self) -> EvidenceSourceResult<u64> {
+        Ok(self.size)
+    }
+
+    fn read_range(&self, offset: u64, size: usize) -> EvidenceSourceResult<Vec<u8>> {
+        if offset == 0 && size <= self.prefix.len() {
+            return Ok(self.prefix[..size].to_vec());
+        }
+        self.source.read_range(offset, size)
+    }
+}
+
+impl IndexInput<'_> {
+    fn extract_entry_text(
+        &mut self,
+        entry: &CrawledEntry,
+    ) -> Result<(String, &'static str), String> {
+        let plain =
+            super::extract::is_plain_text(&entry.filename, &entry.extension, &entry.category);
+        if !plain && !entry.text_eligible && entry.extension != "zip" {
+            return Ok((String::new(), "unsupported"));
+        }
+        // Some archive backends inflate the entire member even for a small read.
+        let bounded = matches!(
+            entry.container_type.as_str(),
+            "disk" | "e01" | "raw" | "ad1"
+        );
+        if self.size > MAX_CONTENT_SOURCE_BYTES && !(plain && bounded) {
+            return Ok((String::new(), "oversized"));
+        }
+        let read_size = if plain {
+            self.size.min(MAX_TEXT_PREFIX_BYTES)
+        } else {
+            self.size
+        };
+        self.prefix =
+            read_range_fully(self.source, 0, read_size as usize).map_err(|e| e.to_string())?;
+        let category = if plain { "text" } else { &entry.category };
+        let (text, mut status) = super::extract::extract(&self.prefix, &entry.extension, category);
+        if read_size < self.size && matches!(status, "extracted" | "empty_text") {
+            status = "partial";
+        }
+        Ok((text, status))
+    }
+}
+
+#[cfg(test)]
+fn extract_content_from_container(container_path: &str, entry: &CrawledEntry) -> String {
+    let text = index_text(container_path, entry, true, &IndexingState::new());
+    format!("{}\n{}", text.artifact, text.content)
 }
 
 fn extract_index_artifact(source: &dyn EvidenceByteSource) -> Result<NormalizedArtifact, String> {
@@ -754,7 +805,8 @@ fn extract_index_artifact(source: &dyn EvidenceByteSource) -> Result<NormalizedA
         source,
         ArtifactExtractionOptions {
             header_bytes: 4096,
-            preview_bytes: MAX_CONTENT_SIZE,
+            // Text is decoded separately. Request header-derived metadata only.
+            preview_bytes: 0,
         },
     )
     .map_err(|e| e.to_string())
@@ -1219,6 +1271,9 @@ fn artifact_search_terms(artifact: &NormalizedArtifact) -> Vec<String> {
     }
 
     for (key, value) in &artifact.metadata {
+        if key.starts_with("preview.") {
+            continue;
+        }
         terms.push(key.clone());
         if !value.is_empty() {
             terms.push(value.clone());
@@ -1277,200 +1332,14 @@ fn add_indexed_count(total: u64, count: u64) -> u64 {
     total.saturating_add(count)
 }
 
-fn bounded_entry_read_size(
-    source: &dyn EvidenceByteSource,
-    _known_size: u64,
-) -> Result<usize, String> {
-    let source_size = source.len().map_err(|e| e.to_string())?;
-    let byte_len = source_size.min(MAX_CONTENT_SOURCE_BYTES);
-
-    usize::try_from(byte_len)
-        .map_err(|_| format!("Entry is too large to read on this platform: {byte_len} bytes"))
-}
-
-/// Extract text content from raw bytes using the file extension to select
-/// the appropriate parser.
-fn extract_text_from_bytes(data: &[u8], ext: &str, _category: &str) -> String {
-    match ext {
-        // Plain text (including code, config, markup)
-        "txt" | "log" | "md" | "rst" | "tex" | "json" | "xml" | "yaml" | "yml" | "toml" | "ini"
-        | "cfg" | "conf" | "env" | "csv" | "tsv" | "html" | "htm" | "xhtml" | "css" | "scss"
-        | "less" | "svg" | "py" | "js" | "ts" | "jsx" | "tsx" | "rs" | "c" | "cpp" | "h"
-        | "java" | "go" | "rb" | "php" | "swift" | "kt" | "cs" | "sh" | "bat" | "ps1" | "vbs"
-        | "pl" | "r" | "m" | "sql" | "readme" | "changelog" | "license" => {
-            String::from_utf8_lossy(data).to_string()
-        }
-
-        // PDF — use pdf-extract crate
-        "pdf" => extract_pdf_text(data),
-
-        // DOCX — use DocumentProcessor
-        "docx" => extract_docx_text(data),
-
-        // RTF — strip RTF control words
-        "rtf" => {
-            let raw = String::from_utf8_lossy(data).to_string();
-            strip_rtf_simple(&raw)
-        }
-
-        // EML emails
-        "eml" | "mbox" => extract_email_text(data),
-
-        // Plist (Apple property list)
-        "plist" => {
-            // Try text-based plist first
-            if data.starts_with(b"<?xml") || data.starts_with(b"bplist") {
-                match plist::from_bytes::<plist::Value>(data) {
-                    Ok(val) => format!("{:?}", val),
-                    Err(_) => String::from_utf8_lossy(data).to_string(),
-                }
-            } else {
-                String::from_utf8_lossy(data).to_string()
-            }
-        }
-
-        // Fallback: try UTF-8 lossy
-        _ => {
-            // Only attempt for small text-like files
-            if data.len() < 100_000 && is_likely_text(data) {
-                String::from_utf8_lossy(data).to_string()
-            } else {
-                String::new()
-            }
-        }
+fn checked_entry_length(source: &dyn EvidenceByteSource, expected: u64) -> Result<u64, String> {
+    let size = source.len().map_err(|e| e.to_string())?;
+    if expected != 0 && expected != size {
+        return Err("Entry length changed during indexing".into());
     }
+    Ok(size)
 }
 
-/// Extract text from PDF bytes using pdf-extract.
-fn extract_pdf_text(data: &[u8]) -> String {
-    match pdf_extract::extract_text_from_mem(data) {
-        Ok(text) => text,
-        Err(e) => {
-            debug!("PDF text extraction failed: {}", e);
-            String::new()
-        }
-    }
-}
-
-/// Extract text from DOCX bytes.
-fn extract_docx_text(data: &[u8]) -> String {
-    use std::io::Cursor;
-
-    // DOCX is a ZIP containing word/document.xml
-    let reader = Cursor::new(data);
-    let mut archive = match zip::ZipArchive::new(reader) {
-        Ok(a) => a,
-        Err(_) => return String::new(),
-    };
-
-    let mut text = String::new();
-    if let Ok(mut file) = archive.by_name("word/document.xml") {
-        if let Some(xml) = read_limited_zip_text(&mut file, MAX_DOCX_XML_SCAN_BYTES) {
-            // Simple XML text extraction — get content between <w:t> tags
-            for part in xml.split("<w:t") {
-                if let Some(content_start) = part.find('>') {
-                    let after = &part[content_start + 1..];
-                    if let Some(end) = after.find("</w:t>") {
-                        text.push_str(&after[..end]);
-                        text.push(' ');
-                    }
-                }
-            }
-        }
-    }
-    text
-}
-
-fn read_limited_zip_text<R: std::io::Read>(reader: &mut R, max_bytes: u64) -> Option<String> {
-    let mut limited_reader =
-        std::io::Read::take(std::io::Read::by_ref(reader), max_bytes.saturating_add(1));
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut limited_reader, &mut bytes).ok()?;
-    if bytes.len() as u64 > max_bytes {
-        return None;
-    }
-    let text = String::from_utf8(bytes).ok()?;
-    Some(text)
-}
-
-/// Extract text from EML/MBOX email bytes.
-fn extract_email_text(data: &[u8]) -> String {
-    match mail_parser::MessageParser::default().parse(data) {
-        Some(msg) => {
-            let mut text = String::new();
-            // Subject
-            if let Some(subj) = msg.subject() {
-                text.push_str("Subject: ");
-                text.push_str(subj);
-                text.push('\n');
-            }
-            // From
-            if let Some(from) = msg.from() {
-                text.push_str("From: ");
-                text.push_str(&format!("{:?}", from));
-                text.push('\n');
-            }
-            // Body text
-            if let Some(body) = msg.body_text(0) {
-                text.push_str(&body);
-            }
-            text
-        }
-        None => String::new(),
-    }
-}
-
-/// Simple RTF text extraction (strip control words).
-fn strip_rtf_simple(rtf: &str) -> String {
-    let mut result = String::new();
-    let mut in_group = 0i32;
-    let mut skip = false;
-    let chars: Vec<char> = rtf.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '{' => {
-                in_group += 1;
-            }
-            '}' => {
-                in_group -= 1;
-                skip = false;
-            }
-            '\\' => {
-                // Skip control word
-                i += 1;
-                while i < chars.len() && chars[i].is_ascii_alphabetic() {
-                    i += 1;
-                }
-                if i < chars.len() && chars[i] == ' ' {
-                    i += 1;
-                }
-                continue;
-            }
-            _ if !skip && in_group <= 1 => {
-                result.push(chars[i]);
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    result
-}
-
-/// Heuristic to check if bytes are likely text (high ASCII ratio).
-fn is_likely_text(data: &[u8]) -> bool {
-    if data.is_empty() {
-        return false;
-    }
-    let check_len = data.len().min(1024);
-    let printable = data[..check_len]
-        .iter()
-        .filter(|b| b.is_ascii_graphic() || b.is_ascii_whitespace())
-        .count();
-    (printable as f64 / check_len as f64) > 0.85
-}
-
-/// Parse a timestamp string to unix seconds.
 fn parse_timestamp(ts: &str) -> i64 {
     if ts.is_empty() {
         return 0;
@@ -1506,6 +1375,17 @@ pub fn index_container(
     index_content: bool,
     state: &IndexingState,
 ) -> Result<u64, String> {
+    let count = append_container(search_index, container_path, index_content, state)?;
+    search_index.commit()?;
+    Ok(count)
+}
+
+fn append_container(
+    search_index: &SearchIndex,
+    container_path: &str,
+    index_content: bool,
+    state: &IndexingState,
+) -> Result<u64, String> {
     if state.is_cancelled() {
         return Ok(0);
     }
@@ -1525,45 +1405,23 @@ pub fn index_container(
 
     let streaming = is_ad1 || ((is_ewf || is_raw) && !(is_l01 || is_archive));
     let mut indexed = 0u64;
-    let mut visit = |entry: &CrawledEntry| -> Result<(), String> {
-        if streaming {
-            state.files_total.fetch_add(1, Ordering::Relaxed);
-        }
-        if !streaming && indexed.is_multiple_of(1000) {
-            if let Some(emit) = &state.emit {
-                let phase = if index_content {
-                    IndexPhase::ExtractingContent
-                } else {
-                    IndexPhase::IndexingMetadata
-                };
-                emit(state.progress(container_path, phase, &entry.filename));
-            }
-        }
-        // Extract content if requested and eligible
-        let content = if index_content && !entry.is_dir && !entry.empty_stream {
-            let text = extract_content_tracking_errors(container_path, entry, state);
-            if !text.is_empty() {
-                state.content_extracted.fetch_add(1, Ordering::Relaxed);
-            }
-            text
-        } else {
-            String::new()
-        };
-
+    let mut write = |entry: &CrawledEntry, text: IndexedText| -> Result<(), String> {
         // Add document to index
         search_index
-            .add_document(
+            .add_with_coverage(
                 &entry.doc_id,
                 &entry.container_path,
                 &entry.container_type,
                 &entry.entry_path,
                 &entry.filename,
                 &entry.extension,
-                &content,
+                &text.content,
                 entry.size,
                 entry.modified,
                 entry.is_dir,
                 &entry.category,
+                text.coverage,
+                &text.artifact,
             )
             .map_err(|e| format!("Failed to index {}: {}", entry.entry_path, e))?;
 
@@ -1572,30 +1430,86 @@ pub fn index_container(
         Ok(())
     };
     if streaming {
+        // Parse bounded batches of disk-image entries on a small private pool.
+        // Keep traversal, updates and writes ordered. In particular, do not
+        // retain an entire image's paths or queue unbounded decoded data.
+        use rayon::prelude::*;
+        let pool = (index_content && !is_ad1)
+            .then(|| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(std::thread::available_parallelism().map_or(2, |n| n.get().min(4)))
+                    .stack_size(8 * 1024 * 1024)
+                    .build()
+                    .ok()
+            })
+            .flatten();
+        let mut batch = Vec::with_capacity(32);
+        let flush = |batch: &mut Vec<CrawledEntry>,
+                     write: &mut dyn FnMut(&CrawledEntry, IndexedText) -> Result<(), String>|
+         -> Result<(), String> {
+            if let Some(pool) = &pool {
+                let results: Vec<_> = pool.install(|| {
+                    batch
+                        .par_iter()
+                        .map(|entry| {
+                            (!state.is_cancelled())
+                                .then(|| index_text(container_path, entry, true, state))
+                        })
+                        .collect()
+                });
+                for (entry, text) in batch.drain(..).zip(results) {
+                    if let Some(text) = text {
+                        write(&entry, text)?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        let mut last_progress = std::time::Instant::now();
+        state.stream_progress(container_path, index_content, "");
+        let mut visit = |entry: &CrawledEntry| -> Result<(), String> {
+            state.files_total.fetch_add(1, Ordering::Relaxed);
+            if pool.is_some() {
+                batch.push(entry.clone());
+                if batch.len() == 32 {
+                    flush(&mut batch, &mut write)?;
+                }
+            } else {
+                write(
+                    entry,
+                    index_text(container_path, entry, index_content, state),
+                )?;
+            }
+            if last_progress.elapsed().as_millis() >= 400 {
+                state.stream_progress(container_path, index_content, &entry.filename);
+                last_progress = std::time::Instant::now();
+            }
+            Ok(())
+        };
         let mut stream = EntryStream {
             seen: 0,
             skipped_dirs: 0,
             truncated: false,
             visit: &mut visit,
         };
-        if is_ad1 {
+        let traversal = if is_ad1 {
             let root = ad1::get_root_children_v2(container_path).map_err(|e| e.to_string())?;
-            crawl_ad1_recursive(container_path, &root, &mut stream, state, 0)?;
+            crawl_ad1_recursive(container_path, &root, &mut stream, state, 0)
         } else if is_ewf {
-            crawl_vfs_ewf(container_path, state, &mut stream)?;
+            crawl_vfs_ewf(container_path, state, &mut stream)
         } else {
-            crawl_vfs_raw(container_path, state, &mut stream)?;
-        }
-        if stream.truncated {
+            crawl_vfs_raw(container_path, state, &mut stream)
+        };
+        let (truncated, skipped_dirs) = (stream.truncated, stream.skipped_dirs);
+        flush(&mut batch, &mut write)?;
+        traversal?;
+        if truncated {
             return Err(format!(
                 "reached the {MAX_STREAM_ENTRIES} entry limit. Results may be incomplete."
             ));
         }
-        if stream.skipped_dirs > 0 {
-            return Err(format!(
-                "{} directories could not be scanned",
-                stream.skipped_dirs
-            ));
+        if skipped_dirs > 0 {
+            return Err(format!("{} directories could not be scanned", skipped_dirs));
         }
     } else {
         let entries = if is_l01 {
@@ -1608,16 +1522,26 @@ pub fn index_container(
         state
             .files_total
             .fetch_add(entries.len() as u64, Ordering::Relaxed);
-        for entry in &entries {
+        for (i, entry) in entries.iter().enumerate() {
             if state.is_cancelled() {
                 break;
             }
-            visit(entry)?;
+            if i.is_multiple_of(1000) {
+                if let Some(emit) = &state.emit {
+                    let phase = if index_content {
+                        IndexPhase::ExtractingContent
+                    } else {
+                        IndexPhase::IndexingMetadata
+                    };
+                    emit(state.progress(container_path, phase, &entry.filename));
+                }
+            }
+            write(
+                entry,
+                index_text(container_path, entry, index_content, state),
+            )?;
         }
     }
-
-    // Commit after each container
-    search_index.commit()?;
 
     info!(
         "Indexed {} files from {} ({} with content)",
@@ -1636,7 +1560,7 @@ pub fn index_disk_files(
     index_content: bool,
     state: &IndexingState,
 ) -> Result<u64, String> {
-    let entries = crawl_disk_files(paths);
+    let entries = crawl_disk_files(paths)?;
     state
         .files_total
         .fetch_add(entries.len() as u64, Ordering::Relaxed);
@@ -1647,32 +1571,24 @@ pub fn index_disk_files(
             break;
         }
 
-        let content = if index_content && !entry.is_dir {
-            let text = extract_content_from_container("disk", entry);
-            if !text.is_empty() {
-                state.content_extracted.fetch_add(1, Ordering::Relaxed);
-            }
-            text
-        } else {
-            String::new()
-        };
-
-        if let Err(e) = search_index.add_document(
-            &entry.doc_id,
-            &entry.container_path,
-            &entry.container_type,
-            &entry.entry_path,
-            &entry.filename,
-            &entry.extension,
-            &content,
-            entry.size,
-            entry.modified,
-            entry.is_dir,
-            &entry.category,
-        ) {
-            warn!("Failed to index disk file {}: {}", entry.entry_path, e);
-        }
-
+        let text = index_text("disk", entry, index_content, state);
+        search_index
+            .add_with_coverage(
+                &entry.doc_id,
+                &entry.container_path,
+                &entry.container_type,
+                &entry.entry_path,
+                &entry.filename,
+                &entry.extension,
+                &text.content,
+                entry.size,
+                entry.modified,
+                entry.is_dir,
+                &entry.category,
+                text.coverage,
+                &text.artifact,
+            )
+            .map_err(|e| format!("Failed to index disk file {}: {e}", entry.entry_path))?;
         indexed += 1;
         state.files_indexed.fetch_add(1, Ordering::Relaxed);
     }
@@ -1689,7 +1605,8 @@ pub(crate) fn index_with_issues(
     content: bool,
     state: &IndexingState,
     issues: &mut Vec<String>,
-) -> Result<u64, String> {
+    read_warnings: &mut Vec<String>,
+) -> u64 {
     let name = Path::new(path)
         .file_name()
         .unwrap_or_default()
@@ -1704,10 +1621,9 @@ pub(crate) fn index_with_issues(
         }
     }
     let before = state.content_errors.load(Ordering::Relaxed);
-    let count = match index_container(index, path, content, state) {
+    let count = match append_container(index, path, content, state) {
         Ok(count) => count,
         Err(e) => {
-            index.commit()?;
             if !incomplete {
                 issues.push(format!("{name} — {e}"));
             }
@@ -1716,9 +1632,9 @@ pub(crate) fn index_with_issues(
     };
     let errors = state.content_errors.load(Ordering::Relaxed) - before;
     if errors > 0 {
-        issues.push(format!("{name} — {}", state.take_read_warning(errors)));
+        read_warnings.push(format!("{name} — {}", state.take_read_warning(errors)));
     }
-    Ok(count)
+    count
 }
 
 /// Re-index everything: delete all documents and re-crawl all containers.
@@ -1732,7 +1648,15 @@ pub fn rebuild_index(
     if state.is_cancelled() {
         return Err("Indexing cancelled".into());
     }
-    // Clear the entire index
+    // Keep the previous commit available during a long content upgrade.
+    // Only do this when all parts still match a completed image inventory.
+    // Changed sources must lose stale hits immediately.
+    let staged = stamp.as_deref().is_some_and(|current| {
+        search_index.matches_inventory(current)
+            || (index_content
+                && super::inventory::inventory(container_paths, false)
+                    .is_some_and(|catalog| search_index.matches_inventory(&catalog)))
+    });
     {
         let mut writer_guard = search_index
             .writer
@@ -1744,8 +1668,11 @@ pub fn rebuild_index(
                 .map_err(|e| format!("Failed to clear index: {}", e))?;
         }
     }
-    search_index.commit()?;
+    if !staged {
+        search_index.commit()?;
+    }
     let mut issues = Vec::new();
+    let mut read_warnings = Vec::new();
     let mut total = 0u64;
     for path in container_paths {
         if state.is_cancelled() {
@@ -1753,15 +1680,52 @@ pub fn rebuild_index(
         }
         total = add_indexed_count(
             total,
-            index_with_issues(search_index, path, index_content, state, &mut issues)?,
+            index_with_issues(
+                search_index,
+                path,
+                index_content,
+                state,
+                &mut issues,
+                &mut read_warnings,
+            ),
         );
+        if !staged {
+            search_index.commit()?;
+        }
     }
 
+    if state.is_cancelled() {
+        if staged {
+            let mut guard = search_index
+                .writer
+                .lock()
+                .map_err(|e| format!("Writer lock: {e}"))?;
+            if let Some(writer) = guard.as_mut() {
+                writer
+                    .rollback()
+                    .map_err(|e| format!("Could not restore the previous search index: {e}"))?;
+            }
+        }
+        return Err("Indexing cancelled".into());
+    }
+    // Per-file read errors have a durable, searchable coverage record.
+    // Reuse a complete traversal with those warnings, but never cache a
+    // traversal gap, missing segment, interrupted job or changed source.
+    if issues.is_empty() {
+        if let Err(error) = search_index.finish_inventory(stamp, container_paths, index_content) {
+            // Never leave pending writes to leak into a subsequent command.
+            if staged {
+                search_index.commit()?;
+            }
+            return Err(error);
+        }
+    } else if staged {
+        // Salvage readable entries without certifying a partial traversal.
+        search_index.commit()?;
+    }
+    issues.extend(read_warnings);
     if !issues.is_empty() {
         return Err(format!("Partial index. {}", issues.join(" · ")));
-    }
-    if !state.is_cancelled() {
-        search_index.finish_inventory(stamp, container_paths, index_content)?;
     }
     Ok(total)
 }
@@ -1769,8 +1733,24 @@ pub fn rebuild_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::{EvidenceSourceError, EvidenceSourceRef, EvidenceSourceResult};
+    use crate::common::EvidenceSourceError;
     use std::io::{Cursor, Write};
+
+    #[test]
+    fn image_progress_accumulates_across_sources_without_guessing_a_total() {
+        let state = IndexingState::with_progress(|event| {
+            assert_eq!(event.container_path, "second.E01");
+            assert!(matches!(event.phase, IndexPhase::ExtractingContent));
+            assert_eq!(event.files_indexed, 134);
+            assert_eq!(event.content_extracted, 11);
+            assert_eq!(event.files_total, 0);
+            assert_eq!(event.percent, 0.0);
+        });
+        state.files_indexed.store(134, Ordering::Relaxed);
+        state.files_total.store(134, Ordering::Relaxed);
+        state.content_extracted.store(11, Ordering::Relaxed);
+        state.stream_progress("second.E01", true, "current.txt");
+    }
 
     #[test]
     fn content_warnings_are_bounded_and_scoped_to_one_container() {
@@ -2206,7 +2186,7 @@ mod tests {
     }
 
     #[test]
-    fn content_extraction_uses_normalized_artifact_text_preview() {
+    fn content_extraction_keeps_metadata_and_text_without_a_preview() {
         let file = write_temp_file(".txt", b"normalized artifact search text");
         let entry = disk_entry(file.path(), "text", true);
 
@@ -2215,6 +2195,7 @@ mod tests {
         assert!(content.contains("Plain Text"));
         assert!(content.contains("text/plain"));
         assert!(content.contains("normalized artifact search text"));
+        assert!(!content.contains("preview."));
     }
 
     #[test]
@@ -2224,69 +2205,145 @@ mod tests {
         let source = ChunkedByteSource::new("chunked.txt", bytes, 5);
         let entry = disk_entry(file.path(), "text", true);
 
-        let content = extract_entry_text(&source, &entry, bytes.len()).unwrap();
+        let mut input = IndexInput {
+            source: &source,
+            size: bytes.len() as u64,
+            prefix: Vec::new(),
+        };
+        let (content, status) = input.extract_entry_text(&entry).unwrap();
+        assert_eq!(status, "extracted");
 
         assert_eq!(content, "alpha beta gamma searchable tail");
+        // A second source read would return no bytes.
+        let empty = DeclaredLenByteSource::new("chunked.txt", input.size);
+        let cached = IndexInput {
+            source: &empty,
+            ..input
+        };
+        let artifact = extract_index_artifact(&cached).unwrap();
+        assert_eq!(
+            artifact.metadata["header.bytesRead"],
+            bytes.len().to_string()
+        );
+    }
+
+    #[test]
+    fn oversized_plain_files_keep_a_bounded_searchable_prefix() {
+        let mut bytes = vec![b'x'; MAX_TEXT_PREFIX_BYTES as usize];
+        bytes[..6].copy_from_slice(b"alpha ");
+        let file = write_temp_file(".log", &bytes);
+        file.as_file()
+            .set_len(MAX_CONTENT_SOURCE_BYTES + 1)
+            .unwrap();
+        let mut entry = disk_entry(file.path(), "text", true);
+        let indexed = index_text("disk", &entry, true, &IndexingState::new());
+        assert_eq!(indexed.coverage, "partial");
+        assert!(indexed.content.starts_with("alpha "));
+        assert_eq!(indexed.content.len(), MAX_CONTENT_SIZE);
+
+        // Reads beyond the prefix would fail with a short read in this fixture.
+        let source = ChunkedByteSource::new("large.log", &bytes, 8192);
+        let mut input = IndexInput {
+            source: &source,
+            size: entry.size,
+            prefix: Vec::new(),
+        };
+        for kind in ["e01", "ad1", "raw"] {
+            entry.container_type = kind.to_string();
+            let (text, status) = input.extract_entry_text(&entry).unwrap();
+            assert_eq!(status, "partial");
+            assert_eq!(text.len(), MAX_TEXT_PREFIX_BYTES as usize);
+        }
+        entry.container_type = "archive".into();
+        assert_eq!(input.extract_entry_text(&entry).unwrap().1, "oversized");
+    }
+
+    #[test]
+    fn prefix_whitespace_does_not_imply_the_whole_file_is_empty() {
+        let mut bytes = vec![b' '; MAX_TEXT_PREFIX_BYTES as usize];
+        bytes.extend_from_slice(b"unread tail");
+        let file = write_temp_file(".log", &bytes);
+        let entry = disk_entry(file.path(), "text", true);
+        let indexed = index_text("disk", &entry, true, &IndexingState::new());
+        assert_eq!(indexed.coverage, "partial");
+        assert!(indexed.content.is_empty());
+    }
+
+    #[test]
+    fn structured_files_still_require_bounded_complete_input() {
+        for ext in [".docx", ".plist", ".pdf", ".eml"] {
+            let file = write_temp_file(ext, b"header");
+            file.as_file()
+                .set_len(MAX_CONTENT_SOURCE_BYTES + 1)
+                .unwrap();
+            let entry = make_disk_entry(file.path()).unwrap();
+            let indexed = index_text("disk", &entry, true, &IndexingState::new());
+            assert_eq!(indexed.coverage, "oversized");
+            assert!(indexed.content.is_empty());
+        }
+    }
+
+    #[test]
+    fn common_plain_filenames_are_searchable_without_a_category_override() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "README",
+            "HOSTS",
+            "example.INF",
+            "app.config",
+            "system.manifest",
+            "link.url",
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "searchable text").unwrap();
+            let entry = make_disk_entry(&path).unwrap();
+            let indexed = index_text("disk", &entry, true, &IndexingState::new());
+            assert_eq!(indexed.coverage, "extracted", "{name}");
+            assert_eq!(indexed.content, "searchable text");
+        }
     }
 
     #[test]
     fn docx_text_extraction_uses_bounded_xml_scan() {
-        let mut xml = vec![b'a'; MAX_DOCX_XML_SCAN_BYTES as usize];
+        let mut xml = vec![b'a'; MAX_CONTENT_SOURCE_BYTES as usize];
         xml.extend_from_slice(b"<w:t>late searchable text</w:t>");
         let docx = build_docx_with_document_xml(&xml);
-
-        let content = extract_text_from_bytes(&docx, "docx", "document");
-
+        let (content, status) = super::super::extract::extract(&docx, "docx", "document");
+        assert_ne!(status, "extracted");
         assert!(!content.contains("late searchable text"));
     }
 
     #[test]
-    fn read_limited_zip_text_allows_exact_limit() {
-        let mut reader = Cursor::new(b"abc".to_vec());
-
-        let text = read_limited_zip_text(&mut reader, 3).unwrap();
-
-        assert_eq!(text, "abc");
+    fn missing_entry_is_unreadable() {
+        let file = write_temp_file(".txt", b"text");
+        let entry = disk_entry(file.path(), "text", true);
+        drop(file);
+        let state = IndexingState::new();
+        assert_eq!(
+            index_text("disk", &entry, true, &state).coverage,
+            "unreadable"
+        );
+        assert_eq!(state.content_errors.load(Ordering::Relaxed), 1);
     }
 
     #[test]
-    fn read_limited_zip_text_rejects_oversized_entry() {
-        let mut reader = Cursor::new(b"abcd".to_vec());
-
-        let text = read_limited_zip_text(&mut reader, 3);
-
-        assert!(text.is_none());
-    }
-
-    #[test]
-    fn bounded_entry_read_size_enforces_content_source_cap() {
+    fn oversized_source_is_distinguishable_from_exact_limit() {
         let source = DeclaredLenByteSource::new("oversized.txt", MAX_CONTENT_SOURCE_BYTES + 4096);
-
-        let known_size = bounded_entry_read_size(&source, source.len().unwrap()).unwrap();
-        let fallback_size = bounded_entry_read_size(&source, 0).unwrap();
-
-        assert_eq!(known_size, MAX_CONTENT_SOURCE_BYTES as usize);
-        assert_eq!(fallback_size, MAX_CONTENT_SOURCE_BYTES as usize);
+        assert!(checked_entry_length(&source, 0).unwrap() > MAX_CONTENT_SOURCE_BYTES);
     }
 
     #[test]
-    fn bounded_entry_read_size_uses_live_source_size_for_stale_known_size() {
-        let bytes = b"stale crawler size";
-        let source = ChunkedByteSource::new("stale.txt", bytes, usize::MAX);
-
-        let read_size = bounded_entry_read_size(&source, bytes.len() as u64 + 4096).unwrap();
-
-        assert_eq!(read_size, bytes.len());
+    fn stale_lengths_are_never_reported_as_extracted() {
+        let source = ChunkedByteSource::new("stale.txt", b"actual", 2);
+        assert!(checked_entry_length(&source, 1).is_err());
+        assert!(checked_entry_length(&source, 10).is_err());
+        assert_eq!(checked_entry_length(&source, 6).unwrap(), 6);
     }
 
     #[test]
-    fn bounded_entry_read_size_uses_live_source_size_when_known_size_is_short() {
-        let bytes = b"stale short crawler size";
-        let source = ChunkedByteSource::new("stale-short.txt", bytes, usize::MAX);
-
-        let read_size = bounded_entry_read_size(&source, 1).unwrap();
-
-        assert_eq!(read_size, bytes.len());
+    fn missing_disk_input_fails_the_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(crawl_disk_files(&[dir.path().join("absent").display().to_string()]).is_err());
     }
 
     #[test]
@@ -2300,7 +2357,7 @@ mod tests {
         std::fs::write(current.join("too-deep.txt"), b"search text").unwrap();
 
         let mut entries = Vec::new();
-        crawl_disk_dir(dir.path(), &mut entries);
+        assert!(crawl_disk_path(dir.path(), &mut entries, 0).is_err());
 
         assert!(entries.is_empty());
     }

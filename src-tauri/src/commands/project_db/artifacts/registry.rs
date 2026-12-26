@@ -4,34 +4,24 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-use super::source_cache::{
-    artifact_source_cache_get, artifact_source_cache_insert, artifact_source_cache_key,
-    copy_artifact_source,
-};
+use super::source_cache::copy_artifact_source;
 use super::{
     insert_joined_metadata, insert_trimmed_metadata, push_unique_limited, truncate_metadata_value,
     MAX_SYSTEM_IDENTITY_LIST_ITEMS, MAX_SYSTEM_MOUNT_DESCRIPTION_CHARS,
 };
 use crate::common::{EvidenceByteSource, EvidenceSourceRef};
 use notatin::cell_value::CellValue;
-use notatin::parser_builder::ParserBuilder;
-use std::collections::{BTreeMap, HashMap};
-use std::fs;
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::path::Path;
 
 const REGISTRY_IDENTITY_SOURCE_MAX_BYTES: u64 = 256 * 1024 * 1024;
-const REGISTRY_IDENTITY_SOURCE_CACHE_MAX_ENTRIES: usize = 16;
 
 #[derive(Clone, Copy)]
 pub(super) struct RegistryStringMapping {
     pub(super) value_name: &'static str,
     pub(super) metadata_key: &'static str,
 }
-
-static REGISTRY_IDENTITY_SOURCE_CACHE: LazyLock<Mutex<HashMap<String, PathBuf>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(super) const WINDOWS_SYSTEM_INFORMATION_REGISTRY_VALUES: &[RegistryStringMapping] = &[
     RegistryStringMapping {
@@ -208,73 +198,29 @@ pub(super) fn registry_identity_metadata_from_byte_source(
         return registry_identity_metadata_from_hive_path(Path::new(&path), source_id);
     }
 
-    let cache_path = cached_registry_identity_source_path(byte_source, size, source_id)?;
-    registry_identity_metadata_from_hive_path(&cache_path, source_id)
+    let copy = stage_registry_identity_source(byte_source, size, source_id)?;
+    registry_identity_metadata_from_hive_path(copy.path(), source_id)
 }
 
-pub(super) fn cached_registry_identity_source_path(
+// A path and byte count cannot identify file contents. Keep each private
+// copy alive for just this parse and remove it on every return path.
+pub(super) fn stage_registry_identity_source(
     byte_source: &dyn EvidenceByteSource,
     size: u64,
     source_id: &str,
-) -> Result<PathBuf, String> {
-    let source_ref = byte_source.source_ref();
-    let cache_key = artifact_source_cache_key(&source_ref, size);
-    if let Some(path) = artifact_source_cache_get(&REGISTRY_IDENTITY_SOURCE_CACHE, &cache_key) {
-        return Ok(path);
-    }
-
-    let cache_dir = std::env::temp_dir().join("core-ffx-registry-identity-cache");
-    fs::create_dir_all(&cache_dir)
-        .map_err(|e| format!("Failed to create registry identity cache directory: {e}"))?;
-    let cache_path = cache_dir.join(format!(
-        "{}{}",
-        cache_key,
-        registry_identity_cache_suffix(source_id)
-    ));
-
-    if cache_path.exists() {
-        artifact_source_cache_insert(
-            &REGISTRY_IDENTITY_SOURCE_CACHE,
-            REGISTRY_IDENTITY_SOURCE_CACHE_MAX_ENTRIES,
-            cache_key,
-            cache_path.clone(),
-        );
-        return Ok(cache_path);
-    }
-
+) -> Result<tempfile::NamedTempFile, String> {
     let mut temp = tempfile::Builder::new()
         .prefix("core-ffx-registry-identity-")
-        .suffix(registry_identity_cache_suffix(source_id))
-        .tempfile_in(&cache_dir)
+        .suffix(registry_identity_suffix(source_id))
+        .tempfile()
         .map_err(|e| format!("Failed to create temporary registry identity copy: {e}"))?;
     copy_artifact_source(byte_source, size, source_id, &mut temp, "registry identity")?;
     temp.flush()
         .map_err(|e| format!("Failed to flush temporary registry identity copy: {e}"))?;
-    temp.as_file()
-        .sync_all()
-        .map_err(|e| format!("Failed to sync temporary registry identity copy: {e}"))?;
-    temp.persist(&cache_path).map_err(|e| {
-        format!(
-            "Failed to persist registry identity cache copy: {}",
-            e.error
-        )
-    })?;
-
-    artifact_source_cache_insert(
-        &REGISTRY_IDENTITY_SOURCE_CACHE,
-        REGISTRY_IDENTITY_SOURCE_CACHE_MAX_ENTRIES,
-        cache_key,
-        cache_path.clone(),
-    );
-    tracing::debug!(
-        source_id,
-        path = %cache_path.display(),
-        "Cached registry identity artifact source"
-    );
-    Ok(cache_path)
+    Ok(temp)
 }
 
-fn registry_identity_cache_suffix(source_id: &str) -> &'static str {
+fn registry_identity_suffix(source_id: &str) -> &'static str {
     let lower = source_id.to_ascii_lowercase();
     if lower.ends_with("software") {
         ".software.hive"
@@ -285,6 +231,21 @@ fn registry_identity_cache_suffix(source_id: &str) -> &'static str {
     } else {
         ".system.hive"
     }
+}
+
+// Identity metadata is promoted to high confidence by the caller. A primary
+// hive with outstanding transactions can be previewed, but needs recovery
+// before its contents can support automatic attribution.
+fn identity_parser(path: &Path) -> Result<notatin::parser::Parser, String> {
+    let (parser, recovery_required) =
+        crate::viewer::document::registry_viewer::open_registry_hive(path)
+            .map_err(|err| err.to_string())?;
+    if recovery_required {
+        return Err(
+            "Registry hive requires transaction recovery before identity attribution".into(),
+        );
+    }
+    Ok(parser)
 }
 
 fn registry_identity_metadata_from_hive_path(
@@ -304,11 +265,10 @@ fn registry_identity_metadata_from_hive_path(
 }
 
 fn registry_system_identity_metadata(hive_path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let hive_path = hive_path.to_path_buf();
-    let mut parser = ParserBuilder::from_path(hive_path)
-        .build()
-        .map_err(|e| format!("Failed to open SYSTEM registry hive: {e}"))?;
-    let current_control_set = registry_current_control_set(&mut parser).unwrap_or(1);
+    let mut parser = identity_parser(hive_path)?;
+    let current_control_set = registry_current_control_set(&mut parser)
+        .filter(|n| *n != 0)
+        .ok_or_else(|| "SYSTEM hive has no valid Select\\Current control set".to_string())?;
     let control_set = format!("ControlSet{current_control_set:03}");
     let mut metadata = BTreeMap::new();
 
@@ -386,10 +346,7 @@ fn registry_system_identity_metadata(hive_path: &Path) -> Result<BTreeMap<String
 fn registry_software_identity_metadata(
     hive_path: &Path,
 ) -> Result<BTreeMap<String, String>, String> {
-    let hive_path = hive_path.to_path_buf();
-    let mut parser = ParserBuilder::from_path(hive_path)
-        .build()
-        .map_err(|e| format!("Failed to open SOFTWARE registry hive: {e}"))?;
+    let mut parser = identity_parser(hive_path)?;
     let current_version = "Microsoft\\Windows NT\\CurrentVersion";
     let mut metadata = BTreeMap::new();
 
@@ -422,10 +379,7 @@ fn registry_software_identity_metadata(
 }
 
 fn registry_sam_identity_metadata(hive_path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let hive_path = hive_path.to_path_buf();
-    let mut parser = ParserBuilder::from_path(hive_path)
-        .build()
-        .map_err(|e| format!("Failed to open SAM registry hive: {e}"))?;
+    let mut parser = identity_parser(hive_path)?;
     let account_names = registry_subkey_names(&mut parser, "SAM\\Domains\\Account\\Users\\Names");
     let group_names = registry_subkey_names(&mut parser, "SAM\\Domains\\Builtin\\Aliases\\Names");
 
@@ -491,10 +445,7 @@ pub(super) fn registry_sam_account_metadata_from_names(
 fn registry_security_identity_metadata(
     hive_path: &Path,
 ) -> Result<BTreeMap<String, String>, String> {
-    let hive_path = hive_path.to_path_buf();
-    let mut parser = ParserBuilder::from_path(hive_path)
-        .build()
-        .map_err(|e| format!("Failed to open SECURITY registry hive: {e}"))?;
+    let mut parser = identity_parser(hive_path)?;
     let account_sids = registry_subkey_names(&mut parser, "Policy\\Accounts");
     let secret_names = registry_subkey_names(&mut parser, "Policy\\Secrets");
 
@@ -1092,7 +1043,15 @@ fn registry_value(
 ) -> Option<CellValue> {
     let key = parser.get_key(key_path, false).ok().flatten()?;
     key.value_iter().find_map(|value| {
-        (value.detail.value_name().eq_ignore_ascii_case(value_name)).then(|| value.get_content().0)
+        if !value.detail.value_name().eq_ignore_ascii_case(value_name)
+            || value.logs.has_logs()
+            || value.detail.value_bytes().as_ref().map_or(0, Vec::len)
+                != (value.detail.data_size_raw() & 0x7fff_ffff) as usize
+        {
+            return None;
+        }
+        let (content, warnings) = value.get_content();
+        warnings.is_none().then_some(content)
     })
 }
 

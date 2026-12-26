@@ -9,7 +9,7 @@
  * All state and logic live in useHexData hook.
  */
 
-import { For, Show, createMemo } from "solid-js";
+import { For, Show } from "solid-js";
 import { byteToHex, formatBytes } from "../../utils";
 import { HexToolbar } from "./HexToolbar";
 import { HexLine } from "./HexLine";
@@ -29,8 +29,6 @@ export function HexViewer(props: HexViewerProps) {
   });
 
   // Render a bounded window. The spacer preserves the full scrollbar range.
-  const first=createMemo(()=>Math.max(0,hex.scrollRow()-12));
-  const rows=createMemo(()=>hex.hexLines().slice(first(),first()+hex.viewportRows()+24));
   return (
     <div
       class="flex flex-col h-full bg-bg text-txt font-mono text-sm"
@@ -83,10 +81,10 @@ export function HexViewer(props: HexViewerProps) {
       <Show when={!hex.loading() && hex.loadedBytes().length > 0}>
         <div
           ref={hex.setScrollContainerRef}
-          class="flex-1 overflow-auto p-2"
+          class="flex-1 overflow-auto px-2 pb-2"
           onScroll={hex.handleScroll}
         >
-          <div class="flex items-center gap-0 text-2xs leading-tight text-txt-muted pb-1 border-b border-border/50 mb-1 sticky top-0 bg-bg z-10">
+          <div class="flex w-max min-w-full items-center gap-0 text-2xs leading-tight text-txt-muted pt-2 pb-1 border-b border-border/50 mb-1 sticky top-0 bg-bg z-10">
             <Show when={hex.showAddress()}>
               <span class="w-20 shrink-0">Offset</span>
             </Show>
@@ -102,8 +100,8 @@ export function HexViewer(props: HexViewerProps) {
             </Show>
           </div>
 
-          <div class="flex flex-col box-border" style={{height:hex.hexLines().length*20+"px","padding-top":first()*20+"px"}}>
-            <For each={rows()}>
+          <div class="flex flex-col box-border" style={{height:hex.lineCount()*20+"px","padding-top":hex.firstRow()*20+"px"}}>
+            <For each={hex.hexLines()}>
               {(line) => (
                 <HexLine
                   line={line}

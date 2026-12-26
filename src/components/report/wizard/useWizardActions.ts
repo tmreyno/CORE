@@ -297,6 +297,7 @@ export function useWizardActions(
       fileHashMap: props.fileHashMap,
       fileStatusMap: props.fileStatusMap,
       projectTimeline: state.projectTimeline,
+      appendicesEnabled: state.enabledSections().appendices,
       projectDbEvidence: state.projectDbEvidence,
     });
 

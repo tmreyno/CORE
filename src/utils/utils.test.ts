@@ -284,14 +284,36 @@ describe("Utility Functions", () => {
     });
 
     it("parses DD/MM/YYYY with different dates", () => {
-      // Note: "01/12/2023" is parseable by JS Date as MM/DD/YYYY (US format),
-      // so parseTimestamp uses the standard parser first. Use a date that's
-      // unambiguously DD/MM/YYYY (day > 12) to test the DD/MM/YYYY regex path.
       const result = parseTimestamp("25/12/2023");
       expect(result).toBeInstanceOf(Date);
       expect(result!.getFullYear()).toBe(2023);
       expect(result!.getMonth()).toBe(11); // December
       expect(result!.getDate()).toBe(25);
+    });
+
+    it("keeps ambiguous UFED dates day-first and applies the offset exactly once", () => {
+      expect(parseTimestamp("01/12/2023")!.getMonth()).toBe(11);
+      expect(parseTimestamp("03/04/2024 23:00:00 (-4)")!.toISOString()).toBe("2024-04-04T03:00:00.000Z");
+      expect(parseTimestamp("01/03/2024 00:10:00 (+05:45)")!.toISOString()).toBe("2024-02-29T18:25:00.000Z");
+      expect(parseTimestamp("01/01/1970 00:00:00 (-0030)")!.toISOString()).toBe("1970-01-01T00:30:00.000Z");
+    });
+
+    it("distinguishes repeated local times when daylight saving ends", () => {
+      const early = parseTimestamp("03/11/2024 01:30:00 (-4)")!;
+      const late = parseTimestamp("03/11/2024 01:30:00 (-5)")!;
+      expect(early.toISOString()).toBe("2024-11-03T05:30:00.000Z");
+      expect(late.getTime() - early.getTime()).toBe(3600000);
+    });
+
+    it("rejects invalid time fields even when native Date would silently normalize", () => {
+      for (const value of [
+        "31/04/2024", "29/02/2023", "2023-02-29T00:00:00Z", "01/02/2024 12:00:00",
+        "03/04/2024 12:00:00 (+14:01)", "02/03/2024 23:59:60 (-4)",
+        "02/03/2024 24:00:00 (+2)", "10/01/2024 12:00:00 (-4",
+      ]) {
+        expect(parseTimestamp(value)).toBeNull();
+        expect(formatDateByPreference(value)).toBe(value);
+      }
     });
 
     it("returns null for completely invalid strings", () => {

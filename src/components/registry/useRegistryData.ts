@@ -36,6 +36,8 @@ export interface UseRegistryDataOptions {
 export function useRegistryData(opts: UseRegistryDataOptions) {
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
+  const [keyError, setKeyError] = createSignal<string | null>(null);
+  const [treeWarning, setTreeWarning] = createSignal<string | null>(null);
   const [hiveInfo, setHiveInfo] = createSignal<RegistryHiveInfo | null>(null);
   const [treeNodes, setTreeNodes] = createSignal<TreeNode[]>([]);
   const [selectedPath, setSelectedPath] = createSignal<string>("");
@@ -53,6 +55,14 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
     treeGeneration++;
     setLoading(true);
     setError(null);
+    setHiveInfo(null);
+    setSelectedKeyInfo(null);
+    setSelectedPath("");
+    setKeyError(null);
+    setTreeWarning(null);
+    setTreeNodes([]);
+    setValuesLoading(false);
+    setSearchQuery("");
 
     try {
       if (!isTauri) {
@@ -77,6 +87,7 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
           );
       if (generation !== hiveGeneration) return;
 
+      if (rootSubkeys.capped) setTreeWarning("The root subkey list is capped.");
       const nodes: TreeNode[] = rootSubkeys.subkeys.map((sk) => ({
         key: sk,
         children: [],
@@ -86,9 +97,10 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
       }));
       setTreeNodes(nodes);
 
-      // Auto-select root
       if (nodes.length > 0) {
         void selectKey(nodes[0], generation);
+      } else {
+        void selectRoot();
       }
     } catch (e) {
       if (generation !== hiveGeneration) return;
@@ -125,6 +137,7 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
             );
         if (hiveToken !== hiveGeneration || generation !== treeGeneration) return;
 
+        if (response.capped) setTreeWarning("The subkey list is capped for " + node.key.path);
         node.children = response.subkeys.map((sk) => ({
           key: sk,
           children: [],
@@ -135,6 +148,7 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
         node.loaded = true;
       } catch (e) {
         if (hiveToken !== hiveGeneration || generation !== treeGeneration) return;
+        setTreeWarning("Could not load subkeys for " + node.key.path);
         log.error("Failed to load subkeys for:", node.key.path, e);
         return;
       }
@@ -148,8 +162,10 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
   };
 
   // ── Select a key and load its info ──
-  const selectKey = async (node: TreeNode, hiveToken = hiveGeneration) => {
+  const selectKey = async (node: { key: { path: string } }, hiveToken = hiveGeneration) => {
     const generation = ++keyGeneration;
+    setSelectedKeyInfo(null);
+    setKeyError(null);
     setSelectedPath(node.key.path);
     setValuesLoading(true);
 
@@ -169,15 +185,24 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
             node.key.path,
           );
       if (hiveToken !== hiveGeneration || generation !== keyGeneration) return;
+      if (keyInfo.path !== node.key.path) {
+        throw new Error("Registry response belongs to another key.");
+      }
       setSelectedKeyInfo(keyInfo);
     } catch (e) {
       if (hiveToken !== hiveGeneration || generation !== keyGeneration) return;
+      setKeyError(e instanceof Error ? e.message : String(e));
       log.error("Failed to load key info:", e);
     } finally {
       if (hiveToken === hiveGeneration && generation === keyGeneration) {
         setValuesLoading(false);
       }
     }
+  };
+
+  const selectRoot = () => {
+    const info = hiveInfo();
+    if (info) return selectKey({ key: { path: info.rootKeyPath } });
   };
 
   // ── Flatten tree for rendering ──
@@ -225,7 +250,10 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
     const section: RegistryMetadataSection = {
       kind: "registry",
       hiveName: info.rootKeyName,
-      hiveType: info.rootKeyName,
+      hiveType: info.recoveryRequired
+        ? "Windows Registry (recovery required)"
+        : "Windows Registry",
+      capped: info.capped,
       rootKeyName: info.rootKeyName,
       totalKeys: info.totalKeys,
       totalValues: info.totalValues,
@@ -246,6 +274,9 @@ export function useRegistryData(opts: UseRegistryDataOptions) {
   return {
     loading,
     error,
+    keyError,
+    treeWarning,
+    selectRoot,
     hiveInfo,
     treeNodes,
     selectedPath,

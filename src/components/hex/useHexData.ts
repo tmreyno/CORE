@@ -155,6 +155,9 @@ export function useHexData(opts: UseHexDataOptions) {
     size: number;
   } | null>(null);
   let byteLoadGeneration = 0;
+  // A jump swaps the buffer even when the source has not changed. Ignore
+  // outstanding appends and jumps that were issued for an older buffer.
+  let windowGeneration = 0;
 
   // ── Derived state ──
   const sourceKey = createMemo(() => getSourceKey(opts.file(), opts.entry()));
@@ -179,6 +182,18 @@ export function useHexData(opts: UseHexDataOptions) {
   onCleanup(()=>{byteLoadGeneration++;});
   const metadataRegions = createMemo(() => metadata()?.regions ?? []);
   const hasRegions = createMemo(() => metadataRegions().length > 0);
+  const embeddedBin = createMemo(() => {
+    const entry = opts.entry();
+    return !!entry && !entry.isDiskFile && /\.bin$/i.test(entry.name);
+  });
+  const displayFileType = createMemo(() => {
+    const type = fileType();
+    // The generic .bin extension fallback is not evidence of a disk image.
+    // Keep signature-based detections and genuine image containers intact.
+    if (!embeddedBin() || type?.description !== "Raw Disk Image" ||
+        metadata()?.format === "Raw Disk Image") return type;
+    return { ...type, description: "Binary Data", is_forensic_format: false };
+  });
   const loadProgress = createMemo(() => {
     const total = totalFileSize();
     return total === 0
@@ -194,6 +209,7 @@ export function useHexData(opts: UseHexDataOptions) {
   // ── Data loading ──
   const loadInitialData = async () => {
     const generation = ++byteLoadGeneration;
+    setLoadingMore(false);
     setLoading(true);
     setError(null);
     setLoadedBytes([]);
@@ -243,7 +259,7 @@ export function useHexData(opts: UseHexDataOptions) {
         }
         const target=saved.firstByte??0;
         if(target>0 && target<result.totalSize){
-          if(target>=result.bytes.length) await loadWindowAtOffset(target,LOAD_MORE_SIZE,generation);
+          if (target >= result.bytes.length && !await loadWindowAtOffset(target, LOAD_MORE_SIZE, generation)) return;
           if(generation!==byteLoadGeneration)return;
           const row=Math.floor((target-loadedBaseOffset())/BYTES_PER_LINE);
           setScrollRow(row);
@@ -265,6 +281,7 @@ export function useHexData(opts: UseHexDataOptions) {
   const loadMoreData = async () => {
     if (loadingMore() || loading()) return;
     const generation = byteLoadGeneration;
+    const windowToken = windowGeneration;
     const currentLoaded = loadedUpTo();
     const bufferedBytes = loadedBytes().length;
     const total = totalFileSize();
@@ -285,14 +302,14 @@ export function useHexData(opts: UseHexDataOptions) {
         currentLoaded,
         sizeToLoad,
       );
-      if (generation !== byteLoadGeneration) return;
+      if (generation !== byteLoadGeneration || windowToken !== windowGeneration) return;
       setLoadedBytes((prev) => [...prev, ...result.bytes]);
       setLoadedUpTo(currentLoaded + result.bytes.length);
     } catch (e) {
       if (generation !== byteLoadGeneration) return;
       log.error("Failed to load more data:", e);
     } finally {
-      if (generation === byteLoadGeneration) {
+      if (generation === byteLoadGeneration && windowToken === windowGeneration) {
         setLoadingMore(false);
       }
     }
@@ -333,6 +350,7 @@ export function useHexData(opts: UseHexDataOptions) {
     offset: number,
     requestedSize = LOAD_MORE_SIZE,
     generation = byteLoadGeneration,
+    windowToken = ++windowGeneration,
   ) => {
     const total = totalFileSize();
     if (total <= 0) return false;
@@ -357,35 +375,46 @@ export function useHexData(opts: UseHexDataOptions) {
         windowStart,
         sizeToLoad,
       );
-      if (generation !== byteLoadGeneration) return false;
+      if (generation !== byteLoadGeneration || windowToken !== windowGeneration) return false;
       setLoadedBaseOffset(windowStart);
       setLoadedBytes(result.bytes);
       setLoadedUpTo(windowStart + result.bytes.length);
+      setScrollRow(0);
+      if (scrollContainerRef) scrollContainerRef.scrollTop = 0;
+      // A jump from the top of the previous window does not fire a scroll
+      // event. Save the new absolute position even in that case.
+      memory?.put(memoryKey(), { ...navigatedRange(), firstByte: windowStart });
       return true;
     } finally {
-      if (generation === byteLoadGeneration) {
+      if (generation === byteLoadGeneration && windowToken === windowGeneration) {
         setLoadingMore(false);
       }
     }
   };
 
-  const navigateToOffset = async (offset: number, size?: number) => {
-    if (typeof offset !== "number" || isNaN(offset) || offset < 0) return;
+  const navigateToOffset = async (offset: number, size = 4) => {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= totalFileSize()) return false;
     const generation = byteLoadGeneration;
-    setNavigatedRange({ offset, size: size ?? 4 });
-    if (!isOffsetBuffered(offset)) {
+    // A jump within the current buffer also supersedes an outstanding read.
+    const token = ++windowGeneration;
+    const current = () => generation === byteLoadGeneration && token === windowGeneration;
+    if (isOffsetBuffered(offset)) {
+      setLoadingMore(false);
+    } else {
       try {
-        await loadWindowAtOffset(offset, size, generation);
+        if (!await loadWindowAtOffset(offset, size, generation, token) || !current()) return false;
       } catch (e) {
-        if (generation !== byteLoadGeneration) return;
-        log.error("Failed to navigate to offset:", e);
+        if (current()) setError(`Failed to navigate: ${e}`);
+        return false;
       }
     }
-    setTimeout(() => {if(generation===byteLoadGeneration)scrollToOffset(offset);}, 100);
+    setNavigatedRange({ offset, size });
+    setError(null);
+    setTimeout(() => { if (current()) scrollToOffset(offset); }, 100);
+    return true;
   };
 
   const handleGotoOffset = async () => {
-    const generation = byteLoadGeneration;
     const input = gotoOffset().trim();
     if(!/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(input)){
       setError("Enter a decimal offset or hexadecimal value beginning with 0x.");
@@ -407,67 +436,28 @@ export function useHexData(opts: UseHexDataOptions) {
       return;
     }
 
-    setNavigatedRange({ offset, size: 4 });
-    if (!isOffsetBuffered(offset)) {
-      try {
-        await loadWindowAtOffset(offset, 4, generation);
-      } catch (e) {
-        if (generation !== byteLoadGeneration) return;
-        setError(`Failed to navigate: ${e}`);
-        return;
-      }
-    }
-
-    setError(null);
-    setGotoOffset("");
-    setTimeout(() => {if(generation===byteLoadGeneration)scrollToOffset(offset);}, 100);
+    if (await navigateToOffset(offset)) setGotoOffset("");
   };
 
   const handleSelectRegion = async (idx: number) => {
-    const generation = byteLoadGeneration;
-    const regions = metadataRegions();
-    if (!regions[idx]) return;
-    const region = regions[idx];
-    setSelectedRegion(region);
-    setNavigatedRange({
-      offset: region.start,
-      size: region.end - region.start,
-    });
-    if (!isOffsetBuffered(region.start)) {
-      try {
-        await loadWindowAtOffset(
-          region.start,
-          region.end - region.start,
-          generation,
-        );
-      } catch (err) {
-        if (generation !== byteLoadGeneration) return;
-        log.error("Failed to load region:", err);
-      }
+    const region = metadataRegions()[idx];
+    if (region && await navigateToOffset(region.start, region.end - region.start)) {
+      setSelectedRegion(region);
     }
-    setTimeout(() => scrollToOffset(region.start), 100);
   };
 
-  // ── Hex lines memo ──
-  const hexLines = createMemo(() => {
+  const firstRow = createMemo(() => Math.max(0, scrollRow() - 12));
+  const lineCount = createMemo(() => Math.ceil(loadedBytes().length / BYTES_PER_LINE));
+  const buildRows = createMemo(() => {
     const bytes = loadedBytes();
     const meta = metadata();
     const doHighlight = highlightRegions();
-    if (!bytes.length) return [];
-
-    const lines: {
-      offset: number;
-      bytes: {
-        value: number;
-        color: string | null;
-        region: HeaderRegion | null;
-      }[];
-    }[] = [];
     const baseOffset = loadedBaseOffset();
-    for (let i = 0; i < bytes.length; i += BYTES_PER_LINE) {
+    const makeLine = (row: number) => {
+      const i = row * BYTES_PER_LINE;
       const lineBytes = bytes.slice(i, i + BYTES_PER_LINE);
       const lineOffset = baseOffset + i;
-      lines.push({
+      return {
         offset: lineOffset,
         bytes: lineBytes.map((byte, j) => {
           const byteOffset = lineOffset + j;
@@ -484,10 +474,21 @@ export function useHexData(opts: UseHexDataOptions) {
           }
           return { value: byte, color, region };
         }),
-      });
-    }
-    return lines;
+      };
+    };
+    let previous = new Map<number, ReturnType<typeof makeLine>>();
+    return (first: number, last: number) => {
+      const visible = new Map<number, ReturnType<typeof makeLine>>();
+      for (let row = first; row < last; row++) {
+        visible.set(row, previous.get(row) ?? makeLine(row));
+      }
+      previous = visible;
+      return [...visible.values()];
+    };
   });
+  const hexLines = createMemo(() =>
+    buildRows()(firstRow(), Math.min(lineCount(), firstRow() + viewportRows() + 24)),
+  );
 
   // ── Keyboard handler ──
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -563,7 +564,11 @@ export function useHexData(opts: UseHexDataOptions) {
       if (source.containerType === "disk" && source.path) {
         return await commands.viewer.parseHeader(source.path);
       }
-      return await commands.viewer.parseHeaderSource(source);
+      const bin = embeddedBin();
+      const header = await commands.viewer.parseHeaderSource(source);
+      // The raw parser emits partition regions only for a boot signature.
+      if (bin && header?.format === "Raw Disk Image" && !header.regions.length) return null;
+      return header;
     } catch {
       return null;
     }
@@ -661,7 +666,7 @@ export function useHexData(opts: UseHexDataOptions) {
     selectedRegion,
     hoveredOffset,
     navigatedRange,
-    fileType,
+    fileType: displayFileType,
 
     // Derived
     maxLoadedBytes,
@@ -670,6 +675,8 @@ export function useHexData(opts: UseHexDataOptions) {
     loadProgress,
     canLoadMore,
     hexLines,
+    firstRow,
+    lineCount,
 
     // Actions
     setGotoOffset,

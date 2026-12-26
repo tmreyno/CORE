@@ -24,9 +24,12 @@ impl ProjectDatabase {
 
     /// Insert or update an evidence file
     pub fn upsert_evidence_file(&self, file: &DbEvidenceFile) -> SqlResult<()> {
+        Self::write_evidence_file(&self.conn.lock(), file)
+    }
+
+    pub(super) fn write_evidence_file(conn: &Connection, file: &DbEvidenceFile) -> SqlResult<()> {
         validate_evidence_file_record(file)?;
 
-        let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO evidence_files (id, path, filename, container_type, total_size, segment_count, discovered_at, created, modified)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)

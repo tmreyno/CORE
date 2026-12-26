@@ -66,6 +66,29 @@ describe("useSearchIndex project binding", () => {
       .map(([,args]) => args.action)).toEqual(["pause", "resume", "cancel"]);
   });
 
+  it("keeps the previous catalog after cancellation and rereads images on retry", async () => {
+    const catalog = {
+      ...original, contentRequested: false,
+      coverage: { status: "metadata_only", inventoryRecorded: true, counts: { metadata_only: 10 } },
+    };
+    let attempts = 0;
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === "search_index_all") return null;
+      if (cmd === "search_rebuild_index" && ++attempts === 1) throw "Indexing cancelled";
+      return attempts < 2 ? catalog : { ...original, contentRequested: true, contentIndexedDocs: 5 };
+    });
+    const { hook, dispose } = setup("/case/resume.cffx");
+    disposeRoot = dispose;
+    await tick();
+    await hook.rebuildIndex(true);
+    expect(hook.indexError()).toContain("previous search index is still available");
+    expect(hook.stats()?.numDocs).toBe(10);
+    await hook.retry();
+    expect(attempts).toBe(2);
+    expect(hook.indexError()).toBe("");
+    expect(hook.stats()?.contentIndexedDocs).toBe(5);
+  });
+
   it("keeps a pending index distinct from a completed search with no hits", async () => {
     let finish!: (stats: typeof original) => void;
     mockInvoke.mockImplementation(async command => {
@@ -163,6 +186,77 @@ describe("useSearchIndex project binding", () => {
     });
     expect(hook.indexing()).toBe(false);
     expect(hook.stats()?.contentIndexedDocs).toBe(4);
+  });
+
+  it("reuses the recorded extraction mode without re-reading stats when no file yielded text", async () => {
+    const emptyText = { ...original, contentRequested: true, contentIndexedDocs: 0 };
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return emptyText;
+      if (command === "search_index_all") return null;
+    });
+    const { hook, setScanning, dispose } = setup("/case/zero-text.cffx");
+    disposeRoot = dispose;
+    await tick();
+    setScanning(true);
+    setScanning(false);
+    await tick();
+    expect(mockInvoke.mock.calls.map(([name]) => name)).toEqual([
+      "search_open_index", "search_index_all", "search_index_all",
+    ]);
+    expect(mockInvoke).toHaveBeenLastCalledWith("search_index_all", {
+      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+    });
+    expect(hook.stats()).toEqual(emptyText);
+    expect(hook.indexing()).toBe(false);
+  });
+
+  it("refreshes metadata after the same number of files was replaced", async () => {
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return original;
+      if (command === "search_index_all") return original.numDocs;
+      if (command === "search_get_stats") return { ...original, totalIndexedBytes: 5678 };
+    });
+    const { hook, dispose } = setup("/case/replaced.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(hook.stats()?.totalIndexedBytes).toBe(5678);
+  });
+
+  it("displays a changed-segment warning and refreshes the newly committed metadata", async () => {
+    const warning = "Evidence changed during indexing. Rescan the evidence and rebuild the index.";
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return original;
+      if (command === "search_index_all") throw warning;
+      if (command === "search_get_stats") return copy;
+    });
+    const { hook, dispose } = setup("/case/changed.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(hook.indexError()).toBe(warning);
+    expect(hook.stats()?.numDocs).toBe(0);
+  });
+
+  it("keeps cached read errors visible and bypasses cache on explicit retry", async () => {
+    mockInvoke.mockImplementation(async command => {
+      if (command === "search_open_index") return {
+        ...original, contentRequested: true, contentIndexedDocs: 0,
+        coverage: { status: "partial", counts: { unreadable: 2 } },
+      };
+      if (command === "search_index_all") return null;
+      if (command === "search_rebuild_index") return original.numDocs;
+      if (command === "search_get_stats") return { ...original, contentIndexedDocs: 2 };
+    });
+    const { hook, dispose } = setup("/case/unreadable.cffx");
+    disposeRoot = dispose;
+    await tick();
+    expect(hook.indexError()).toContain("2 entries");
+    expect(mockInvoke).not.toHaveBeenCalledWith("search_get_stats");
+    await hook.retry();
+    expect(mockInvoke).toHaveBeenCalledWith("search_rebuild_index", {
+      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+    });
+    expect(hook.indexError()).toBe("");
+    expect(hook.stats()?.contentIndexedDocs).toBe(2);
   });
 
   it("rebinds on Save As and indexes the same files at the new path", async () => {

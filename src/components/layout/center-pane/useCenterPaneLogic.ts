@@ -36,10 +36,18 @@ export function useCenterPaneLogic(props: CenterPaneProps) {
     }
   });
   
-  /** Container-level tabs (evidence, processed, export, document, collection, help) */
-  const containerTabs = createMemo(() => 
-    props.tabs().filter(t => t.type === "evidence" || t.type === "processed" || t.type === "export" || t.type === "document" || t.type === "collection" || t.type === "help")
-  );
+  // Findings, search and restored projects can open entries without opening
+  // their container. Keep those entries directly accessible in the primary row.
+  const containerTabs = createMemo(() => {
+    const tabs = props.tabs();
+    const openSources = new Set<string>();
+    for (const tab of tabs) {
+      if (tab.type === "evidence" && tab.file) openSources.add(tab.file.path);
+    }
+    return tabs.filter(tab =>
+      tab.type !== "entry" || !tab.entry || !openSources.has(tab.entry.containerPath)
+    );
+  });
   
   /** Entry-level tabs (files inside containers) */
   const entryTabs = createMemo(() => 
@@ -67,7 +75,7 @@ export function useCenterPaneLogic(props: CenterPaneProps) {
   /** Entry tabs belonging to the currently active container */
   const entriesForActiveContainer = createMemo(() => {
     const container = activeContainerTab();
-    if (!container || container.type !== "evidence") return [];
+    if (container?.type !== "evidence" || !container.file) return [];
     
     return entryTabs().filter(t => 
       t.entry?.containerPath === container.file?.path

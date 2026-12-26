@@ -53,3 +53,13 @@ it("distinguishes sources after size, segment count or modification changes", ()
   ])
     expect(sourceKey(file)).not.toBe(sourceKey({ ...file, ...edit }));
 });
+
+it("restores the visible center independently of the last layout", () => {
+  const restore = (center?: string) =>
+    readWorkspace({ review_workspace: { version: 1, layout: "Report", center } });
+  expect(restore("reports")?.center).toBe("reports");
+  expect(restore("dashboard")?.center).toBe("dashboard");
+  expect(restore("viewer")?.center).toBe("viewer");
+  expect(restore("unexpected")?.center).toBe("viewer");
+  expect(restore()?.timeline).toBe(true);
+});

@@ -7,11 +7,13 @@
 //! Normalized artifact persistence operations.
 
 use super::database::ProjectDatabase;
+use super::types::DbEvidenceFile;
 use super::types::{
     DbArtifactCategorySummary, DbArtifactEvidenceSummary, DbArtifactExtractorSummary,
     DbNormalizedArtifact,
 };
-use rusqlite::{params, Result as SqlResult};
+use crate::common::EvidenceSourceRef;
+use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 
 const MAX_ARTIFACT_JSON_BYTES: usize = 1024 * 1024;
 const MAX_ARTIFACT_PREVIEW_BYTES: usize = 1024 * 1024;
@@ -20,9 +22,93 @@ const MAX_ARTIFACT_TEXT_FIELD_BYTES: usize = 16 * 1024;
 impl ProjectDatabase {
     /// Insert or replace a normalized artifact record.
     pub fn upsert_artifact(&self, artifact: &DbNormalizedArtifact) -> SqlResult<()> {
-        validate_artifact_record(artifact)?;
+        Self::write_artifact(&self.conn.lock(), artifact)
+    }
 
-        let conn = self.conn.lock();
+    /// Commit a collection and its parent together. A stale evidence ID or a
+    /// rejected row must never leave a partially persisted batch.
+    pub(crate) fn save_artifact_collection(
+        &self,
+        file: Option<&DbEvidenceFile>,
+        records: &[DbNormalizedArtifact],
+    ) -> SqlResult<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        if let Some(file) = file {
+            Self::write_evidence_file(&tx, file)?;
+            let stored: String = tx.query_row(
+                "SELECT id FROM evidence_files WHERE path = ?1",
+                [&file.path],
+                |row| row.get(0),
+            )?;
+            if file.id != stored {
+                return Err(artifact_validation_error(
+                    "Conflicting ID for existing evidence path".into(),
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for record in records {
+            if !seen.insert(&record.id) {
+                return Err(artifact_validation_error(
+                    "Duplicate artifact ID in collection".into(),
+                ));
+            }
+            if file.is_some_and(|f| record.evidence_file_id.as_ref() != Some(&f.id)) {
+                return Err(artifact_validation_error(
+                    "Artifact references different evidence".into(),
+                ));
+            }
+            validate_artifact_record(record)?;
+            let source = artifact_reference(record)?;
+            if source.display_id() != record.source_id {
+                return Err(artifact_validation_error(
+                    "Artifact display ID disagrees with source reference".into(),
+                ));
+            }
+            if let Some(id) = &record.evidence_file_id {
+                let path: String =
+                    tx.query_row("SELECT path FROM evidence_files WHERE id=?1", [id], |row| {
+                        row.get(0)
+                    })?;
+                let origin = match &source {
+                    EvidenceSourceRef::LocalFile { path } => path,
+                    EvidenceSourceRef::VfsEntry { container_path, .. }
+                    | EvidenceSourceRef::ContainerEntry { container_path, .. }
+                    | EvidenceSourceRef::NestedContainerEntry { container_path, .. } => {
+                        container_path
+                    }
+                };
+                if origin != &path {
+                    return Err(artifact_validation_error(
+                        "Artifact source path disagrees with linked evidence".into(),
+                    ));
+                }
+            }
+            let existing: Option<(Option<String>, String, i64)> = tx
+                .query_row(
+                    "SELECT evidence_file_id, source_ref_json, size FROM artifacts WHERE id=?1",
+                    [&record.id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if let Some((linked, old, size)) = existing {
+                if (linked.is_some() && linked != record.evidence_file_id)
+                    || size != record.size
+                    || parse_reference(&old)? != source
+                {
+                    return Err(artifact_validation_error(
+                        "Cannot reassign an existing artifact ID to another source".into(),
+                    ));
+                }
+            }
+            Self::write_artifact(&tx, record)?;
+        }
+        tx.commit()
+    }
+
+    fn write_artifact(conn: &Connection, artifact: &DbNormalizedArtifact) -> SqlResult<()> {
+        validate_artifact_record(artifact)?;
         conn.execute(
             "INSERT OR REPLACE INTO artifacts (
                 id, evidence_file_id, source_id, source_ref_json, name, extension, size,
@@ -212,6 +298,61 @@ impl ProjectDatabase {
         })?;
         rows.collect()
     }
+}
+
+fn parse_reference(json: &str) -> SqlResult<EvidenceSourceRef> {
+    // Older frontend records used camelCase, Rust serializes snake_case fields.
+    let mut value: serde_json::Value = serde_json::from_str(json)
+        .map_err(|_| artifact_validation_error("Invalid artifact reference".into()))?;
+    if let Some(map) = value.as_object_mut() {
+        for (camel, snake) in [
+            ("containerPath", "container_path"),
+            ("entryPath", "entry_path"),
+            ("nestedContainerPath", "nested_container_path"),
+            ("containerType", "container_type"),
+        ] {
+            if let Some(v) = map.remove(camel) {
+                if map.insert(snake.into(), v).is_some() {
+                    return Err(artifact_validation_error(
+                        "Ambiguous artifact source reference".into(),
+                    ));
+                }
+            }
+        }
+    }
+    serde_json::from_value(value)
+        .map_err(|_| artifact_validation_error("Invalid structured artifact reference".into()))
+}
+
+fn artifact_reference(record: &DbNormalizedArtifact) -> SqlResult<EvidenceSourceRef> {
+    let source = parse_reference(&record.source_ref_json)?;
+    let invalid =
+        |p: &str| p.trim().is_empty() || p.contains('\0') || p.ends_with("... [truncated]");
+    let incomplete = match &source {
+        EvidenceSourceRef::LocalFile { path } => invalid(path),
+        EvidenceSourceRef::ContainerEntry {
+            container_path,
+            entry_path,
+            ..
+        }
+        | EvidenceSourceRef::VfsEntry {
+            container_path,
+            entry_path,
+            ..
+        } => invalid(container_path) || invalid(entry_path),
+        EvidenceSourceRef::NestedContainerEntry {
+            container_path,
+            nested_container_path,
+            entry_path,
+            ..
+        } => invalid(container_path) || invalid(nested_container_path) || invalid(entry_path),
+    };
+    if incomplete {
+        return Err(artifact_validation_error(
+            "Incomplete artifact source path".into(),
+        ));
+    }
+    Ok(source)
 }
 
 fn validate_artifact_record(artifact: &DbNormalizedArtifact) -> SqlResult<()> {

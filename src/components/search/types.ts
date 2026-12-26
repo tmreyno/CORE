@@ -9,6 +9,8 @@
  */
 
 export interface SearchFilter {
+  matchMode?: import("../../api/search").MatchMode;
+  contentOnly?: boolean;
   source?: "records" | "evidence";
   containerPath?: string;
   /** Filter by file type extension */
@@ -52,6 +54,7 @@ export interface SearchResult {
   containerType?: string;
   /** Match type: "name", "path", or "both" */
   matchType?: string;
+  coverage?: string;
 }
 
 export interface SavedSearch {
@@ -72,6 +75,8 @@ export interface UseSearchOptions {
 }
 
 export interface EvidencePage {
+  snapshot?: string;
+  options?: import("../../api/search").TantivySearchOptions;
   totalHits: number;
   count: number;
   nextCursor?: string | null;

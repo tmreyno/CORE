@@ -24,6 +24,7 @@ export interface ReviewWorkspace {
       import("../../components/investigation/Workspace").SavedLayout
     >
   >;
+  center?: "viewer" | "dashboard" | "reports";
   timeline?: boolean;
   panelMode: "tabs" | "unified";
   findingsTab: "all" | "bookmarks" | "notes";
@@ -85,9 +86,17 @@ export function readWorkspace(ui: unknown): ReviewWorkspace | undefined {
       "includeHidden",
       "searchContent",
       "caseSensitive",
+      "contentOnly",
       "useRegex",
     ] as const)
       if (typeof f[key] === "boolean") filters[key] = f[key];
+    if (["standard", "wholeWord", "substring", "phrase", "wildcard", "regex"].includes(f.matchMode ?? ""))
+      filters.matchMode = f.matchMode;
+    if (Array.isArray(f.fileTypes) && f.fileTypes.every((value: unknown) => typeof value === "string"))
+      filters.fileTypes = f.fileTypes;
+    if (f.sizeRange && typeof f.sizeRange === "object")
+      filters.sizeRange = { min: Number.isSafeInteger(f.sizeRange.min) ? f.sizeRange.min : undefined,
+        max: Number.isSafeInteger(f.sizeRange.max) ? f.sizeRange.max : undefined };
     search = {
       query: s.query,
       filters,
@@ -110,7 +119,8 @@ export function readWorkspace(ui: unknown): ReviewWorkspace | undefined {
     fileReviews: raw.fileReviews,
     layout: raw.layout,
     presets: raw.presets,
-    timeline: raw.timeline === true,
+    center: raw.center === "dashboard" || raw.center === "reports" ? raw.center : "viewer",
+    timeline: raw.timeline !== false,
     positions,
     modes,
     search,

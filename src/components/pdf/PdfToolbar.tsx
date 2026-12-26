@@ -31,7 +31,7 @@ interface PdfToolbarProps {
 
 export const PdfToolbar: Component<PdfToolbarProps> = (props) => {
   return (
-    <div class="flex items-center justify-between px-3 py-2 border-b border-border bg-bg-toolbar shrink-0">
+    <div class="flex flex-wrap gap-1 items-center justify-between px-3 py-2 border-b border-border bg-bg-toolbar shrink-0">
       <div class="flex items-center gap-2">
         <HiOutlineDocumentText class="w-4 h-4 text-red-400" />
         <span class="text-sm font-medium text-txt">PDF Viewer</span>
@@ -42,7 +42,7 @@ export const PdfToolbar: Component<PdfToolbarProps> = (props) => {
         </Show>
       </div>
 
-      <div class="flex items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1">
         {/* Page navigation */}
         <div class="flex items-center gap-1 mr-2">
           <button
@@ -54,6 +54,7 @@ export const PdfToolbar: Component<PdfToolbarProps> = (props) => {
             <HiOutlineChevronLeft class="w-4 h-4 text-txt-secondary" />
           </button>
           <input
+            aria-label="PDF page"
             type="number"
             min={1}
             max={props.numPages}

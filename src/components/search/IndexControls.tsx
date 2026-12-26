@@ -72,5 +72,11 @@ export function indexingLabel(progress: IndexProgress | null) {
     progress.phase === "extractingContent"
       ? "Indexing content"
       : "Indexing names";
-  return `${action} in ${name} · ${progress.filesIndexed.toLocaleString()} of ${progress.filesTotal.toLocaleString()} entries`;
+  const total = progress.filesTotal
+    ? ` of ${progress.filesTotal.toLocaleString()}`
+    : "";
+  const text = progress.phase === "extractingContent"
+    ? ` · ${progress.contentExtracted.toLocaleString()} with text`
+    : "";
+  return `${action} · ${name} · ${progress.filesIndexed.toLocaleString()}${total} entries${text}`;
 }

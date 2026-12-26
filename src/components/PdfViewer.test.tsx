@@ -116,6 +116,29 @@ describe("PdfViewer", () => {
   });
 
   describe("successful render", () => {
+    it("fits to the page viewport and leaves keyboard navigation in forms alone", async () => {
+      const doc = createMockPdfDoc(4);
+      mockLoadPdfDocument.mockResolvedValueOnce(doc);
+      const { container, dispose } = renderComponent(() => <PdfViewer path="/test.pdf" />);
+      try {
+        const viewer = container.querySelector<HTMLElement>('[aria-label="PDF viewer"]')!;
+        const viewport = viewer.querySelector<HTMLElement>(".overflow-auto")!;
+        Object.defineProperty(viewport, "clientWidth", { value: 650 });
+        await vi.waitFor(() => expect(mockRenderPdfPage).toHaveBeenCalledOnce());
+        expect(mockRenderPdfPage.mock.calls[0][2]).toBe(650);
+        const right = () => new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true });
+        viewer.querySelector("input")!.dispatchEvent(right());
+        window.dispatchEvent(right());
+        expect(viewer.textContent).toContain("Page 1 of 4");
+        viewport.scrollTop = 170;
+        viewer.dispatchEvent(right());
+        expect(viewer.textContent).toContain("Page 2 of 4");
+        expect(viewport.scrollTop).toBe(0);
+      } finally {
+        dispose();
+      }
+    });
+
     it("displays page info after loading", async () => {
       const mockDoc = createMockPdfDoc(10);
       mockLoadPdfDocument.mockResolvedValueOnce(mockDoc);

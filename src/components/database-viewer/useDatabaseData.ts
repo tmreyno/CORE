@@ -40,6 +40,12 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
   const [rowsLoading, setRowsLoading] = createSignal(false);
   const [schemaExpanded, setSchemaExpanded] = createSignal(true);
   const [currentPage, setCurrentPage] = createSignal(0);
+  const [tableError, setTableError] = createSignal<string | null>(null);
+  const checkSnapshot = (snapshot?: string) => {
+    if (dbInfo()?.snapshotId !== snapshot) {
+      throw new Error("The database or WAL changed. Reopen the evidence to refresh the results.");
+    }
+  };
   let databaseGeneration = 0;
   let tableGeneration = 0;
   let pageGeneration = 0;
@@ -51,6 +57,13 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
     pageGeneration++;
     setLoading(true);
     setError(null);
+    setDbInfo(null);
+    setSchema(null);
+    setTableRows(null);
+    setTableError(null);
+    setRowsLoading(false);
+    setSelectedTable("");
+    setCurrentPage(0);
 
     try {
       if (!isTauri) {
@@ -86,6 +99,9 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
   const selectTable = async (tableName: string, dbGeneration = databaseGeneration) => {
     const generation = ++tableGeneration;
     pageGeneration++;
+    setTableError(null);
+    setSchema(null);
+    setTableRows(null);
     setSelectedTable(tableName);
     setCurrentPage(0);
     setRowsLoading(true);
@@ -115,10 +131,13 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
             ),
       ]);
       if (dbGeneration !== databaseGeneration || generation !== tableGeneration) return;
+      checkSnapshot(schemaResult.snapshotId);
+      checkSnapshot(rowsResult.snapshotId);
       setSchema(schemaResult);
       setTableRows(rowsResult);
     } catch (e) {
       if (dbGeneration !== databaseGeneration || generation !== tableGeneration) return;
+      setTableError(e instanceof Error ? e.message : String(e));
       log.error("Failed to load table:", tableName, e);
     } finally {
       if (dbGeneration === databaseGeneration && generation === tableGeneration) {
@@ -135,6 +154,8 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
     const tableToken = tableGeneration;
     const generation = ++pageGeneration;
     setRowsLoading(true);
+    setTableRows(null);
+    setTableError(null);
     setCurrentPage(page);
 
     try {
@@ -161,6 +182,7 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
         tableToken !== tableGeneration ||
         generation !== pageGeneration
       ) return;
+      checkSnapshot(rows.snapshotId);
       setTableRows(rows);
     } catch (e) {
       if (
@@ -168,6 +190,7 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
         tableToken !== tableGeneration ||
         generation !== pageGeneration
       ) return;
+      setTableError(e instanceof Error ? e.message : String(e));
       log.error("Failed to load page:", page, e);
     } finally {
       if (
@@ -237,6 +260,7 @@ export function useDatabaseData(opts: UseDatabaseDataOptions) {
     schema,
     tableRows,
     rowsLoading,
+    tableError,
     schemaExpanded,
     setSchemaExpanded,
     currentPage,

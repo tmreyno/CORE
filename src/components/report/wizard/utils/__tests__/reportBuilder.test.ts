@@ -42,6 +42,7 @@ function makeMinimalParams(
     chainOfCustody: makeAccessor([]),
     groupedEvidence: makeAccessor([]),
     selectedEvidence: makeAccessor(new Set<string>()),
+    appendicesEnabled: true,
     examinerSignature: makeAccessor(""),
     examinerSignedDate: makeAccessor(""),
     supervisorName: makeAccessor(""),
@@ -293,7 +294,8 @@ describe("buildForensicReport", () => {
   });
 
   describe("project DB engine appendices", () => {
-    it("includes project DB engine appendices when evidence is provided", () => {
+    const image = { path: "/case/logical.ad1", filename: "logical.ad1", container_type: "AD1", size: 1024 };
+    const fullReport = () => {
       const projectDbEvidence: ProjectDbReportEvidence = {
         evidenceItems: [],
         hashRecords: [
@@ -381,12 +383,16 @@ describe("buildForensicReport", () => {
         ],
       };
 
-      const report = buildForensicReport(
-        makeMinimalParams({
-          projectDbEvidence: makeAccessor(projectDbEvidence),
-        }),
-      );
+      return makeMinimalParams({
+        groupedEvidence: () => groupEvidenceFiles([image]),
+        selectedEvidence: () => new Set([image.path]),
+        fileHashMap: new Map([[image.path, { algorithm: "MD5", hash: "d".repeat(32), verified: true }]]),
+        projectDbEvidence: makeAccessor(projectDbEvidence),
+      });
+    };
 
+    it("keeps project DB appendices for a full report with current hashes", () => {
+      const report = buildForensicReport(fullReport());
       expect(report.appendices.length).toBe(3);
       expect(report.appendices[0].title).toBe(
         "Project Hash and Verification Summary",
@@ -402,6 +408,35 @@ describe("buildForensicReport", () => {
         "Hex Review and Annotation Findings",
       );
       expect(report.appendices[2].content).toContain("hex-magic");
+    });
+    it("omits every project appendix for partial, empty or stale selections", () => {
+      const files = [image, ...["lean.ad1", "third.ad1"].map(filename => ({
+        ...image, filename, path: "/case/" + filename,
+      }))];
+      const parameters = fullReport();
+      parameters.groupedEvidence = () => groupEvidenceFiles(files);
+      for (const paths of [[files[1].path], [], [image.path, files[1].path, "/case/missing.ad1"]]) {
+        parameters.selectedEvidence = () => new Set(paths);
+        const report = buildForensicReport(parameters);
+        expect(report.appendices).toEqual([]);
+        expect(JSON.stringify(report)).not.toContain("abcdef1234567890");
+        expect(report.evidence_items.map(item => item.description)).toEqual(
+          files.filter(file => paths.includes(file.path)).map(file => file.filename),
+        );
+      }
+      expect(buildForensicReport({ ...parameters, groupedEvidence: () => [], selectedEvidence: () => new Set() }).appendices).toEqual([]);
+    });
+    it("honors the Appendices toggle even when all evidence is selected", () => {
+      expect(buildForensicReport({ ...fullReport(), appendicesEnabled: false }).appendices).toEqual([]);
+    });
+    it("keeps historical hashes out when only saved digests are available", () => {
+      const parameters = fullReport();
+      parameters.fileHashMap.get(image.path)!.fromProjectCache = true;
+      const report = buildForensicReport(parameters);
+      expect(report.appendices.map(item => item.title)).toEqual([
+        "Source Analysis Summary", "Hex Review and Annotation Findings",
+      ]);
+      expect(JSON.stringify(report)).not.toContain("abcdef1234567890");
     });
   });
 
