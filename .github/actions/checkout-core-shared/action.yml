@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v6
       with:
         repository: tmreyno/core-shared
-        ref: main
+        ref: 4f2a09c2e167ba79a37e8097ee6c64c4ae0c31f0
         path: core-shared
         token: ${{ inputs.token }}
         persist-credentials: false
