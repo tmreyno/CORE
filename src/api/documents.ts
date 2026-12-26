@@ -12,8 +12,7 @@ import type { HashSourceInput } from "./contracts";
 // =============================================================================
 
 export const registryCommands = {
-  getInfo: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("registry_get_info", { path }),
+  getInfo: <T = unknown>(path: string): Promise<T> => invoke<T>("registry_get_info", { path }),
 
   getInfoSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("registry_get_info_source", { source }),
@@ -21,19 +20,13 @@ export const registryCommands = {
   getSubkeys: <T = unknown>(hivePath: string, keyPath: string): Promise<T> =>
     invoke<T>("registry_get_subkeys", { hivePath, keyPath }),
 
-  getSubkeysSource: <T = unknown>(
-    source: HashSourceInput,
-    keyPath: string,
-  ): Promise<T> =>
+  getSubkeysSource: <T = unknown>(source: HashSourceInput, keyPath: string): Promise<T> =>
     invoke<T>("registry_get_subkeys_source", { source, keyPath }),
 
   getKeyInfo: <T = unknown>(hivePath: string, keyPath: string): Promise<T> =>
     invoke<T>("registry_get_key_info", { hivePath, keyPath }),
 
-  getKeyInfoSource: <T = unknown>(
-    source: HashSourceInput,
-    keyPath: string,
-  ): Promise<T> =>
+  getKeyInfoSource: <T = unknown>(source: HashSourceInput, keyPath: string): Promise<T> =>
     invoke<T>("registry_get_key_info_source", { source, keyPath }),
 };
 
@@ -45,8 +38,7 @@ export const plistCommands = {
   /**
    * Read and flatten a plist from a local file path.
    */
-  read: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("plist_read", { path }),
+  read: <T = unknown>(path: string): Promise<T> => invoke<T>("plist_read", { path }),
 
   /**
    * Read and flatten a plist from a local file or supported container entry.
@@ -60,8 +52,7 @@ export const plistCommands = {
 // =============================================================================
 
 export const emailCommands = {
-  parseEml: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("email_parse_eml", { path }),
+  parseEml: <T = unknown>(path: string): Promise<T> => invoke<T>("email_parse_eml", { path }),
 
   parseEmlSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("email_parse_eml_source", { source }),
@@ -69,14 +60,10 @@ export const emailCommands = {
   parseMbox: <T = unknown>(path: string, maxMessages?: number): Promise<T> =>
     invoke<T>("email_parse_mbox", { path, maxMessages }),
 
-  parseMboxSource: <T = unknown>(
-    source: HashSourceInput,
-    maxMessages?: number,
-  ): Promise<T> =>
+  parseMboxSource: <T = unknown>(source: HashSourceInput, maxMessages?: number): Promise<T> =>
     invoke<T>("email_parse_mbox_source", { source, maxMessages }),
 
-  parseMsg: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("email_parse_msg", { path }),
+  parseMsg: <T = unknown>(path: string): Promise<T> => invoke<T>("email_parse_msg", { path }),
 
   parseMsgSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("email_parse_msg_source", { source }),
@@ -87,8 +74,7 @@ export const emailCommands = {
 // =============================================================================
 
 export const pstCommands = {
-  getFolders: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("pst_get_folders", { path }),
+  getFolders: <T = unknown>(path: string): Promise<T> => invoke<T>("pst_get_folders", { path }),
 
   getFoldersSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("pst_get_folders_source", { source }),
@@ -98,8 +84,7 @@ export const pstCommands = {
     folderNodeId: number,
     offset?: number,
     limit?: number,
-  ): Promise<T> =>
-    invoke<T>("pst_get_messages", { path, folderNodeId, offset, limit }),
+  ): Promise<T> => invoke<T>("pst_get_messages", { path, folderNodeId, offset, limit }),
 
   getMessagesSource: <T = unknown>(
     source: HashSourceInput,
@@ -114,15 +99,10 @@ export const pstCommands = {
       limit,
     }),
 
-  getMessageDetail: <T = unknown>(
-    path: string,
-    messageNodeId: number,
-  ): Promise<T> => invoke<T>("pst_get_message_detail", { path, messageNodeId }),
+  getMessageDetail: <T = unknown>(path: string, messageNodeId: number): Promise<T> =>
+    invoke<T>("pst_get_message_detail", { path, messageNodeId }),
 
-  getMessageDetailSource: <T = unknown>(
-    source: HashSourceInput,
-    messageNodeId: number,
-  ): Promise<T> =>
+  getMessageDetailSource: <T = unknown>(source: HashSourceInput, messageNodeId: number): Promise<T> =>
     invoke<T>("pst_get_message_detail_source", { source, messageNodeId }),
 };
 
@@ -131,8 +111,7 @@ export const pstCommands = {
 // =============================================================================
 
 export const spreadsheetCommands = {
-  info: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("spreadsheet_info", { path }),
+  info: <T = unknown>(path: string): Promise<T> => invoke<T>("spreadsheet_info", { path }),
 
   infoSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("spreadsheet_info_source", { source }),
@@ -142,8 +121,7 @@ export const spreadsheetCommands = {
     sheetName: string,
     startRow?: number,
     maxRows?: number,
-  ): Promise<T> =>
-    invoke<T>("spreadsheet_read_sheet", { path, sheetName, startRow, maxRows }),
+  ): Promise<T> => invoke<T>("spreadsheet_read_sheet", { path, sheetName, startRow, maxRows }),
 
   readSheetSource: <T = unknown>(
     source: HashSourceInput,
@@ -164,8 +142,7 @@ export const spreadsheetCommands = {
 // =============================================================================
 
 export const officeCommands = {
-  readDocument: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("office_read_document", { path }),
+  readDocument: <T = unknown>(path: string): Promise<T> => invoke<T>("office_read_document", { path }),
 
   readDocumentSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("office_read_document_source", { source }),
@@ -176,22 +153,15 @@ export const officeCommands = {
 // =============================================================================
 
 export const sqliteCommands = {
-  getInfo: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("database_get_info", { path }),
+  getInfo: <T = unknown>(path: string): Promise<T> => invoke<T>("database_get_info", { path }),
 
   getInfoSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("database_get_info_source", { source }),
 
-  getTableSchema: <T = unknown>(
-    dbPath: string,
-    tableName: string,
-  ): Promise<T> =>
+  getTableSchema: <T = unknown>(dbPath: string, tableName: string): Promise<T> =>
     invoke<T>("database_get_table_schema", { dbPath, tableName }),
 
-  getTableSchemaSource: <T = unknown>(
-    source: HashSourceInput,
-    tableName: string,
-  ): Promise<T> =>
+  getTableSchemaSource: <T = unknown>(source: HashSourceInput, tableName: string): Promise<T> =>
     invoke<T>("database_get_table_schema_source", { source, tableName }),
 
   queryTable: <T = unknown>(
@@ -199,8 +169,7 @@ export const sqliteCommands = {
     tableName: string,
     page: number,
     pageSize: number,
-  ): Promise<T> =>
-    invoke<T>("database_query_table", { dbPath, tableName, page, pageSize }),
+  ): Promise<T> => invoke<T>("database_query_table", { dbPath, tableName, page, pageSize }),
 
   queryTableSource: <T = unknown>(
     source: HashSourceInput,

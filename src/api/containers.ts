@@ -30,11 +30,7 @@ export const containerCommands = {
    * Get children at a specific address (V2 API - fast, cached)
    * Use entry.first_child_addr to get children of a directory
    */
-  getChildrenAtAddr: (
-    path: string,
-    addr: number,
-    parentPath: string,
-  ): Promise<LazyLoadResult> =>
+  getChildrenAtAddr: (path: string, addr: number, parentPath: string): Promise<LazyLoadResult> =>
     invoke<LazyLoadResult>("container_get_children_at_addr_v2", {
       containerPath: path,
       addr,
@@ -44,8 +40,7 @@ export const containerCommands = {
   /**
    * Get lazy load settings
    */
-  getSettings: (): Promise<LazyLoadConfig> =>
-    invoke<LazyLoadConfig>("get_lazy_load_settings"),
+  getSettings: (): Promise<LazyLoadConfig> => invoke<LazyLoadConfig>("get_lazy_load_settings"),
 
   /**
    * Update lazy load settings

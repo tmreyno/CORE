@@ -1,6 +1,14 @@
 import { invoke } from "@/infrastructure/tauri/invoke";
 
-export function generateReport({ format, outputPath, report }: { format: unknown; outputPath: string; report: unknown }) {
+export function generateReport({
+  format,
+  outputPath,
+  report,
+}: {
+  format: unknown;
+  outputPath: string;
+  report: unknown;
+}) {
   return invoke<string>("generate_report", { format, outputPath, report });
 }
 

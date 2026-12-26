@@ -15,14 +15,12 @@ export const databaseCommands = {
   /**
    * Insert or update a file record
    */
-  upsertFile: (file: FileRecord): Promise<void> =>
-    invoke("db_upsert_file", { file }),
+  upsertFile: (file: FileRecord): Promise<void> => invoke("db_upsert_file", { file }),
 
   /**
    * Insert a hash record
    */
-  insertHash: (hash: HashRecord): Promise<void> =>
-    invoke("db_insert_hash", { hash }),
+  insertHash: (hash: HashRecord): Promise<void> => invoke("db_insert_hash", { hash }),
 
   /**
    * Insert a verification record
@@ -39,8 +37,7 @@ export const databaseCommands = {
   /**
    * Set a setting value
    */
-  setSetting: (key: string, value: string): Promise<void> =>
-    invoke("db_set_setting", { key, value }),
+  setSetting: (key: string, value: string): Promise<void> => invoke("db_set_setting", { key, value }),
 };
 
 // =============================================================================
@@ -51,6 +48,5 @@ export const systemCommands = {
   /**
    * Open path in system file manager
    */
-  openPath: (path: string): Promise<void> =>
-    invoke("plugin:opener|open_path", { path }),
+  openPath: (path: string): Promise<void> => invoke("plugin:opener|open_path", { path }),
 };

@@ -5,7 +5,25 @@
 // =============================================================================
 
 import { invoke } from "@/infrastructure/tauri/invoke";
-import type { HashSourceInput, ArtifactExtractionOptions, NormalizedArtifact, DbNormalizedArtifact, DbArtifactCategorySummary, DbArtifactEvidenceSummary, DbArtifactExtractorSummary, ProjectDbExtractArtifactRequest, ProjectDbExtractArtifactResult, ProjectDbCollectSystemIdentityRequest, ProjectDbCollectSystemIdentityResult, ProjectDbCollectBinaryArtifactsRequest, ProjectDbCollectBinaryArtifactsResult, DbSourceAnalysisRecord, DbSourceAnalysisCategorySummary, ProjectDbAnalyzeSourceRequest, ProjectDbAnalyzeSourceResult } from "./contracts";
+import type {
+  HashSourceInput,
+  ArtifactExtractionOptions,
+  NormalizedArtifact,
+  DbNormalizedArtifact,
+  DbArtifactCategorySummary,
+  DbArtifactEvidenceSummary,
+  DbArtifactExtractorSummary,
+  ProjectDbExtractArtifactRequest,
+  ProjectDbExtractArtifactResult,
+  ProjectDbCollectSystemIdentityRequest,
+  ProjectDbCollectSystemIdentityResult,
+  ProjectDbCollectBinaryArtifactsRequest,
+  ProjectDbCollectBinaryArtifactsResult,
+  DbSourceAnalysisRecord,
+  DbSourceAnalysisCategorySummary,
+  ProjectDbAnalyzeSourceRequest,
+  ProjectDbAnalyzeSourceResult,
+} from "./contracts";
 
 // =============================================================================
 // Artifact Commands
@@ -50,10 +68,7 @@ export const artifactCommands = {
   /**
    * List normalized artifacts by category.
    */
-  listByCategory: (
-    category: string,
-    limit?: number,
-  ): Promise<DbNormalizedArtifact[]> =>
+  listByCategory: (category: string, limit?: number): Promise<DbNormalizedArtifact[]> =>
     invoke<DbNormalizedArtifact[]>("project_db_list_artifacts_by_category", {
       category,
       limit,
@@ -63,25 +78,19 @@ export const artifactCommands = {
    * Summarize normalized artifacts by category.
    */
   summarizeByCategory: (): Promise<DbArtifactCategorySummary[]> =>
-    invoke<DbArtifactCategorySummary[]>(
-      "project_db_summarize_artifacts_by_category",
-    ),
+    invoke<DbArtifactCategorySummary[]>("project_db_summarize_artifacts_by_category"),
 
   /**
    * Summarize normalized artifacts by evidence file.
    */
   summarizeByEvidence: (): Promise<DbArtifactEvidenceSummary[]> =>
-    invoke<DbArtifactEvidenceSummary[]>(
-      "project_db_summarize_artifacts_by_evidence",
-    ),
+    invoke<DbArtifactEvidenceSummary[]>("project_db_summarize_artifacts_by_evidence"),
 
   /**
    * Summarize normalized artifacts by extractor engine.
    */
   summarizeByExtractor: (): Promise<DbArtifactExtractorSummary[]> =>
-    invoke<DbArtifactExtractorSummary[]>(
-      "project_db_summarize_artifacts_by_extractor",
-    ),
+    invoke<DbArtifactExtractorSummary[]>("project_db_summarize_artifacts_by_extractor"),
 
   /**
    * Extract a normalized artifact and persist it to the active project DB.
@@ -89,12 +98,9 @@ export const artifactCommands = {
   extractSourceAndInsert: (
     request: ProjectDbExtractArtifactRequest,
   ): Promise<ProjectDbExtractArtifactResult> =>
-    invoke<ProjectDbExtractArtifactResult>(
-      "project_db_extract_artifact_source",
-      {
-        request,
-      },
-    ),
+    invoke<ProjectDbExtractArtifactResult>("project_db_extract_artifact_source", {
+      request,
+    }),
 
   /**
    * Extract and persist known Windows/Linux/macOS system identity artifacts
@@ -103,12 +109,9 @@ export const artifactCommands = {
   collectSystemIdentitySources: (
     request: ProjectDbCollectSystemIdentityRequest,
   ): Promise<ProjectDbCollectSystemIdentityResult> =>
-    invoke<ProjectDbCollectSystemIdentityResult>(
-      "project_db_collect_system_identity_sources",
-      {
-        request,
-      },
-    ),
+    invoke<ProjectDbCollectSystemIdentityResult>("project_db_collect_system_identity_sources", {
+      request,
+    }),
 
   /**
    * Extract and persist known driver/module binary artifacts from a batch of
@@ -117,12 +120,9 @@ export const artifactCommands = {
   collectBinaryArtifactSources: (
     request: ProjectDbCollectBinaryArtifactsRequest,
   ): Promise<ProjectDbCollectBinaryArtifactsResult> =>
-    invoke<ProjectDbCollectBinaryArtifactsResult>(
-      "project_db_collect_binary_artifact_sources",
-      {
-        request,
-      },
-    ),
+    invoke<ProjectDbCollectBinaryArtifactsResult>("project_db_collect_binary_artifact_sources", {
+      request,
+    }),
 };
 
 // =============================================================================
@@ -150,9 +150,7 @@ export const sourceAnalysisCommands = {
    * Summarize persisted source analyses by primary signature category.
    */
   summarizeByCategory: (): Promise<DbSourceAnalysisCategorySummary[]> =>
-    invoke<DbSourceAnalysisCategorySummary[]>(
-      "project_db_summarize_source_analyses_by_category",
-    ),
+    invoke<DbSourceAnalysisCategorySummary[]>("project_db_summarize_source_analyses_by_category"),
 
   /**
    * Analyze a local file or container entry and persist the source-analysis record.
@@ -160,10 +158,7 @@ export const sourceAnalysisCommands = {
   analyzeSourceAndInsert: (
     request: ProjectDbAnalyzeSourceRequest,
   ): Promise<ProjectDbAnalyzeSourceResult> =>
-    invoke<ProjectDbAnalyzeSourceResult>(
-      "project_db_analyze_source_and_insert",
-      {
-        request,
-      },
-    ),
+    invoke<ProjectDbAnalyzeSourceResult>("project_db_analyze_source_and_insert", {
+      request,
+    }),
 };

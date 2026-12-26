@@ -1,6 +1,12 @@
 import { invoke } from "@/infrastructure/tauri/invoke";
 
-export function discoverCaseDocuments<T>({ evidencePath, previewOnly }: { evidencePath: string; previewOnly: boolean | null | undefined }) {
+export function discoverCaseDocuments<T>({
+  evidencePath,
+  previewOnly,
+}: {
+  evidencePath: string;
+  previewOnly: boolean | null | undefined;
+}) {
   return invoke<T>("discover_case_documents", { evidencePath, previewOnly });
 }
 

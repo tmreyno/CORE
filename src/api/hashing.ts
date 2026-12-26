@@ -5,7 +5,17 @@
 // =============================================================================
 
 import { invoke } from "@/infrastructure/tauri/invoke";
-import type { HashAlgorithm, HashSourceInput, HashSourceResult, ProjectDbHashRecord, DbHashAlgorithmSummary, ProjectDbVerificationRecord, DbVerificationResultSummary, ProjectDbHashSourceRequest, ProjectDbHashSourceResult } from "./contracts";
+import type {
+  HashAlgorithm,
+  HashSourceInput,
+  HashSourceResult,
+  ProjectDbHashRecord,
+  DbHashAlgorithmSummary,
+  ProjectDbVerificationRecord,
+  DbVerificationResultSummary,
+  ProjectDbHashSourceRequest,
+  ProjectDbHashSourceResult,
+} from "./contracts";
 
 // =============================================================================
 // Hash Commands
@@ -18,16 +28,13 @@ export const hashCommands = {
   computeSource: (
     source: HashSourceInput,
     algorithm: HashAlgorithm | string,
-  ): Promise<HashSourceResult> =>
-    invoke<HashSourceResult>("hash_source", { source, algorithm }),
+  ): Promise<HashSourceResult> => invoke<HashSourceResult>("hash_source", { source, algorithm }),
 
   /**
    * Hash a local file or container entry and persist the immutable hash record
    * to the active project database.
    */
-  computeSourceAndInsert: (
-    request: ProjectDbHashSourceRequest,
-  ): Promise<ProjectDbHashSourceResult> =>
+  computeSourceAndInsert: (request: ProjectDbHashSourceRequest): Promise<ProjectDbHashSourceResult> =>
     invoke<ProjectDbHashSourceResult>("project_db_hash_source_and_insert", {
       request,
     }),
@@ -36,9 +43,7 @@ export const hashCommands = {
    * Summarize stored project DB hashes by algorithm.
    */
   summarizeByAlgorithm: (): Promise<DbHashAlgorithmSummary[]> =>
-    invoke<DbHashAlgorithmSummary[]>(
-      "project_db_summarize_hashes_by_algorithm",
-    ),
+    invoke<DbHashAlgorithmSummary[]>("project_db_summarize_hashes_by_algorithm"),
 
   /**
    * Read all stored hashes for an evidence file.
@@ -61,42 +66,30 @@ export const hashCommands = {
     sourceId: string,
     algorithm: HashAlgorithm | string,
   ): Promise<ProjectDbHashRecord | null> =>
-    invoke<ProjectDbHashRecord | null>(
-      "project_db_get_latest_hash_for_source",
-      {
-        sourceId,
-        algorithm,
-      },
-    ),
+    invoke<ProjectDbHashRecord | null>("project_db_get_latest_hash_for_source", {
+      sourceId,
+      algorithm,
+    }),
 
   /**
    * Insert a hash verification record in the active project DB.
    */
-  insertVerification: (
-    verification: ProjectDbVerificationRecord,
-  ): Promise<void> =>
+  insertVerification: (verification: ProjectDbVerificationRecord): Promise<void> =>
     invoke("project_db_insert_verification", { v: verification }),
 
   /**
    * Read verification records for a stored hash.
    */
-  getVerificationsForHash: (
-    hashId: string,
-  ): Promise<ProjectDbVerificationRecord[]> =>
-    invoke<ProjectDbVerificationRecord[]>(
-      "project_db_get_verifications_for_hash",
-      {
-        hashId,
-      },
-    ),
+  getVerificationsForHash: (hashId: string): Promise<ProjectDbVerificationRecord[]> =>
+    invoke<ProjectDbVerificationRecord[]>("project_db_get_verifications_for_hash", {
+      hashId,
+    }),
 
   /**
    * Summarize stored hash verifications by result status.
    */
   summarizeVerificationsByResult: (): Promise<DbVerificationResultSummary[]> =>
-    invoke<DbVerificationResultSummary[]>(
-      "project_db_summarize_verifications_by_result",
-    ),
+    invoke<DbVerificationResultSummary[]>("project_db_summarize_verifications_by_result"),
 
   /**
    * Queue operations

@@ -3,7 +3,15 @@ import type { FFXProject } from "@/types/project";
 import type { DbFileRecord, DbHashRecord, DbVerificationRecord, DbOpenTabRecord } from "@/types";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
-export function createFoldersFromTemplate<T>({ caseName, rootPath, templateJson }: { caseName: string | null | undefined; rootPath: string; templateJson: string }) {
+export function createFoldersFromTemplate<T>({
+  caseName,
+  rootPath,
+  templateJson,
+}: {
+  caseName: string | null | undefined;
+  rootPath: string;
+  templateJson: string;
+}) {
   return invoke<T>("create_folders_from_template", { caseName, rootPath, templateJson });
 }
 
@@ -23,7 +31,15 @@ export function dbGetLastSession<T>() {
   return invoke<T>("db_get_last_session");
 }
 
-export function dbGetLatestHash<T>({ algorithm, fileId, segmentIndex }: { algorithm: string; fileId: string; segmentIndex: number | null | undefined }) {
+export function dbGetLatestHash<T>({
+  algorithm,
+  fileId,
+  segmentIndex,
+}: {
+  algorithm: string;
+  fileId: string;
+  segmentIndex: number | null | undefined;
+}) {
   return invoke<T>("db_get_latest_hash", { algorithm, fileId, segmentIndex });
 }
 
@@ -95,11 +111,25 @@ export function projectClearAutosave({ project_path }: { project_path: string })
   return invoke<void>("project_clear_autosave", { project_path });
 }
 
-export function projectCompare<T>({ project_a, project_b }: { project_a: TimelineProject; project_b: TimelineProject }) {
+export function projectCompare<T>({
+  project_a,
+  project_b,
+}: {
+  project_a: TimelineProject;
+  project_b: TimelineProject;
+}) {
   return invoke<T>("project_compare", { project_a, project_b });
 }
 
-export function projectCreateBackup({ backup_type, project_path, user }: { backup_type: string; project_path: string; user: string | null | undefined }) {
+export function projectCreateBackup({
+  backup_type,
+  project_path,
+  user,
+}: {
+  backup_type: string;
+  project_path: string;
+  user: string | null | undefined;
+}) {
   return invoke<string>("project_create_backup", { backup_type, project_path, user });
 }
 
@@ -139,7 +169,15 @@ export function projectLoad<T>({ path }: { path: string }) {
   return invoke<T>("project_load", { path });
 }
 
-export function projectMerge<T>({ project_a, project_b, strategy }: { project_a: TimelineProject; project_b: TimelineProject; strategy: string }) {
+export function projectMerge<T>({
+  project_a,
+  project_b,
+  strategy,
+}: {
+  project_a: TimelineProject;
+  project_b: TimelineProject;
+  strategy: string;
+}) {
   return invoke<T>("project_merge", { project_a, project_b, strategy });
 }
 
@@ -147,11 +185,27 @@ export function projectRecoverAutosave<T>({ project_path }: { project_path: stri
   return invoke<T>("project_recover_autosave", { project_path });
 }
 
-export function projectSyncBookmarks<T>({ overwrite, source, target }: { overwrite: boolean; source: TimelineProject; target: TimelineProject }) {
+export function projectSyncBookmarks<T>({
+  overwrite,
+  source,
+  target,
+}: {
+  overwrite: boolean;
+  source: TimelineProject;
+  target: TimelineProject;
+}) {
   return invoke<T>("project_sync_bookmarks", { overwrite, source, target });
 }
 
-export function projectSyncNotes<T>({ overwrite, source, target }: { overwrite: boolean; source: TimelineProject; target: TimelineProject }) {
+export function projectSyncNotes<T>({
+  overwrite,
+  source,
+  target,
+}: {
+  overwrite: boolean;
+  source: TimelineProject;
+  target: TimelineProject;
+}) {
   return invoke<T>("project_sync_notes", { overwrite, source, target });
 }
 
@@ -167,7 +221,17 @@ export function templateApply({ projectPath, templateId }: { projectPath: string
   return invoke<void>("template_apply", { projectPath, templateId });
 }
 
-export function templateCreateFromProject({ category, description, name, projectPath }: { category: string; description: string; name: string; projectPath: string }) {
+export function templateCreateFromProject({
+  category,
+  description,
+  name,
+  projectPath,
+}: {
+  category: string;
+  description: string;
+  name: string;
+  projectPath: string;
+}) {
   return invoke<string>("template_create_from_project", { category, description, name, projectPath });
 }
 

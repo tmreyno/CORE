@@ -5,7 +5,11 @@
 // =============================================================================
 
 import { Component, Show, For, createMemo, type Accessor } from "solid-js";
-import { HiOutlineExclamationTriangle, HiOutlineCheckCircle, HiOutlineStopCircle } from "@/shared/components/icons";
+import {
+  HiOutlineExclamationTriangle,
+  HiOutlineCheckCircle,
+  HiOutlineStopCircle,
+} from "@/shared/components/icons";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
 import type { AcquisitionTask, AcquisitionPhase } from "../hooks/types";
 import { ACQUISITION_PRIORITY } from "../hooks/types";
@@ -38,9 +42,7 @@ export const ProcessPhase: Component<ProcessPhaseProps> = (p) => {
 
   // Sort tasks by priority for display
   const sortedTasks = createMemo(() =>
-    [...p.tasks()].sort(
-      (a, b) => ACQUISITION_PRIORITY[a.type] - ACQUISITION_PRIORITY[b.type],
-    ),
+    [...p.tasks()].sort((a, b) => ACQUISITION_PRIORITY[a.type] - ACQUISITION_PRIORITY[b.type]),
   );
 
   return (
@@ -53,7 +55,10 @@ export const ProcessPhase: Component<ProcessPhaseProps> = (p) => {
             <span class="text-xs font-semibold text-txt">Acquiring...</span>
           </Show>
           <Show when={isComplete()}>
-            <Show when={p.completedCount() === p.totalTasks()} fallback={<HiOutlineExclamationTriangle class="w-4 h-4 text-warning" />}>
+            <Show
+              when={p.completedCount() === p.totalTasks()}
+              fallback={<HiOutlineExclamationTriangle class="w-4 h-4 text-warning" />}
+            >
               <HiOutlineCheckCircle class="w-4 h-4 text-success" />
             </Show>
             <span class="text-xs font-semibold text-txt">
@@ -63,10 +68,7 @@ export const ProcessPhase: Component<ProcessPhaseProps> = (p) => {
         </div>
         <div class="flex items-center gap-1.5">
           <Show when={isRunning()}>
-            <button
-              class="btn-sm text-error gap-1"
-              onClick={() => p.onCancel()}
-            >
+            <button class="btn-sm text-error gap-1" onClick={() => p.onCancel()}>
               <HiOutlineStopCircle class="w-4 h-4" />
               Cancel
             </button>

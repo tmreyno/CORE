@@ -19,10 +19,7 @@ export const projectDbCommands = {
 
   rebuildFts: (): Promise<void> => invoke("project_db_rebuild_fts"),
 
-  searchFts: (
-    query: string,
-    limit?: number,
-  ): Promise<ProjectDbFtsSearchResult[]> =>
+  searchFts: (query: string, limit?: number): Promise<ProjectDbFtsSearchResult[]> =>
     invoke<ProjectDbFtsSearchResult[]>("project_db_fts_search", {
       query,
       limit,
@@ -36,17 +33,13 @@ export const projectDbCommands = {
       invoke("project_db_update_annotation", { ann: annotation }),
 
     getForPath: (filePath: string): Promise<ProjectDbAnnotationRecord[]> =>
-      invoke<ProjectDbAnnotationRecord[]>(
-        "project_db_get_annotations_for_path",
-        {
-          filePath,
-        },
-      ),
+      invoke<ProjectDbAnnotationRecord[]>("project_db_get_annotations_for_path", {
+        filePath,
+      }),
 
     getAll: (): Promise<ProjectDbAnnotationRecord[]> =>
       invoke<ProjectDbAnnotationRecord[]>("project_db_get_all_annotations"),
 
-    delete: (id: string): Promise<void> =>
-      invoke("project_db_delete_annotation", { id }),
+    delete: (id: string): Promise<void> => invoke("project_db_delete_annotation", { id }),
   },
 };

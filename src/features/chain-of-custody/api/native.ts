@@ -1,7 +1,17 @@
 import type { DbCocItem, DbCocTransfer, DbCollectedItem, DbEvidenceCollection } from "@/types/projectDb";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
-export function exportEvidenceCollection({ caseNumber, data, format, outputPath }: { caseNumber: string; data: unknown; format: string; outputPath: string }) {
+export function exportEvidenceCollection({
+  caseNumber,
+  data,
+  format,
+  outputPath,
+}: {
+  caseNumber: string;
+  data: unknown;
+  format: string;
+  outputPath: string;
+}) {
   return invoke<string>("export_evidence_collection", { caseNumber, data, format, outputPath });
 }
 
@@ -9,7 +19,13 @@ export function projectDbDeleteEvidenceCollection<T>({ id }: { id: string }) {
   return invoke<T>("project_db_delete_evidence_collection", { id });
 }
 
-export function projectDbExportEvidenceCollectionPackage({ collectionId, outputPath }: { collectionId: string; outputPath: string }) {
+export function projectDbExportEvidenceCollectionPackage({
+  collectionId,
+  outputPath,
+}: {
+  collectionId: string;
+  outputPath: string;
+}) {
   return invoke<string>("project_db_export_evidence_collection_package", { collectionId, outputPath });
 }
 
@@ -25,7 +41,13 @@ export function projectDbImportEvidenceCollectionPackage<T>({ inputPath }: { inp
   return invoke<T>("project_db_import_evidence_collection_package", { inputPath });
 }
 
-export function projectDbUpdateEvidenceCollectionStatus<T>({ id, newStatus }: { id: string; newStatus: string }) {
+export function projectDbUpdateEvidenceCollectionStatus<T>({
+  id,
+  newStatus,
+}: {
+  id: string;
+  newStatus: string;
+}) {
   return invoke<T>("project_db_update_evidence_collection_status", { id, newStatus });
 }
 

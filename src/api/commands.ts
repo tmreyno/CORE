@@ -37,11 +37,18 @@ import { projectDbCommands } from "./projects";
 export * from "./projects";
 import { viewerCommands, documentCommands, imageCommands, binaryCommands } from "./preview";
 export * from "./preview";
-import { registryCommands, plistCommands, emailCommands, pstCommands, spreadsheetCommands, officeCommands, sqliteCommands } from "./documents";
+import {
+  registryCommands,
+  plistCommands,
+  emailCommands,
+  pstCommands,
+  spreadsheetCommands,
+  officeCommands,
+  sqliteCommands,
+} from "./documents";
 export * from "./documents";
 import { databaseCommands, systemCommands } from "./database";
 export * from "./database";
-
 
 // =============================================================================
 // Unified Commands Export

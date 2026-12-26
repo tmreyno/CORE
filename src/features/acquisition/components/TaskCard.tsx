@@ -6,7 +6,16 @@
 
 import { Component, Show, For, lazy, Suspense, type Accessor } from "solid-js";
 import { CoreProgressBar } from "@core-suite/icons";
-import { HiOutlineCircleStack, HiOutlineFolder, HiOutlineCpuChip, HiOutlineShieldExclamation, HiOutlineXCircle, HiOutlineArchiveBox, ChevronDownIcon, ChevronRightIcon } from "@/shared/components/icons";
+import {
+  HiOutlineCircleStack,
+  HiOutlineFolder,
+  HiOutlineCpuChip,
+  HiOutlineShieldExclamation,
+  HiOutlineXCircle,
+  HiOutlineArchiveBox,
+  ChevronDownIcon,
+  ChevronRightIcon,
+} from "@/shared/components/icons";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
 import type { AcquisitionTask, AcquisitionTaskType } from "../hooks/types";
 import { formatDuration, formatBytes } from "./dashboardModel";
@@ -85,7 +94,9 @@ export const TaskCard: Component<TaskCardProps> = (p) => {
           <span class="badge bg-accent/10 text-accent">Running</span>
         </Show>
         <Show when={isCompleted()}>
-          <span class="badge bg-success/10 text-success">{p.task.result?.verified === true ? "Verified" : "Done (unverified)"}</span>
+          <span class="badge bg-success/10 text-success">
+            {p.task.result?.verified === true ? "Verified" : "Done (unverified)"}
+          </span>
         </Show>
         <Show when={isFailed()}>
           <span class="badge bg-error/10 text-error">Failed</span>
@@ -119,7 +130,10 @@ export const TaskCard: Component<TaskCardProps> = (p) => {
         <div class="flex flex-col gap-0.5 px-2 pb-1.5 border-t border-border pt-1.5">
           <div class="flex items-center justify-between gap-2">
             <span class="text-2xs text-txt-muted">Output</span>
-            <span class="text-2xs font-mono text-txt break-all select-text" title={p.task.result!.outputPath}>
+            <span
+              class="text-2xs font-mono text-txt break-all select-text"
+              title={p.task.result!.outputPath}
+            >
               {p.task.result!.outputPath}
             </span>
           </div>
@@ -132,8 +146,11 @@ export const TaskCard: Component<TaskCardProps> = (p) => {
             <span class="text-2xs text-txt">{formatDuration(p.task.result!.durationMs)}</span>
           </div>
           <p class="text-xs text-txt-secondary">
-            {p.task.result!.verified === true ? "Verified. " : "Check the acquisition log and verify the output before review. "}
-            In CORE, open the examination project and choose Evidence → Add evidence for the first segment.
+            {p.task.result!.verified === true
+              ? "Verified. "
+              : "Check the acquisition log and verify the output before review. "}
+            In CORE, open the examination project and choose Evidence → Add evidence for the first
+            segment.
           </p>
           <Show when={Object.keys(p.task.result!.hashes).length > 0}>
             <For each={Object.entries(p.task.result!.hashes)}>

@@ -16,7 +16,15 @@ export function checkpointWithMode<T>({ mode }: { mode: string | null | undefine
   return invoke<T>("project_db_wal_checkpoint", { mode });
 }
 
-export function containerGetChildrenAtAddrV2<T>({ addr, containerPath, parentPath }: { addr: number; containerPath: string; parentPath: string }) {
+export function containerGetChildrenAtAddrV2<T>({
+  addr,
+  containerPath,
+  parentPath,
+}: {
+  addr: number;
+  containerPath: string;
+  parentPath: string;
+}) {
   return invoke<T>("container_get_children_at_addr_v2", { addr, containerPath, parentPath });
 }
 
@@ -92,11 +100,23 @@ export function projectDbGetCollectedItems<T>({ collectionId }: { collectionId: 
   return invoke<T>("project_db_get_collected_items", { collectionId });
 }
 
-export function projectDbGetEvidenceCollections<T>({ caseNumber }: { caseNumber: string | null | undefined }) {
+export function projectDbGetEvidenceCollections<T>({
+  caseNumber,
+}: {
+  caseNumber: string | null | undefined;
+}) {
   return invoke<T>("project_db_get_evidence_collections", { caseNumber });
 }
 
-export function readFileChunk<T>({ offset, path, size }: { offset: number; path: string; size: number }) {
+export function readFileChunk<T>({
+  offset,
+  path,
+  size,
+}: {
+  offset: number;
+  path: string;
+  size: number;
+}) {
   return invoke<T>("read_file_chunk", { offset, path, size });
 }
 

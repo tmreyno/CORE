@@ -1,11 +1,24 @@
-import type { ProjectDbHashRecord, ProjectDbVerificationRecord, HashSourceInput, ProjectDbHashSourceRequest } from "@/api/contracts";
+import type {
+  ProjectDbHashRecord,
+  ProjectDbVerificationRecord,
+  HashSourceInput,
+  ProjectDbHashSourceRequest,
+} from "@/api/contracts";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
 export function ad1HashSegments({ algorithm, inputPath }: { algorithm: string; inputPath: string }) {
   return invoke<string>("ad1_hash_segments", { algorithm, inputPath });
 }
 
-export function batchHashWithLimits<T>({ algorithm, concurrencyOverrides, files }: { algorithm: string; concurrencyOverrides: Record<string, number> | null | undefined; files: unknown[] }) {
+export function batchHashWithLimits<T>({
+  algorithm,
+  concurrencyOverrides,
+  files,
+}: {
+  algorithm: string;
+  concurrencyOverrides: Record<string, number> | null | undefined;
+  files: unknown[];
+}) {
   return invoke<T>("batch_hash", { algorithm, concurrencyOverrides, files });
 }
 

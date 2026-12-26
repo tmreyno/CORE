@@ -5,7 +5,15 @@
 // =============================================================================
 
 import { invoke } from "@/infrastructure/tauri/invoke";
-import type { HashSourceInput, ExifMetadata, SourceAnalysisOptions, ViewerBinaryInfo, ViewerBinaryBase64Chunk, ViewerTextChunk, SourceAnalysis } from "./contracts";
+import type {
+  HashSourceInput,
+  ExifMetadata,
+  SourceAnalysisOptions,
+  ViewerBinaryInfo,
+  ViewerBinaryBase64Chunk,
+  ViewerTextChunk,
+  SourceAnalysis,
+} from "./contracts";
 import type { FileTypeInfo, ParsedMetadata } from "../types/viewer";
 
 // =============================================================================
@@ -28,19 +36,13 @@ export const viewerCommands = {
   /**
    * Analyze a local file for hex/data review.
    */
-  analyzePath: (
-    path: string,
-    options?: SourceAnalysisOptions,
-  ): Promise<SourceAnalysis> =>
+  analyzePath: (path: string, options?: SourceAnalysisOptions): Promise<SourceAnalysis> =>
     invoke<SourceAnalysis>("viewer_analyze_path", { path, options }),
 
   /**
    * Analyze a local file or container entry through the shared byte-source engine.
    */
-  analyzeSource: (
-    source: HashSourceInput,
-    options?: SourceAnalysisOptions,
-  ): Promise<SourceAnalysis> =>
+  analyzeSource: (source: HashSourceInput, options?: SourceAnalysisOptions): Promise<SourceAnalysis> =>
     invoke<SourceAnalysis>("viewer_analyze_source", { source, options }),
 
   getBinaryInfo: (path: string): Promise<ViewerBinaryInfo> =>
@@ -94,14 +96,12 @@ export const viewerCommands = {
 // =============================================================================
 
 export const documentCommands = {
-  read: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("document_read", { path }),
+  read: <T = unknown>(path: string): Promise<T> => invoke<T>("document_read", { path }),
 
   readSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("document_read_source", { source }),
 
-  getMetadata: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("document_get_metadata", { path }),
+  getMetadata: <T = unknown>(path: string): Promise<T> => invoke<T>("document_get_metadata", { path }),
 
   getMetadataSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
     invoke<T>("document_get_metadata_source", { source }),
@@ -109,9 +109,8 @@ export const documentCommands = {
   detectContentFormat: <T = unknown>(path: string): Promise<T> =>
     invoke<T>("detect_content_format", { path }),
 
-  detectContentFormatSource: <T = unknown>(
-    source: HashSourceInput,
-  ): Promise<T> => invoke<T>("detect_content_format_source", { source }),
+  detectContentFormatSource: <T = unknown>(source: HashSourceInput): Promise<T> =>
+    invoke<T>("detect_content_format_source", { source }),
 };
 
 // =============================================================================
@@ -122,8 +121,7 @@ export const imageCommands = {
   /**
    * Extract EXIF metadata from a local image file.
    */
-  extractExif: (path: string): Promise<ExifMetadata> =>
-    invoke<ExifMetadata>("exif_extract", { path }),
+  extractExif: (path: string): Promise<ExifMetadata> => invoke<ExifMetadata>("exif_extract", { path }),
 
   /**
    * Extract EXIF metadata from a local file or supported container entry.
@@ -140,8 +138,7 @@ export const binaryCommands = {
   /**
    * Analyze a PE/ELF/Mach-O binary from a local file path.
    */
-  analyze: <T = unknown>(path: string): Promise<T> =>
-    invoke<T>("binary_analyze", { path }),
+  analyze: <T = unknown>(path: string): Promise<T> => invoke<T>("binary_analyze", { path }),
 
   /**
    * Analyze a PE/ELF/Mach-O binary from a local file or supported container entry.
