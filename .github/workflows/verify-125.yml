@@ -1,0 +1,127 @@
+name: Verify published CORE v0.1.125
+on:
+  push:
+    branches: [ci/verify-core-0.1.125]
+permissions:
+  contents: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, ubuntu-26.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Download and check published binaries
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, sys, subprocess
+          files = {'CORE-FFX.app.tar.gz': '971b428800b2f7c1a8f40c9c106fa120db86538dcdaead121501180632b75bd2', 'CORE-FFX.app.tar.gz.sig': '83db4ae69980e648ed448643c2850666596e09f801a333634d9dbf154e6a93ba', 'CORE-FFX_0.1.125_aarch64.dmg': 'e6cd0c3020247d3da015b76c42a8b4fc0d9cfb3b66e8ca7f2cf774a11f1312d0', 'CORE-FFX_0.1.125_amd64.AppImage': '619b979ae305dff9b445220715cbd7e6e81e8e07061847f692ea4145b3d39b0b', 'CORE-FFX_0.1.125_amd64.AppImage.sig': '975992f866ed21c9155801b203c8c87173be03ef5f4fce9600fc9a99c59ef7dd', 'CORE-FFX_0.1.125_amd64.deb': 'ef5f98f71fc332ae0f76a65b4a3d729dd3f9730ddd17bf365f468fb75b8dac6e', 'CORE-FFX_0.1.125_x64-setup.exe': '3c28eea799b6bfc5e7642f8c6633877536aca92265a2d6fe5bdef3b74b5a9ac1', 'CORE-FFX_0.1.125_x64-setup.exe.sig': '3d91f252409a719e8089e0028898f144314de0dbebe91fc0753bafd8df900a73', 'CORE-FFX_0.1.125_x64_en-US.msi': '954cc48a79f0795bca60c556e797314d60053c1223154cd509f2cb6e60f141f0', 'latest.json': '75d2a9e6d923fef58246cff948e8e945380ee479a62825e616a86d0e5921314a'}
+          suffixes = {'darwin':('.dmg','.tar.gz'),'win32':('.exe','.msi'),'linux':('.AppImage','.deb')}[sys.platform]
+          for suffix in suffixes:
+              name, = [f for f in files if f.endswith(suffix)]
+              subprocess.run(['curl','-fLsS','--retry','4','-o',name,'https://github.com/tmreyno/CORE/releases/download/v0.1.125/'+name],check=True)
+              with open(name,'rb') as f:
+                  digest=hashlib.sha256(f.read()).hexdigest()
+              assert digest == files[name], name
+              print(name, digest)
+          PY
+      - name: Check Apple Silicon disk image and launch signed app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          hdiutil verify *.dmg
+          mkdir image
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/image" *.dmg
+          trap 'hdiutil detach "$PWD/image"' EXIT
+          ditto image/CORE-FFX.app CORE-FFX.app
+          mkdir updater
+          tar -xzf CORE-FFX.app.tar.gz -C updater
+          for app in CORE-FFX.app updater/CORE-FFX.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=2 "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.1.125
+            lipo "$app/Contents/MacOS/core-ffx" -verify_arch arm64
+          done
+          cmp CORE-FFX.app/Contents/MacOS/core-ffx updater/CORE-FFX.app/Contents/MacOS/core-ffx
+          spctl --assess --type execute -vv CORE-FFX.app
+          open -n CORE-FFX.app
+          sleep 12
+          pgrep -fl '/CORE-FFX.app/Contents/MacOS/core-ffx'
+          swift -e 'import AppKit
+          let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.core-ffx.desktop")
+          guard let app = apps.first,app.isFinishedLaunching else {fatalError("App did not finish launching")}
+          print("Launched CORE-FFX",app.processIdentifier)
+          app.terminate()'
+      - name: Test MSI payload and NSIS installation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-Item *.msi).FullName
+          $setup = (Get-Item *-setup.exe).FullName
+          Get-AuthenticodeSignature $msi,$setup | Format-Table Path,Status
+          $stage = Join-Path $env:RUNNER_TEMP 'CORE-MSI'
+          $dest = Join-Path $env:RUNNER_TEMP 'CORE-NSIS'
+          $r = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$stage`"" -PassThru -Wait
+          if ($r.ExitCode -ne 0) { throw "MSI extraction failed $($r.ExitCode)" }
+          $r = Start-Process $setup -ArgumentList "/S /D=$dest" -PassThru -Wait
+          if ($r.ExitCode -ne 0) { throw "NSIS installation failed $($r.ExitCode)" }
+          foreach ($dir in @($stage,$dest)) {
+            $exe = Get-ChildItem $dir -Filter core-ffx.exe -Recurse | Select-Object -First 1
+            if (!$exe) { throw "Missing executable in $dir" }
+            $version = $exe.VersionInfo.ProductVersion
+            Write-Host "$($exe.FullName) version $version"
+            if ($version -notmatch '^0\.1\.125(\.0)?$') { throw "Version mismatch" }
+            $p = Start-Process $exe.FullName -PassThru
+            try {
+              for ($i=0; $i -lt 40; $i++) {
+                Start-Sleep 1
+                $p.Refresh()
+                if ($p.HasExited) {throw "Premature exit $($p.ExitCode)"}
+                if ($p.MainWindowHandle -ne 0 -and $p.Responding) {break}
+              }
+              Start-Sleep 5
+              $p.Refresh()
+              if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Missing responsive window'}
+              Write-Host "Responsive CORE window $($p.MainWindowTitle)"
+            } finally {
+              if (!$p.HasExited) {Stop-Process -Id $p.Id}
+            }
+          }
+      - name: Launch the Debian and AppImage packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+          test "$(dpkg-deb -f *.deb Version)" = 0.1.125
+          test "$(dpkg-deb -f *.deb Architecture)" = amd64
+          sudo apt-get install -y ./*.deb
+          chmod +x *.AppImage
+          ./*.AppImage --appimage-extract > /dev/null
+          cat >smoke.sh <<'SH'
+          set -eu
+          "$1" >app.log 2>&1 &
+          pid=$!
+          trap 'cat app.log; kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 45); do
+            kill -0 "$pid"
+            if xdotool search --onlyvisible --name 'CORE-FFX'; then
+              sleep 5
+              kill -0 "$pid"
+              xdotool search --onlyvisible --name 'CORE-FFX' getwindowname
+              echo "Launched $1"
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+          SH
+          for app in /usr/bin/core-ffx "$PWD/squashfs-root/AppRun"; do
+            xvfb-run -a dbus-run-session -- bash smoke.sh "$app"
+          done
