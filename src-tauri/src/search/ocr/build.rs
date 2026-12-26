@@ -18,6 +18,7 @@ pub fn build() {
     println!("cargo:rerun-if-changed={src}");
     println!("cargo:rerun-if-changed=src/search/ocr/build.rs");
     println!("cargo:rerun-if-env-changed=SDKROOT");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let object = out.join("vision.o");
     let archive = out.join("libcore_ocr.a");
@@ -46,6 +47,27 @@ pub fn build() {
     assert!(pack.success(), "Unable to archive the Vision OCR bridge");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=core_ocr");
+    // Clang lowers @available to a compiler-rt call for deployment targets
+    // before macOS 10.15. Rust's final link omits Clang's default libraries.
+    // Use the same Xcode toolchain as the bridge and pull only needed objects.
+    let runtime = Command::new("xcrun")
+        .args(["clang", "-arch", arch, "-print-file-name=libclang_rt.osx.a"])
+        .output()
+        .expect("Locate the macOS Clang runtime");
+    let library = PathBuf::from(
+        String::from_utf8(runtime.stdout)
+            .expect("Clang runtime path")
+            .trim(),
+    );
+    assert!(
+        runtime.status.success() && library.is_file(),
+        "Missing macOS Clang runtime"
+    );
+    println!(
+        "cargo:rustc-link-search=native={}",
+        library.parent().unwrap().display()
+    );
+    println!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");
     println!("cargo:rustc-link-lib=objc");
     for framework in ["Foundation", "Vision", "ImageIO", "CoreGraphics"] {
         println!("cargo:rustc-link-lib=framework={framework}");
