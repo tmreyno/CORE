@@ -63,3 +63,41 @@ it("restores the visible center independently of the last layout", () => {
   expect(restore("unexpected")?.center).toBe("viewer");
   expect(restore()?.timeline).toBe(true);
 });
+
+it("retains saved search dates and rejects malformed filters without widening the search", () => {
+  const createdAt = "2026-11-21T12:22:33.400Z";
+  const item = { id: "id", name: "first", query: "quoted", createdAt,
+    filters: { containerPath: "/case/A.E01", dateRange: { start: createdAt } } };
+  const restored = readWorkspace({ review_workspace: { version: 1, search: {
+    query: "", saved: { projectId: "project", items: [
+      null, item, { ...item, query: "duplicate" },
+      { ...item, id: "empty", filters: { containerPath: "" } },
+      { ...item, id: "broken", filters: { containerPath: 42 } },
+      { ...item, id: "broad", filters: { source: "unknown" } },
+      { ...item, id: "range", filters: { sizeRange: { min: "bad" } } },
+      { ...item, id: "time", filters: { dateRange: { end: "wrong" } } },
+    ] },
+  } } });
+  expect(restored?.search?.saved).toEqual({ projectId: "project", items: [
+    { ...item, createdAt: new Date(createdAt), filters: { ...item.filters, dateRange: { start: new Date(createdAt) } } },
+  ] });
+});
+
+it("does not broaden an invalid active search or discard independent saved searches", () => {
+  const createdAt = "2026-11-21T12:22:33.400Z";
+  const item = { id: "saved", name: "safe", query: "safe", createdAt, filters: { containerPath: "/case/A.E01" } };
+  const restore = (filters: unknown) => readWorkspace({ review_workspace: { version: 1, search: {
+    query: "secret", filters, saved: { projectId: "case", items: [item] },
+    resultId: "b", scroll: 300, pages: [{ cursor: "stale", start: 200 }],
+  } } })?.search;
+  for (const damaged of [null, { containerPath: 123 }, { containerPath: " " }, { fileTypes: [false] },
+    { sizeRange: { min: -1 } }, { source: "unknown" }]) {
+    const search = restore(damaged);
+    expect(search).toMatchObject({ query: "", resultId: "", scroll: 0, pages: [] });
+    expect(search?.saved?.items[0].query).toBe("safe");
+  }
+  expect(restore({ ...item.filters, dateRange: { start: createdAt } })).toMatchObject({
+    query: "secret", filters: { ...item.filters, dateRange: { start: new Date(createdAt) } },
+    pages: [{ cursor: "stale", start: 200 }],
+  });
+});

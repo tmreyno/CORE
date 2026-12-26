@@ -486,35 +486,66 @@ fn migrate_cached_hashes(
     evidence_file_ids_by_path: &mut HashMap<String, String>,
     migration_time: &str,
 ) -> SqlResult<()> {
-    let mut seen = HashSet::new();
-
-    if let Some(ref cache) = project.evidence_cache {
-        for (file_path, hash) in &cache.computed_hashes {
+    // A digest may appear in the cache and in multiple historical comparisons.
+    // Insert the full records first, keeping their actual comparison times.
+    let mut compared = HashSet::new();
+    for (file_path, hashes) in &project.hash_history.files {
+        for hash in hashes {
+            // Embedded references remain in the source metadata and project
+            // history. Their dates do not document an examiner calculation.
+            if hash.source.as_deref() == Some("stored")
+                || hash.timestamp_recorded == Some(false)
+                || hash.computed_at.trim().is_empty()
+            {
+                continue;
+            }
             migrate_hash_record(
                 conn,
                 evidence_file_ids_by_path,
-                &mut seen,
+                &mut compared,
                 file_path,
                 &hash.algorithm,
-                &hash.hash,
-                non_empty_or(&hash.computed_at, migration_time),
-                None,
+                &hash.hash_value,
+                &hash.computed_at,
+                hash.verification.as_ref().filter(|_| {
+                    matches!(hash.source.as_deref(), None | Some("computed" | "verified"))
+                        && matches!(hash.comparison_source.as_deref(), None | Some("stored"))
+                }),
+                false,
                 migration_time,
             )?;
         }
     }
 
-    for (file_path, hashes) in &project.hash_history.files {
-        for hash in hashes {
+    if let Some(ref cache) = project.evidence_cache {
+        for (file_path, hash) in &cache.computed_hashes {
+            if hash.computed_at.trim().is_empty() {
+                continue;
+            }
+            // A cache flag by itself is never a reference value. A history-only
+            // comparison also cannot stand in for a stored digest comparison.
+            let comparison = match (hash.verified, hash.verified_against.as_ref()) {
+                (Some(matches), Some(expected))
+                    if matches!(hash.comparison_source.as_deref(), None | Some("stored")) =>
+                {
+                    Some(crate::project::ProjectVerification {
+                        result: if matches { "match" } else { "mismatch" }.into(),
+                        verified_against: expected.clone(),
+                        verified_at: hash.computed_at.clone(),
+                    })
+                }
+                _ => None,
+            };
             migrate_hash_record(
                 conn,
                 evidence_file_ids_by_path,
-                &mut seen,
+                &mut compared,
                 file_path,
                 &hash.algorithm,
-                &hash.hash_value,
-                non_empty_or(&hash.computed_at, migration_time),
-                hash.verification.as_ref(),
+                &hash.hash,
+                &hash.computed_at,
+                comparison.as_ref(),
+                true,
                 migration_time,
             )?;
         }
@@ -527,12 +558,13 @@ fn migrate_cached_hashes(
 fn migrate_hash_record(
     conn: &rusqlite::Connection,
     evidence_file_ids_by_path: &mut HashMap<String, String>,
-    seen: &mut HashSet<String>,
+    compared: &mut HashSet<String>,
     file_path: &str,
     algorithm: &str,
     hash_value: &str,
     computed_at: &str,
     verification: Option<&crate::project::ProjectVerification>,
+    cache_summary: bool,
     migration_time: &str,
 ) -> SqlResult<()> {
     let algorithm = match HashAlgorithm::from_str(algorithm) {
@@ -556,10 +588,10 @@ fn migrate_hash_record(
         return Ok(());
     }
 
-    let dedupe_key = format!("{file_path}\0{canonical_algorithm}\0{hash_value}");
-    if !seen.insert(dedupe_key.clone()) {
-        return Ok(());
-    }
+    let dedupe_key = format!(
+        "{file_path}\0{canonical_algorithm}\0{}",
+        hash_value.to_ascii_lowercase()
+    );
 
     let file_id = ensure_evidence_file(conn, evidence_file_ids_by_path, file_path, migration_time)?;
     let source_ref_json = serde_json::json!({
@@ -588,24 +620,48 @@ fn migrate_hash_record(
 
     if let Some(verification) = verification {
         let expected_hash = verification.verified_against.trim();
-        if is_valid_hash(expected_hash, algorithm) {
+        if cache_summary && compared.contains(&hash_id) {
+            return Ok(());
+        }
+        compared.insert(hash_id.clone());
+        let result = if hash_value.eq_ignore_ascii_case(expected_hash) {
+            "match"
+        } else {
+            "mismatch"
+        };
+        if is_valid_hash(expected_hash, algorithm)
+            && verification.result == result
+            && chrono::DateTime::parse_from_rfc3339(&verification.verified_at).is_ok()
+        {
+            // Two stored references may be checked at the same instant.
+            // Keep each result so the report can expose conflicting outcomes.
+            // An earlier importer used only the timestamp in the row ID.
+            let event = format!("{hash_id}\0{}", verification.verified_at);
+            let legacy_id = stable_id("cached_verification", &event);
+            let id = stable_id(
+                "cached_verification",
+                &format!("{event}\0{}", expected_hash.to_ascii_lowercase()),
+            );
             conn.execute(
                 "INSERT OR IGNORE INTO verifications (id, hash_id, verified_at, result, expected_hash, actual_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
+                     SELECT 1 FROM verifications WHERE id=?7 AND expected_hash=?5 COLLATE NOCASE
+                 )",
                 params![
-                    stable_id("cached_verification", &format!("{hash_id}\0{}", verification.verified_at)),
+                    id,
                     hash_id,
-                    non_empty_or(&verification.verified_at, computed_at),
-                    non_empty_or(&verification.result, "match"),
+                    verification.verified_at,
+                    result,
                     expected_hash,
                     hash_value,
+                    legacy_id,
                 ],
             )?;
         } else {
             warn!(
                 path = file_path,
                 algorithm = canonical_algorithm,
-                "Skipping cached project hash verification with invalid expected digest"
+                "Skipping incomplete or contradictory cached project comparison"
             );
         }
     }
@@ -676,5 +732,209 @@ fn non_empty_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
         fallback
     } else {
         value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::{
+        CachedFileHash, EvidenceCache, FFXProject, ProjectFileHash, ProjectVerification,
+    };
+
+    #[test]
+    fn repeated_digest_keeps_each_explicit_comparison_and_ignores_redundant_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("case.ffxdb")).unwrap();
+        let path = "/case/drive.E01".to_string();
+        let mut project = FFXProject::new("/case");
+        let digest = "a".repeat(64);
+        let at = "2026-02-16T10:00:00Z";
+        project.evidence_cache = Some(EvidenceCache {
+            computed_hashes: [(
+                path.clone(),
+                CachedFileHash {
+                    algorithm: "SHA-256".into(),
+                    hash: digest.to_uppercase(),
+                    verified: Some(true),
+                    verified_against: Some(digest.clone()),
+                    comparison_source: Some("stored".into()),
+                    computed_at: at.into(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        });
+        let history = |second: u8, result: &str, expected: &str| ProjectFileHash {
+            timestamp_recorded: None,
+            source: Some("verified".into()),
+            comparison_source: Some("stored".into()),
+            algorithm: "SHA256".into(),
+            hash_value: digest.clone(),
+            computed_at: at.into(),
+            verification: Some(ProjectVerification {
+                result: result.into(),
+                verified_against: expected.into(),
+                verified_at: format!("2026-02-16T10:00:{second:02}Z"),
+            }),
+        };
+        let other = "b".repeat(64);
+        project.hash_history.files.insert(
+            path.clone(),
+            vec![
+                history(1, "match", &digest),
+                history(2, "mismatch", &other),
+                history(2, "mismatch", &other.to_uppercase()),
+                history(2, "match", &digest),
+                history(3, "pending", &digest),
+                history(4, "", &digest),
+                history(5, "match", &other),
+                history(6, "mismatch", &digest),
+                history(7, "match", "bad"),
+                ProjectFileHash {
+                    source: Some("stored".into()),
+                    ..history(8, "match", &digest)
+                },
+                ProjectFileHash {
+                    comparison_source: Some("history".into()),
+                    ..history(9, "match", &digest)
+                },
+            ],
+        );
+        db.migrate_from_project(&project).unwrap();
+        db.migrate_from_project(&project).unwrap();
+        let hashes = db.get_hashes_for_file(&path).unwrap();
+        assert_eq!(hashes.len(), 1);
+        let rows = db.get_verifications_for_hash(&hashes[0].id).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[..2]
+            .iter()
+            .all(|r| r.verified_at == "2026-02-16T10:00:02Z"));
+        assert_eq!(
+            db.latest_verification_results().unwrap()[&hashes[0].id],
+            "conflict"
+        );
+        assert_eq!(rows[2].verified_at, "2026-02-16T10:00:01Z");
+        assert_eq!(rows[2].result, "match");
+
+        let legacy_id = stable_id(
+            "cached_verification",
+            &format!("{}\0{}", hashes[0].id, rows[2].verified_at),
+        );
+        db.conn
+            .lock()
+            .execute(
+                "UPDATE verifications SET id=?1 WHERE id=?2",
+                params![legacy_id, rows[2].id],
+            )
+            .unwrap();
+        db.migrate_from_project(&project).unwrap();
+        assert_eq!(
+            db.get_verifications_for_hash(&hashes[0].id).unwrap().len(),
+            3
+        );
+    }
+
+    #[test]
+    fn cache_verification_requires_a_real_comparison_and_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("case.ffxdb")).unwrap();
+        let mut project = FFXProject::new("/case");
+        let at = "2026-02-16T10:00:00Z";
+        let digest = "c".repeat(32);
+        let cached = |source: &str, timestamp: &str, expected: Option<String>| CachedFileHash {
+            algorithm: "MD5".into(),
+            hash: digest.clone(),
+            verified: Some(true),
+            verified_against: expected,
+            comparison_source: Some(source.into()),
+            computed_at: timestamp.into(),
+        };
+        project.evidence_cache = Some(EvidenceCache {
+            computed_hashes: [
+                ("stored".into(), cached("stored", at, Some(digest.clone()))),
+                (
+                    "history".into(),
+                    cached("history", at, Some(digest.clone())),
+                ),
+                ("missing".into(), cached("stored", at, None)),
+                ("untimed".into(), cached("stored", "", Some(digest.clone()))),
+                (
+                    "contradiction".into(),
+                    cached("stored", at, Some("e".repeat(32))),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        });
+        db.migrate_from_project(&project).unwrap();
+        assert_eq!(db.get_stats().unwrap().total_verifications, 1);
+        let hash = &db.get_hashes_for_file("stored").unwrap()[0];
+        let rows = db.get_verifications_for_hash(&hash.id).unwrap();
+        assert_eq!(rows[0].verified_at, at);
+    }
+
+    #[test]
+    fn stored_dates_remain_project_metadata_and_do_not_seed_computations() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("case.ffxdb")).unwrap();
+        let mut project = FFXProject::new("/case");
+        let history = |source: &str, computed_at: &str, recorded: Option<bool>, digest: &str| {
+            ProjectFileHash {
+                timestamp_recorded: recorded,
+                source: Some(source.into()),
+                comparison_source: None,
+                algorithm: "MD5".into(),
+                hash_value: digest.repeat(32),
+                computed_at: computed_at.into(),
+                verification: None,
+            }
+        };
+        let epoch = "1970-01-01T00:00:00.000Z";
+        project.hash_history.files.insert(
+            "image".into(),
+            vec![
+                history("stored", epoch, None, "a"),
+                history("stored", "", Some(false), "b"),
+                history("stored", "2026-12-25 6:8:3", Some(true), "c"),
+                history("computed", "", None, "d"),
+                history("computed", "2026-01-02T03:04:05Z", Some(true), "a"),
+            ],
+        );
+        db.migrate_from_project(&project).unwrap();
+        let hashes = db.get_hashes_for_file("image").unwrap();
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(hashes[0].computed_at, "2026-01-02T03:04:05Z");
+        assert_eq!(project.hash_history.files["image"].len(), 5);
+
+        // An existing project can still contain a cached epoch reference.
+        // Summary reads must neither rewrite it nor obscure real computations.
+        db.conn.lock().execute(
+            "INSERT INTO hashes(id,file_id,algorithm,hash_value,computed_at,source)
+             VALUES ('old','image','SHA-1',?1,?2,'cached'),('real','image','SHA-256',?3,?2,'computed')",
+            rusqlite::params!["e".repeat(40),epoch,"f".repeat(64)],
+        ).unwrap();
+        let rows = db.summarize_hashes_by_algorithm().unwrap();
+        assert!(rows
+            .iter()
+            .find(|r| r.algorithm == "SHA-1")
+            .unwrap()
+            .latest_computed_at
+            .is_none());
+        assert_eq!(
+            rows.iter()
+                .find(|r| r.algorithm == "SHA-256")
+                .unwrap()
+                .latest_computed_at
+                .as_deref(),
+            Some(epoch)
+        );
+        assert!(db
+            .get_hashes_for_file("image")
+            .unwrap()
+            .iter()
+            .any(|h| h.id == "old" && h.computed_at == epoch));
     }
 }

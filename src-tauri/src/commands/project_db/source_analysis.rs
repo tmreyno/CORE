@@ -6,11 +6,14 @@
 
 //! Tauri commands for persisted source byte-analysis records.
 
-use super::with_project_db;
+use super::{with_project_db, with_project_db_result};
 use crate::commands::hash::{open_hash_source, HashSourceInput};
 use crate::common::{analyze_byte_source, SourceAnalysis, SourceAnalysisOptions};
-use crate::project_db::{DbEvidenceFile, DbSourceAnalysisCategorySummary, DbSourceAnalysisRecord};
+use crate::project_db::{
+    DbEvidenceFile, DbSourceAnalysisCategorySummary, DbSourceAnalysisRecord, ProjectDatabase,
+};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 const DEFAULT_SOURCE_ANALYZER: &str = "core-source-analysis";
 const MAX_SOURCE_ANALYZER_CHARS: usize = 128;
@@ -93,6 +96,7 @@ pub async fn project_db_analyze_source_and_insert(
         .map(|file| file.id.clone())
         .or(evidence_file_id);
     let analyzer = normalize_source_analyzer(analyzer);
+    let owner = with_project_db(window.label(), |db| Ok(Arc::clone(&db.instance)))?;
     let analysis = tauri::async_runtime::spawn_blocking(move || {
         let byte_source = open_hash_source(&source)?;
         analyze_byte_source(byte_source.as_ref(), options.unwrap_or_default())
@@ -100,17 +104,32 @@ pub async fn project_db_analyze_source_and_insert(
     })
     .await
     .map_err(|e| format!("Internal source analysis error: {e}"))??;
-    let record = source_analysis_to_db_record(&analysis, resolved_evidence_id, analyzer)?;
-
-    with_project_db(window.label(), |db| {
-        if let Some(file) = &evidence_file {
-            db.upsert_evidence_file(file)?;
-        }
-        db.upsert_source_analysis(&record)?;
-        Ok(())
+    let mut record = source_analysis_to_db_record(&analysis, resolved_evidence_id, analyzer)?;
+    with_project_db_result(window.label(), |db| {
+        persist_analysis(
+            db,
+            &owner,
+            evidence_file.as_ref(),
+            &analysis.source_ref,
+            &mut record,
+        )
     })?;
 
     Ok(ProjectDbAnalyzeSourceResult { analysis, record })
+}
+
+fn persist_analysis(
+    db: &ProjectDatabase,
+    owner: &Arc<()>,
+    file: Option<&DbEvidenceFile>,
+    source: &crate::common::EvidenceSourceRef,
+    record: &mut DbSourceAnalysisRecord,
+) -> Result<(), String> {
+    if !Arc::ptr_eq(&db.instance, owner) {
+        return Err("Project changed during source analysis. The result was not saved.".into());
+    }
+    db.save_source_analysis(file, source, record)
+        .map_err(|e| format!("Project DB error: {e}"))
 }
 
 fn source_analysis_to_db_record(
@@ -445,6 +464,144 @@ mod tests {
             indicators: Vec::new(),
             ascii_preview: String::new(),
         }
+    }
+
+    #[test]
+    fn source_analysis_binds_exact_outer_path_and_preserves_legacy_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.ffxdb");
+        let old = ProjectDatabase::open(&path).unwrap();
+        let stale = Arc::clone(&old.instance);
+        drop(old);
+        let db = ProjectDatabase::open(&path).unwrap();
+        let owner = Arc::clone(&db.instance);
+        let file = DbEvidenceFile {
+            id: "e-1".into(),
+            path: "/case/disk.E01".into(),
+            filename: "disk.E01".into(),
+            container_type: "E01".into(),
+            total_size: 1024,
+            segment_count: 1,
+            discovered_at: "2026-02-16T10:00:00Z".into(),
+            created: None,
+            modified: None,
+        };
+        let mut analysis = base_source_analysis();
+        analysis.source_ref = EvidenceSourceRef::VfsEntry {
+            container_path: file.path.clone(),
+            entry_path: "/file.bin".into(),
+            container_type: Some("E01".into()),
+        };
+        analysis.source_id = analysis.source_ref.display_id();
+        let source = &analysis.source_ref;
+        let mut row = source_analysis_to_db_record(&analysis, None, "test".into()).unwrap();
+        assert!(persist_analysis(&db, &stale, Some(&file), source, &mut row)
+            .unwrap_err()
+            .contains("Project changed"));
+        assert!(db.get_evidence_files().unwrap().is_empty());
+        assert!(db.list_source_analyses(None).unwrap().is_empty());
+
+        let mut invalid = row.clone();
+        invalid.entropy = 10.0;
+        assert!(persist_analysis(&db, &owner, Some(&file), source, &mut invalid).is_err());
+        assert!(db.get_evidence_files().unwrap().is_empty());
+
+        let summary = || {
+            db.summarize_source_analyses_by_category()
+                .unwrap()
+                .remove(0)
+        };
+        persist_analysis(&db, &owner, None, source, &mut row).unwrap();
+        assert!(row.evidence_file_id.is_none());
+        assert_eq!(summary().evidence_file_count, 0);
+        db.upsert_evidence_file(&file).unwrap();
+        assert_eq!(summary().evidence_file_count, 1);
+        assert!(db
+            .get_source_analysis(&row.id)
+            .unwrap()
+            .unwrap()
+            .evidence_file_id
+            .is_none());
+
+        row.id = "fresh".into();
+        persist_analysis(&db, &owner, None, source, &mut row).unwrap();
+        assert_eq!(row.evidence_file_id.as_deref(), Some("e-1"));
+        assert_eq!(
+            db.get_source_analysis("fresh")
+                .unwrap()
+                .unwrap()
+                .evidence_file_id,
+            row.evidence_file_id
+        );
+        assert_eq!(summary().count, 2);
+        assert_eq!(summary().evidence_file_count, 1);
+
+        // Legacy UI snapshots used camelCase. Resolve their NULL bindings
+        // and compare real times, even when offsets reverse string order.
+        db.conn
+            .lock()
+            .execute_batch("DELETE FROM source_analyses")
+            .unwrap();
+        row.evidence_file_id = None;
+        row.source_ref_json = row
+            .source_ref_json
+            .replace("container_path", "containerPath")
+            .replace("container_type", "containerType")
+            .replace("entry_path", "entryPath");
+        for time in [
+            "2026-01-01T00:01:00Z",
+            "2026-01-01T03:00:00+04:00",
+            "unknown",
+        ] {
+            row.id = time.into();
+            row.analyzed_at = time.into();
+            db.upsert_source_analysis(&row).unwrap();
+        }
+        assert_eq!(summary().count, 3);
+        assert_eq!(summary().evidence_file_count, 1);
+        assert_eq!(
+            summary().latest_analyzed_at.as_deref(),
+            Some("2026-01-01T00:01:00Z")
+        );
+    }
+
+    #[test]
+    fn source_analysis_rejects_unrelated_or_ambiguous_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("source.ffxdb")).unwrap();
+        // Simulate an old or damaged database without the modern UNIQUE constraint.
+        db.conn
+            .lock()
+            .execute_batch(
+                "CREATE TEMP TABLE evidence_files (id TEXT, path TEXT);
+             INSERT INTO evidence_files VALUES ('a','/case/duplicate.E01'),
+                 ('b','/case/duplicate.E01'), ('c','/case/disk.E01');",
+            )
+            .unwrap();
+        let mut analysis = base_source_analysis();
+        // Even a matching display ID cannot supply an absent structured link.
+        analysis.source_id = "/case/disk.E01:/file.bin".into();
+        for path in [
+            "/case/duplicate.E01",
+            "/else/disk.E01",
+            "/case/DISK.E01",
+            "disk.E01",
+        ] {
+            analysis.source_ref = EvidenceSourceRef::VfsEntry {
+                container_path: path.into(),
+                entry_path: "/file.bin".into(),
+                container_type: None,
+            };
+            let mut row = source_analysis_to_db_record(&analysis, None, "test".into()).unwrap();
+            persist_analysis(&db, &db.instance, None, &analysis.source_ref, &mut row).unwrap();
+            assert!(row.evidence_file_id.is_none());
+        }
+        let mut row = source_analysis_to_db_record(&analysis, None, "unknown".into()).unwrap();
+        row.source_ref_json = r#"{"kind":"unknown","container_path":"/case/disk.E01"}"#.into();
+        db.upsert_source_analysis(&row).unwrap();
+        let summary = db.summarize_source_analyses_by_category().unwrap();
+        assert_eq!(summary[0].count, 5);
+        assert_eq!(summary[0].evidence_file_count, 0);
     }
 
     #[test]

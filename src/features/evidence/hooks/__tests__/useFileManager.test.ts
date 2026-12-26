@@ -41,6 +41,26 @@ const fullAd1Info: ContainerInfo = {
 };
 
 describe("useFileManager", () => {
+  it("drops buffered hash progress when closing a case before the next frame", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    try {
+      const manager = useFileManager();
+      manager.setWorking("Checking image");
+      manager.setHoveredFile(file.path);
+      manager.updateFileStatusThrottled(file.path, "hashing", 20);
+      manager.clearAll();
+      expect(frames).toHaveLength(1);
+      frames[0](0);
+      expect(manager.fileStatusMap().size).toBe(0);
+      expect(manager.busy()).toBe(false);
+      expect(manager.hoveredFile()).toBeNull();
+      expect(manager.statusKind()).toBe("idle");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("refreshes cached AD1 metadata when full tree details are requested", async () => {
     const fileManager = useFileManager();
     fileManager.setFileInfoMap(new Map([[file.path, basicAd1Info]]));

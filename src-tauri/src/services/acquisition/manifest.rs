@@ -323,13 +323,14 @@ fn bounded(path: &str, limit: u64) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn check(base: &str, expected: Option<&str>) -> Result<Receipt, String> {
-    check_member(base, expected, None)
+    check_member(base, expected, None, &AtomicBool::new(false))
 }
 
 fn check_member(
     base: &str,
     expected: Option<&str>,
     member: Option<&Path>,
+    cancel: &AtomicBool,
 ) -> Result<Receipt, String> {
     let path = format!("{base}{SUFFIX}");
     let data = bounded(&path, MAX_BYTES)?;
@@ -352,11 +353,10 @@ fn check_member(
     if paths.len() != m.segments.len() {
         return Err("Segment count changed".into());
     }
-    let cancel = AtomicBool::new(false);
     let mut stamps = Vec::new();
     for (p, s) in paths.iter().zip(&m.segments) {
         stamps.push(stamp(p)?);
-        if digest(p, &cancel)? != *s {
+        if digest(p, cancel)? != *s {
             return Err(format!(
                 "Segment name, size or SHA-256 mismatch: {}",
                 p.display()
@@ -365,7 +365,7 @@ fn check_member(
     }
     let log = PathBuf::from(format!("{base}.core-sectors.jsonl"));
     let actual = if log.try_exists().map_err(|e| e.to_string())? {
-        Some(digest(&log, &cancel)?)
+        Some(digest(&log, cancel)?)
     } else {
         None
     };
@@ -424,6 +424,10 @@ fn base_for_image(path: &str) -> Option<String> {
 
 /// Refuse verification if acquisition was interrupted or read errors remain.
 pub(crate) fn check_evidence(path: &str) -> Result<(), String> {
+    check_evidence_with_cancel(path, &AtomicBool::new(false))
+}
+
+pub(crate) fn check_evidence_with_cancel(path: &str, cancel: &AtomicBool) -> Result<(), String> {
     let p = Path::new(path);
     let base = p.with_extension("");
     for name in [p, base.as_path()] {
@@ -462,10 +466,10 @@ pub(crate) fn check_evidence(path: &str) -> Result<(), String> {
             }
         }
     }
-    check_attached(path)
+    check_attached(path, cancel)
 }
 
-fn check_attached(path: &str) -> Result<(), String> {
+fn check_attached(path: &str, cancel: &AtomicBool) -> Result<(), String> {
     let Some(base) = base_for_image(path) else {
         return Ok(());
     };
@@ -474,7 +478,7 @@ fn check_attached(path: &str) -> Result<(), String> {
             .try_exists()
             .map_err(|e| e.to_string())?
         {
-            check_member(&base, None, Some(Path::new(path)))?;
+            check_member(&base, None, Some(Path::new(path)), cancel)?;
             break;
         }
     }
@@ -533,14 +537,21 @@ mod tests {
             assert!(m.segments.len() > 1);
             check(&base, pin).unwrap();
             let other = if kind == "dd" { "E01" } else { "dd" };
-            assert!(check_attached(&format!("{base}.{other}")).is_err());
-            check_attached(&format!("{base}.{kind}")).unwrap();
+            let cancel = AtomicBool::new(true);
+            assert!(check_attached(&format!("{base}.{kind}"), &cancel)
+                .unwrap_err()
+                .contains("cancelled"));
+            cancel.store(false, Ordering::Relaxed);
+            assert!(check_attached(&format!("{base}.{other}"), &cancel).is_err());
+            check_attached(&format!("{base}.{kind}"), &cancel).unwrap();
             let last = out.join(&m.segments.last().unwrap().name);
             let mut bytes = fs::read(&last).unwrap();
             bytes[0] ^= 1;
             fs::write(&last, &bytes).unwrap();
             assert!(check(&base, pin).is_err());
-            assert!(check_attached(out.join(&m.segments[0].name).to_str().unwrap()).is_err());
+            assert!(
+                check_attached(out.join(&m.segments[0].name).to_str().unwrap(), &cancel).is_err()
+            );
             bytes[0] ^= 1;
             fs::write(&last, &bytes).unwrap();
             let moved = out.join("moved");

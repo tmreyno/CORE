@@ -85,7 +85,9 @@ export function Dialogs(props: { shell: AppShellState }) {
         searchIndex={searchIndex}
         resumeSearch={restoredWorkspace()?.search}
         registerSearch={registerSearch}
-        onSearchChange={() => {setLastResult(""); reviewChanged();}}
+        onSearchChange={reason => { if (reason !== "saved") setLastResult(""); reviewChanged(); }}
+        searchSessionId={projectManager.currentSessionId()}
+        onSearchExport={(...args) => { projectManager.logActivity(...args); reviewChanged(); }}
         showSearchPanel={showSearchPanel}
         setShowSearchPanel={setShowSearchPanel}
         onSearch={handleSearch}

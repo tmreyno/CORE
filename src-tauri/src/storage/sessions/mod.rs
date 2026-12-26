@@ -298,8 +298,10 @@ pub(crate) fn is_open(label: &str) -> bool {
 
 /// Return ownership to the caller for checkpointing after releasing the lock.
 /// Only the last window closing an active case can release shared VFS readers.
-pub(crate) fn take(label: &str) -> (Option<ProjectDatabase>, bool) {
+/// Run the cancellation hook before removing the database while holding the session lock.
+pub(crate) fn take(label: &str, on_close: impl FnOnce(&str)) -> (Option<ProjectDatabase>, bool) {
     let mut guard = PROJECT_DBS.lock();
+    on_close(label);
     let db = guard.remove(label);
     let last = db.is_some() && guard.is_empty();
     (db, last)
@@ -347,7 +349,7 @@ mod tests {
         let original = crate::project::load_project(path).project.unwrap();
         assert_eq!(original.project_id, "compatibility");
         assert!(crate::project::save_project(&original, Some(path)).success);
-        drop(take(first));
+        drop(take(first, |_| {}));
         assert!(!is_open(first));
         assert!(is_open(second));
         open(first.into(), path.into()).unwrap();
@@ -360,8 +362,8 @@ mod tests {
         let reopened = crate::project::load_project(path).project.unwrap();
         assert_eq!(reopened.project_id, original.project_id);
         assert_eq!(reopened.db_path, original.db_path);
-        drop(take(first));
-        drop(take(second));
+        drop(take(first, |_| {}));
+        drop(take(second, |_| {}));
         crate::logging::clear_project_log();
     }
 

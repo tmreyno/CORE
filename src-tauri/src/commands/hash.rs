@@ -445,6 +445,7 @@ pub async fn batch_hash(
             let app_for_hash = app_clone.clone();
             let path_for_error = path.clone();
             let algo_for_error = display_algo.clone();
+            let read_queue = queue.clone();
 
             // Run blocking hash in spawn_blocking
             let hash_result = tauri::async_runtime::spawn_blocking(move || {
@@ -479,6 +480,7 @@ pub async fn batch_hash(
                         &container_for_hash,
                         &path_for_hash,
                         &algo_for_hash,
+                        &read_queue.closing,
                         |current, total| {
                             progress_total.store(
                                 progress_counter_value(total),
@@ -541,6 +543,13 @@ pub async fn batch_hash(
                 }
             };
 
+            // Closing can race with the last buffer or progress reporter join.
+            // Never emit a success for a batch whose case has closed.
+            let result = if queue.closing.load(Ordering::Acquire) {
+                Err(crate::services::hashing::ewf::CANCELLED.to_string())
+            } else {
+                result
+            };
             // Build result
             let batch_result = match result {
                 Ok(hash) => {

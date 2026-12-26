@@ -59,7 +59,8 @@ export {
   type ExaminerProfile,
 } from "./useExaminerProfile";
 
-import { createMemo } from "solid-js";
+import { createMemo, onCleanup, onMount } from "solid-js";
+import { registerNtfsProject } from "./ntfsExport";
 import { getBasename } from "@/utils/pathUtils";
 import { createProjectState, createMarkModified } from "./useProjectState";
 import { createActivityLogger } from "./useActivityLog";
@@ -85,6 +86,10 @@ export function useProject() {
 
   // Create mark modified helper
   const markModified = createMarkModified(signals, setters);
+  onMount(() => {
+    const release = registerNtfsProject({ signals, update: setters.setProject, markModified });
+    onCleanup(release);
+  });
 
   // Create activity logger (needed by other managers)
   const { logActivity, flushActivity } = createActivityLogger(signals, setters, markModified);

@@ -6,6 +6,7 @@
 
 //! Expert Witness Format (E01/L01/Ex01/Lx01) operations.
 
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 use tauri::Emitter;
 use tracing::info;
@@ -43,7 +44,12 @@ pub async fn e01_v3_verify(
             );
         };
 
-        verify_ewf_media(&inputPath, &algorithm, &mut progress_cb)
+        verify_ewf_media(
+            &inputPath,
+            &algorithm,
+            &AtomicBool::new(false),
+            &mut progress_cb,
+        )
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?;

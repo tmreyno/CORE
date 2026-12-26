@@ -5,6 +5,7 @@
 // =============================================================================
 
 /** Prepare the .cffx snapshot using the existing project and the current UI state. */
+import { recordedComparison } from "@/types/hash";
 import { getBasename } from "@/utils/pathUtils";
 import type {
   FFXProject,
@@ -142,28 +143,32 @@ export async function buildProjectFromState(
     if (validEntries.length === 0) return; // Skip files with no valid hashes
 
     hashHistoryObj.files[filePath] = validEntries.map(entry => {
-      // Safely convert timestamp to ISO string, handling invalid dates
-      let timestampStr: string;
-      if (entry.timestamp instanceof Date && !isNaN(entry.timestamp.getTime())) {
-        timestampStr = entry.timestamp.toISOString();
-      } else if (typeof entry.timestamp === 'string' && entry.timestamp && entry.timestamp !== 'Invalid Date') {
-        timestampStr = entry.timestamp;
-      } else {
-        timestampStr = now; // Fallback to current time
-      }
-
+      const missingReferenceTime = entry.source === "stored" && entry.timestamp?.getTime() === 0;
+      const at = entry.recorded?.computed_at ??
+        (!missingReferenceTime && entry.timestamp instanceof Date && Number.isFinite(entry.timestamp.getTime())
+          ? entry.timestamp.toISOString() : "");
+      // Highlighting the stored reference does not mean a comparison took
+      // place at the time the evidence was originally acquired.
+      const comparison = entry.source !== "stored" && entry.comparison_source !== "history" &&
+        typeof entry.verified === "boolean" && entry.verified_against
+        ? recordedComparison(entry.algorithm, entry.hash, {
+            result: entry.verified ? "match" : "mismatch",
+            verified_against: entry.verified_against,
+            verified_at: at,
+          })
+        : undefined;
+      const verification = entry.recorded?.verification ?? comparison;
+      const source = entry.source === "verified" && verification?.result !== "match"
+        ? verification ? "computed" : "unknown"
+        : entry.source;
       return {
-        algorithm: entry.algorithm || 'UNKNOWN',
-        hash_value: entry.hash, // Already validated above
-        computed_at: timestampStr,
-        verification:
-          entry.verified !== undefined && entry.verified_against
-            ? {
-                result: entry.verified ? ("match" as const) : ("mismatch" as const),
-                verified_against: entry.verified_against,
-                verified_at: timestampStr,
-              }
-            : undefined,
+        algorithm: entry.algorithm || "UNKNOWN",
+        hash_value: entry.hash,
+        computed_at: at,
+        timestamp_recorded: entry.recorded?.timestamp_recorded ?? (source === "stored" ? !!at : undefined),
+        source: source === "unknown" ? undefined : source,
+        comparison_source: source === "stored" ? undefined : entry.comparison_source,
+        verification,
       };
     });
   });
@@ -245,13 +250,20 @@ export async function buildProjectFromState(
     // Convert file hash map to cacheable format
     const cachedHashes: Record<string, CachedFileHash> = {};
     fileHashMap.forEach((hashInfo, path) => {
+      const repeat = hashInfo.comparisonSource === "history";
+      const comparison = !repeat && typeof hashInfo.verified === "boolean" && hashInfo.verifiedAgainst &&
+        recordedComparison(hashInfo.algorithm, hashInfo.hash, {
+          result: hashInfo.verified ? "match" : "mismatch",
+          verified_against: hashInfo.verifiedAgainst,
+          verified_at: hashInfo.computedAt ?? "",
+        });
       cachedHashes[path] = {
         algorithm: hashInfo.algorithm,
         hash: hashInfo.hash,
-        verified: hashInfo.verified,
-        computed_at: hashInfo.computedAt || now,
-        verified_against: hashInfo.verifiedAgainst,
-        comparison_source: hashInfo.comparisonSource,
+        verified: comparison ? hashInfo.verified : undefined,
+        computed_at: hashInfo.computedAt ?? "",
+        verified_against: comparison || repeat ? hashInfo.verifiedAgainst : undefined,
+        comparison_source: comparison || repeat ? hashInfo.comparisonSource : undefined,
       };
     });
 

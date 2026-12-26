@@ -655,6 +655,13 @@ tr:hover {{
             ));
         }
 
+        if let Some(text) = super::details::case_description(report) {
+            html.push_str(&format!(
+                "<tr><th>Case Description</th><td style=\"white-space: pre-wrap\">{}</td></tr>\n",
+                Self::escape_html(text)
+            ));
+        }
+
         // Examiner info
         html.push_str(&format!(
             "<tr><th>Examiner</th><td>{}</td></tr>\n",

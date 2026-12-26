@@ -356,11 +356,7 @@ fn label_value(label: &str, value: &str) -> impl Element {
     } else {
         1.1
     };
-    Paragraph::new(format!(
-        "{} {}",
-        label,
-        super::pdf::wrap_long_tokens(value, 18)
-    ))
-    .styled(style::Style::new().with_font_size(9))
-    .padded(genpdf::Margins::trbl(1.2, 1.5, bottom, 1.5))
+    super::pdf::wrappable(&format!("{label} {value}"), 18)
+        .styled(style::Style::new().with_font_size(9))
+        .padded(genpdf::Margins::trbl(1.2, 1.5, bottom, 1.5))
 }

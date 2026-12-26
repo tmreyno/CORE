@@ -13,7 +13,7 @@ import { isTauri } from "@/utils/platform";
 import { DetailPanel, ContainerEntryViewer, CenterPane, ExportPanel } from "@/components";
 import { HelpPanel } from "@/features/onboarding/components/HelpPanel";
 import { ViewerContext } from "@/features/workspace/components/investigation/viewerMemory";
-import { fileKey, layouts, verdicts, type Verdict } from "@/features/workspace/components/investigation/Workspace";
+import { fileKey, layouts, ReviewDecision } from "@/features/workspace/components/investigation/Workspace";
 import { getBasename } from "@/utils/pathUtils";
 import { isFullEdition } from "@/utils/edition";
 import type { AppShellState } from "../useAppShell";
@@ -88,24 +88,22 @@ export function CenterPanel(props: { shell: AppShellState }) {
           />
         </Show>
         <Show when={centerPaneTabs.activeTab() && !reportsVisible() && !overview()}>
-          <nav class="flex shrink-0 items-center px-3 py-1 gap-3 text-xs border-b border-border" aria-label="Review navigation">
-            <button disabled={adjacent(-1) < 0} class="disabled:opacity-40" onClick={() => travel(-1)}>← Back</button>
-            <button disabled={adjacent(1) < 0} class="disabled:opacity-40" onClick={() => travel(1)}>Forward →</button>
-            <button class="text-accent truncate" onClick={() => showPanel("dashboard")}>{projectManager.projectName()}</button>
-            <Show when={centerPaneTabs.activeTab()?.entry}>{entry =>
-              <button class="text-accent truncate" title={entry().containerPath} onClick={() => {
-                const file = parentFileForEntry(entry());
-                if (file) { showPanel("evidence"); centerPaneTabs.openEvidenceFile(file); }
-              }}>↑ {getBasename(entry().containerPath)}</button>
-            }</Show>
-            <span class="truncate">{centerPaneTabs.activeTab()?.title}</span>
+          <nav class="flex flex-wrap shrink-0 items-center px-3 py-1 gap-x-3 gap-y-1 text-xs border-b border-border" aria-label="Review navigation">
+            <div class="flex items-center gap-3 min-w-0 flex-1 basis-72">
+              <button disabled={adjacent(-1) < 0} class="disabled:opacity-40" onClick={() => travel(-1)}>← Back</button>
+              <button disabled={adjacent(1) < 0} class="disabled:opacity-40" onClick={() => travel(1)}>Forward →</button>
+              <button class="text-accent truncate" onClick={() => showPanel("dashboard")}>{projectManager.projectName()}</button>
+              <Show when={centerPaneTabs.activeTab()?.entry}>{entry =>
+                <button class="text-accent truncate" title={entry().containerPath} onClick={() => {
+                  const file = parentFileForEntry(entry());
+                  if (file) { showPanel("evidence"); centerPaneTabs.openEvidenceFile(file); }
+                }}>↑ {getBasename(entry().containerPath)}</button>
+              }</Show>
+              <span class="truncate">{centerPaneTabs.activeTab()?.title}</span>
+            </div>
             <Show when={reviewEntry()}>{entry=>
-              <label class="ml-auto inline-flex items-center gap-1 shrink-0">File review
-                <select aria-label="File review status" class="bg-bg-secondary rounded px-1 py-1"
-                  value={records().get(fileKey(entry()))?.status??"Pending"} onChange={e=>assess(entry(),e.currentTarget.value as Verdict)}>
-                  <For each={verdicts}>{s=><option value={s}>{s}</option>}</For>
-                </select>
-              </label>
+              <ReviewDecision value={records().get(fileKey(entry()))?.status ?? "Pending"}
+                change={decision => assess(entry(), decision)} />
             }</Show>
           </nav>
         </Show>

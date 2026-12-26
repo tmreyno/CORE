@@ -62,6 +62,15 @@ pub(super) fn utc(t: &DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
+/// The case narrative is independent of an image's description and the
+/// examiner's executive summary. Preserve qualifications supplied here.
+pub(super) fn case_description(r: &ForensicReport) -> Option<&str> {
+    r.case_info
+        .description
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+}
+
 pub(super) fn evidence(r: &ForensicReport) -> Vec<Fact> {
     r.evidence_items
         .iter()
@@ -214,5 +223,62 @@ pub(super) fn signature_status(s: &SignatureRecord) -> &'static str {
         "Certification recorded, unverified"
     } else {
         "Signature captured, unverified"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::report::{MarkdownGenerator, OutputFormat, ReportGenerator};
+    use std::io::Read;
+
+    #[test]
+    fn pending_case_description_and_stored_references_survive_preview_and_exports() {
+        let stored = "ab".repeat(16);
+        let mut report: ForensicReport = serde_json::from_value(serde_json::json!({
+            "case_info": {"case_number": "CASE-312", "description": "CASEQUAL312 <pending>\nNo handoff recorded."},
+            "evidence_items": [{
+                "evidence_id": "EV001", "description": "test.E01",
+                "acquisition_hashes": [{
+                    "algorithm": "MD5", "item": "test.E01", "value": stored,
+                    "source_id": "EV001", "source_ref": {"evidence_id": "EV001", "origin": "EWF stored reference"}
+                }]
+            }]
+        })).unwrap();
+        let writer = ReportGenerator::new().unwrap();
+        let preview = writer.render_preview_html(&report);
+        assert!(preview.contains("&lt;pending&gt;"));
+        assert!(!has_custody(&report));
+        let dir = tempfile::tempdir().unwrap();
+        let output = |format, name: &str| {
+            let path = dir.path().join(name);
+            writer.generate(&report, format, &path).unwrap();
+            path
+        };
+        let html = std::fs::read_to_string(output(OutputFormat::Html, "case.html")).unwrap();
+        let md = std::fs::read_to_string(output(OutputFormat::Markdown, "case.md")).unwrap();
+        let text = MarkdownGenerator::new()
+            .gfm_tables(false)
+            .render_markdown(&report);
+        let pdf = pdf_extract::extract_text(output(OutputFormat::Pdf, "case.pdf")).unwrap();
+        let docx = std::fs::File::open(output(OutputFormat::Docx, "case.docx")).unwrap();
+        let mut xml = String::new();
+        zip::ZipArchive::new(docx)
+            .unwrap()
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        for rendered in [preview, html, md, text, pdf, xml] {
+            assert_eq!(rendered.matches("CASEQUAL312").count(), 1);
+            assert!(rendered.contains("handoff"));
+            assert!(rendered.contains(&stored));
+            assert!(!rendered.contains("Computed hash"));
+            assert!(!rendered.contains("Recorded comparison: Match"));
+        }
+        report.case_info.description = Some("  \n".into());
+        assert!(!writer
+            .render_preview_html(&report)
+            .contains("Case Description"));
     }
 }

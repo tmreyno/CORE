@@ -6,12 +6,14 @@
 
 /**
  * Reactive search hook — debounced query, search history,
- * saved searches, filters with localStorage persistence.
+ * project saves and profile-local search history.
  */
 
 import { createSignal, createEffect, onMount } from "solid-js";
 import type { SearchFilter, SearchResult, SavedSearch, UseSearchOptions } from "../types";
 import { logger } from "@/utils/logger";
+import { readSavedSearches } from "@/features/projects/state/reviewWorkspace";
+import { generateId } from "@/types/project";
 
 const log = logger.scope("useSearch");
 
@@ -26,7 +28,7 @@ export function useSearch(options: UseSearchOptions = {}) {
   const [results, setResults] = createSignal<SearchResult[]>([]);
   const [isSearching, setIsSearching] = createSignal(false);
   const [searchHistory, setSearchHistory] = createSignal<string[]>([]);
-  const [savedSearches, setSavedSearches] = createSignal<SavedSearch[]>([]);
+  const [savedSearches, setSavedSearches] = createSignal<SavedSearch[]>(options.saved ?? []);
 
   // Debounce query
   let debounceTimer: number | undefined;
@@ -44,8 +46,10 @@ export function useSearch(options: UseSearchOptions = {}) {
       const stored = localStorage.getItem(storageKey);
       if (stored) {
         const data = JSON.parse(stored);
-        setSearchHistory(data.history ?? []);
-        setSavedSearches(data.saved ?? []);
+        if (Array.isArray(data.history)) setSearchHistory(data.history.filter((q: unknown) => typeof q === "string"));
+        // Migrate earlier per-project browser saves only if the project has
+        // never captured a search list. An empty project list is intentional.
+        if (options.saved === undefined) setSavedSearches(readSavedSearches(data.saved));
       }
     } catch (e) {
       log.warn("Failed to load search history:", e);
@@ -84,26 +88,28 @@ export function useSearch(options: UseSearchOptions = {}) {
   // Save current search
   const saveSearch = (name: string) => {
     const newSaved: SavedSearch = {
-      id: `saved-${Date.now()}`,
+      id: generateId(),
       name,
       query: query(),
-      filters: filters(),
+      filters: structuredClone(filters()),
       createdAt: new Date(),
     };
     setSavedSearches((prev) => [...prev, newSaved]);
+    options.onSavedChange?.();
     saveToStorage();
   };
 
   // Delete saved search
   const deleteSavedSearch = (id: string) => {
     setSavedSearches((prev) => prev.filter((s) => s.id !== id));
+    options.onSavedChange?.();
     saveToStorage();
   };
 
   // Load a saved search
   const loadSavedSearch = (saved: SavedSearch) => {
     setQuery(saved.query);
-    setFilters(saved.filters);
+    setFilters(structuredClone(saved.filters));
   };
 
   // Update filter

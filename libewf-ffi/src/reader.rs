@@ -985,15 +985,22 @@ impl EwfReader {
         mut progress: impl FnMut(u64, u64),
         consume: impl FnMut(&[u8]),
     ) -> Result<()> {
-        self.check_media(
-            "",
+        self.try_verify_media_with(
             |done, total| {
                 progress(done, total);
                 Ok(())
             },
             consume,
         )
-        .map(|_| ())
+    }
+
+    /// Permit cancellation while supplying verified media to a custom hasher.
+    pub fn try_verify_media_with(
+        &self,
+        progress: impl FnMut(u64, u64) -> Result<()>,
+        consume: impl FnMut(&[u8]),
+    ) -> Result<()> {
+        self.check_media("", progress, consume).map(|_| ())
     }
 
     /// Source read errors are independent of container checksum errors.

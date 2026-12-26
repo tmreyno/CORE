@@ -85,9 +85,9 @@ fn deferred_init(app_handle: tauri::AppHandle, run_start: std::time::Instant) {
 /// Common window event handler shared by all build flavors.
 pub(super) fn common_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::Destroyed = event {
-        let _ = crate::services::hashing::queue::stop(window.label());
         #[cfg(feature = "flavor-review")]
         search::remove_search_index(window.label());
+        // Project cleanup cancels both pending and active hash work for this window.
         commands::project_db::cleanup_window_project_db(window.label());
     }
 }

@@ -15,13 +15,13 @@ type CloseProjectManager = Pick<AppServices["projectManager"],
 
 /** Keep the workspace mounted until save, session close and database cleanup succeed. */
 export function createProjectCloser({
-  projectManager, closeUi, getSaveOptions, releaseWorkspace, setShowWelcomeModal, toast,
+  projectManager, closeUi, getSaveOptions, releaseWorkspace, returnToDashboard, toast,
 }: {
   projectManager: CloseProjectManager;
   closeUi: ProjectCloseModal;
   getSaveOptions: () => Parameters<CloseProjectManager["saveProject"]>[0] | null;
   releaseWorkspace: () => void;
-  setShowWelcomeModal: (show: boolean) => void;
+  returnToDashboard: () => void;
   toast: Pick<AppServices["toast"], "warning" | "success">;
 }) {
   const {
@@ -118,7 +118,7 @@ export function createProjectCloser({
 
       finishProjectCloseModal();
       if (reason === "close-project" && isFullEdition()) {
-        setShowWelcomeModal(true);
+        returnToDashboard();
       }
       return true;
     } catch (err) {

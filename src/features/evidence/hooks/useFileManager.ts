@@ -702,6 +702,11 @@ export function useFileManager() {
    * Clear all file manager state (for new project or reset)
    */
   const clearAll = () => {
+    // A scheduled animation frame must not put the previous case back on
+    // the dashboard or attach its progress to an image in the next case.
+    _pendingStatusUpdates.clear();
+    setBusy(false);
+    setHoveredFile(null);
     setDiscoveredFiles([]);
     setSelectedFiles(new Set<string>());
     setActiveFile(null);

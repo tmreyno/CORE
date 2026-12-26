@@ -6,12 +6,13 @@
 
 //! Tauri commands for evidence files, hashes, and verifications.
 
-use super::with_project_db;
+use super::{with_project_db, with_project_db_result};
 use crate::commands::hash::{hash_source, HashSourceInput, HashSourceResult};
 use crate::project_db::{
     DbEvidenceFile, DbHashAlgorithmSummary, DbProjectHash, DbProjectVerification,
-    DbVerificationResultSummary,
+    DbVerificationResultSummary, ProjectDatabase,
 };
+use std::sync::Arc;
 
 const MAX_EVIDENCE_RESPONSE_ROWS: usize = 10_000;
 const MAX_HASH_RESPONSE_ROWS: usize = 10_000;
@@ -182,22 +183,35 @@ pub async fn project_db_hash_source_and_insert(
         .or(file_id)
         .ok_or_else(|| "Hash persistence requires fileId or evidenceFile".to_string())?;
 
+    // A window can switch projects or reopen the same case during a long read.
+    // Keep only the instance token across the await, never the database lock.
+    let owner = with_project_db(window.label(), |db| Ok(Arc::clone(&db.instance)))?;
     let hash_result = hash_source(source, algorithm, app).await?;
     let hash_record =
         build_computed_hash_record(resolved_file_id, &hash_result, hash_record_source)?;
 
-    with_project_db(window.label(), |db| {
-        if let Some(file) = &evidence_file {
-            db.upsert_evidence_file(file)?;
-        }
-        db.insert_hash(&hash_record)?;
-        Ok(())
+    with_project_db_result(window.label(), |db| {
+        persist_source_hash(db, &owner, evidence_file.as_ref(), &hash_record)
     })?;
 
     Ok(ProjectDbHashSourceResult {
         hash_result,
         hash_record: bounded_hash_record(hash_record),
     })
+}
+
+/// The window registry stays locked through the identity check and both writes.
+fn persist_source_hash(
+    db: &ProjectDatabase,
+    owner: &Arc<()>,
+    file: Option<&DbEvidenceFile>,
+    hash: &DbProjectHash,
+) -> Result<(), String> {
+    if !Arc::ptr_eq(&db.instance, owner) {
+        return Err("Project changed during hashing. The result was not saved.".into());
+    }
+    db.save_source_hash(file, hash)
+        .map_err(|e| format!("Project DB error: {e}"))
 }
 
 /// Get all hashes for an evidence file.
@@ -487,6 +501,54 @@ mod tests {
             bytes_hashed: 12,
             duration_ms: 3,
             throughput_mbs: Some(4.0),
+        }
+    }
+
+    #[test]
+    fn source_hash_rejects_a_replacement_project_and_same_path_reopen_before_any_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("first.ffxdb");
+        let original = ProjectDatabase::open(&path).unwrap();
+        let owner = Arc::clone(&original.instance);
+        drop(original);
+        let file = DbEvidenceFile {
+            id: "ev-1".into(),
+            path: "/case/item.bin".into(),
+            filename: "item.bin".into(),
+            container_type: "disk".into(),
+            total_size: 12,
+            segment_count: 1,
+            discovered_at: "2026-02-16T10:00:00Z".into(),
+            created: None,
+            modified: None,
+        };
+        let mut result = sample_hash_result();
+        result.hash = "a".repeat(64);
+        let hash = build_computed_hash_record(file.id.clone(), &result, None).unwrap();
+        for target in [dir.path().join("second.ffxdb"), path] {
+            let db = ProjectDatabase::open(&target).unwrap();
+            let error = persist_source_hash(&db, &owner, Some(&file), &hash).unwrap_err();
+            assert!(error.contains("Project changed"));
+            assert!(db.get_evidence_files().unwrap().is_empty());
+            assert!(db.get_hashes_for_file(&file.id).unwrap().is_empty());
+
+            let current = Arc::clone(&db.instance);
+            persist_source_hash(&db, &current, Some(&file), &hash).unwrap();
+            // Reusing an immutable hash ID fails after the evidence upsert.
+            let mut changed = file.clone();
+            changed.total_size += 1;
+            assert!(persist_source_hash(&db, &current, Some(&changed), &hash).is_err());
+            assert_eq!(
+                db.get_evidence_files().unwrap()[0].total_size,
+                file.total_size
+            );
+            assert!(persist_source_hash(&db, &owner, None, &hash)
+                .unwrap_err()
+                .contains("Project changed"));
+            assert_eq!(db.get_evidence_files().unwrap().len(), 1);
+            let saved = db.get_hashes_for_file(&file.id).unwrap();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].hash_value, result.hash);
         }
     }
 

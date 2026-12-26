@@ -300,7 +300,7 @@ impl ProjectDatabase {
     }
 }
 
-fn parse_reference(json: &str) -> SqlResult<EvidenceSourceRef> {
+pub(super) fn parse_reference(json: &str) -> SqlResult<EvidenceSourceRef> {
     // Older frontend records used camelCase, Rust serializes snake_case fields.
     let mut value: serde_json::Value = serde_json::from_str(json)
         .map_err(|_| artifact_validation_error("Invalid artifact reference".into()))?;

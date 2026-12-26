@@ -10,7 +10,8 @@
  * for projects created before .ffxdb support was added.
  *
  * Called once after `project_db_open` succeeds during project load.
- * Uses fire-and-forget semantics — seeding failures are non-fatal.
+ * Project loading waits for seeding before starting a new session.
+ * Seeding failures are non-fatal.
  */
 
 import { invoke } from "@/infrastructure/tauri/invoke";
@@ -19,10 +20,32 @@ import { dbSync } from "./useProjectDbSync";
 import { generateId } from "@/types/project";
 import type { CaseDocument } from "@/types";
 import type { FFXProject } from "@/types/project";
-import type { DbEvidenceFile, ProjectDbStats } from "@/types/projectDb";
+import { projectDigestAlgorithm, recordedComparison } from "@/types/hash";
+import type { DbEvidenceFile, DbProjectSession, ProjectDbStats } from "@/types/projectDb";
 import { buildLocalFileHashSourceFields } from "@/utils/hashSourceIdentity";
 
 const log = logger.scope("DbRead");
+
+// Session close is recorded in SQLite after the last JSON save. Restore the
+// exact matching closure on reopen without synthesizing ends for crashes.
+export async function restoreSessionClosures(project: FFXProject): Promise<void> {
+  if (!project.sessions?.some(s => !s.ended_at)) return;
+  try {
+    const rows = await invoke<DbProjectSession[]>("project_db_get_sessions");
+    const sessions = new Map(rows.map(s => [s.sessionId, s]));
+    project.sessions = project.sessions.map(session => {
+      const row = sessions.get(session.session_id);
+      if (session.ended_at || !row?.endedAt || row.user !== session.user ||
+          row.startedAt !== session.started_at || row.appVersion !== session.app_version) return session;
+      const elapsed = Date.parse(row.endedAt) - Date.parse(row.startedAt);
+      if (!Number.isFinite(elapsed) || elapsed < 0 ||
+          (row.durationSeconds != null && row.durationSeconds !== Math.floor(elapsed / 1000))) return session;
+      return { ...session, ended_at: row.endedAt, duration_seconds: row.durationSeconds ?? undefined };
+    });
+  } catch (err) {
+    log.warn("Could not read prior session closures:", err);
+  }
+}
 
 /**
  * Seed the .ffxdb with data from the loaded .cffx project.
@@ -162,40 +185,62 @@ export async function seedDatabaseFromProject(project: FFXProject): Promise<void
     }
 
     // Seed hashes from cache/history if DB has no hashes but the project has them.
-    const cachedHashes = project.evidence_cache?.computed_hashes;
-    const cachedHashEntries = Object.entries(cachedHashes ?? {}).map(([filePath, hash]) => ({
-      filePath,
-      algorithm: hash.algorithm,
-      hashValue: hash.hash,
-      computedAt: hash.computed_at ?? project.evidence_cache?.cached_at ?? new Date().toISOString(),
-      verified: hash.verified,
-      expectedHash: hash.verified_against ?? hash.hash,
-      verificationResult: hash.verified ? "match" : "mismatch",
-      verifiedAt: undefined,
-    }));
-    const historyHashEntries = Object.entries(project.hash_history?.files ?? {}).flatMap(
-      ([filePath, hashes]) => hashes.map((hash) => ({
-        filePath,
-        algorithm: hash.algorithm,
-        hashValue: hash.hash_value,
-        computedAt: hash.computed_at ?? project.evidence_cache?.cached_at ?? new Date().toISOString(),
-        verified: hash.verification ? hash.verification.result === "match" : undefined,
-        expectedHash: hash.verification?.verified_against,
-        verificationResult: hash.verification?.result,
-        verifiedAt: hash.verification?.verified_at,
-      })),
-    );
-    const seenHashes = new Set<string>();
-    const hashEntries = [...cachedHashEntries, ...historyHashEntries].filter((hash) => {
-      const key = `${hash.filePath}\0${hash.algorithm}\0${hash.hashValue}`;
-      if (seenHashes.has(key)) return false;
-      seenHashes.add(key);
-      return true;
-    });
-    if (stats.totalHashes === 0 && hashEntries.length > 0) {
-      log.info(`Seeding ${hashEntries.length} cached hashes into .ffxdb`);
+    const hashEntries = new Map<string, {
+      filePath: string;
+      algorithm: string;
+      hashValue: string;
+      computedAt: string;
+      comparisons: Map<string, { verifiedAt: string; result: string; expectedHash: string }>;
+      hasHistoryComparison: boolean;
+    }>();
+    function collect(
+      filePath: string, label: string, value: string, computedAt: string | undefined,
+      comparison?: { result: string; verified_against: string; verified_at: string },
+      cache = false,
+    ) {
+      const hashValue = value.trim();
+      const algorithm = projectDigestAlgorithm(label, hashValue);
+      if (!algorithm || !hashValue || !computedAt) return;
+      const key = JSON.stringify([filePath, algorithm, hashValue.toLowerCase()]);
+      const record = hashEntries.get(key) ?? {
+        filePath, algorithm, hashValue, computedAt, comparisons: new Map(), hasHistoryComparison: false,
+      };
+      hashEntries.set(key, record);
+      if (!comparison || (cache && record.hasHistoryComparison)) return;
+      if (!cache) record.hasHistoryComparison = true;
+      const event = recordedComparison(algorithm, hashValue, comparison);
+      if (!event) return;
+      // Comparisons against different references can share a timestamp.
+      const eventKey = JSON.stringify([event.verified_at, event.verified_against.toLowerCase()]);
+      if (!record.comparisons.has(eventKey)) {
+        record.comparisons.set(eventKey, {
+          verifiedAt: event.verified_at, expectedHash: event.verified_against, result: event.result,
+        });
+      }
+    }
+    // Import the full history before its summary. A repeated digest may have
+    // several distinct verification events, even if there is one hash row.
+    for (const [path, hashes] of Object.entries(project.hash_history?.files ?? {})) {
+      for (const hash of hashes) {
+        const row = hash as typeof hash & { source?: string; comparison_source?: string; timestamp_recorded?: boolean };
+        // Reference values remain in the project and evidence metadata.
+        if (row.source === "stored" || row.timestamp_recorded === false) continue;
+        const comparable = (row.source == null || row.source === "computed" || row.source === "verified") &&
+          (row.comparison_source == null || row.comparison_source === "stored");
+        collect(path, row.algorithm, row.hash_value, row.computed_at, comparable ? row.verification : undefined);
+      }
+    }
+    for (const [path, hash] of Object.entries(project.evidence_cache?.computed_hashes ?? {})) {
+      const comparison = typeof hash.verified === "boolean" && hash.verified_against && hash.computed_at &&
+        (hash.comparison_source == null || hash.comparison_source === "stored")
+        ? { result: hash.verified ? "match" : "mismatch", verified_against: hash.verified_against, verified_at: hash.computed_at }
+        : undefined;
+      collect(path, hash.algorithm, hash.hash, hash.computed_at, comparison, true);
+    }
+    if (stats.totalHashes === 0 && hashEntries.size > 0) {
+      log.info(`Seeding ${hashEntries.size} cached hashes into .ffxdb`);
 
-      const missingEvidenceFiles = hashEntries
+      const missingEvidenceFiles = [...hashEntries.values()]
         .filter((hash) => !evidenceFileIdsByPath.has(hash.filePath))
         .map((hash) => ({
           filePath: hash.filePath,
@@ -216,10 +261,10 @@ export async function seedDatabaseFromProject(project: FFXProject): Promise<void
         }
       }
 
-      for (const hash of hashEntries) {
+      for (const hash of hashEntries.values()) {
         const hashRecordId = generateId();
         const fileId = evidenceFileIdsByPath.get(hash.filePath) ?? hash.filePath;
-        dbSync.insertHash({
+        await dbSync.insertHashAsync({
           id: hashRecordId,
           fileId,
           ...buildLocalFileHashSourceFields(hash.filePath),
@@ -229,14 +274,13 @@ export async function seedDatabaseFromProject(project: FFXProject): Promise<void
           source: "cached",
         });
 
-        // If the cached hash has a verification result, seed that too.
-        if (hash.verified !== undefined && hash.expectedHash) {
+        for (const { verifiedAt, result, expectedHash } of hash.comparisons.values()) {
           dbSync.insertVerification({
             id: generateId(),
             hashId: hashRecordId,
-            verifiedAt: hash.verifiedAt ?? hash.computedAt ?? new Date().toISOString(),
-            result: hash.verificationResult ?? (hash.verified ? "match" : "mismatch"),
-            expectedHash: hash.expectedHash,
+            verifiedAt,
+            result,
+            expectedHash,
             actualHash: hash.hashValue,
           });
         }

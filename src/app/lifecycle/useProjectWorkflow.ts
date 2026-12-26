@@ -40,7 +40,7 @@ export function useProjectWorkflow({ services, workspace, closeUi, acquisition, 
     setOpenTabs,
   } = workspace.views;
   const {
-    reportsVisible, overview, bookmarkNotesTab, findingsFilter, pendingOnly, getSearchSnapshot,
+    reportsVisible, overview, bookmarkNotesTab, findingsFilter, pendingOnly, getProjectSearchSnapshot,
     restoredWorkspace, lastResult, reviewedSources, viewerMemory, records, layout, presets,
     activityView, setBookmarkNotesTab, setOverview, setReportsVisible, showPanel,
   } = workspace;
@@ -74,7 +74,7 @@ export function useProjectWorkflow({ services, workspace, closeUi, acquisition, 
       version:1, center:reportsVisible() ? "reports" : overview() ? "dashboard" : "viewer", panelMode:leftPanelMode(),findingsTab:bookmarkNotesTab(),
       findingsFilter:findingsFilter(), pendingOnly:pendingOnly(),
       modes:[...modes],positions:[...textPositions].slice(-100),
-      search:getSearchSnapshot() ?? restoredWorkspace()?.search, lastResult:lastResult(),
+      search:getProjectSearchSnapshot() ?? restoredWorkspace()?.search, lastResult:lastResult(),
       reviewedSources:[...reviewedSources()],
       viewerPositions:viewerMemory.snapshot(),fileReviews:[...records().values()],
       layout:layout(),presets:presets(),timeline:activityView()!=="History",
@@ -120,7 +120,17 @@ export function useProjectWorkflow({ services, workspace, closeUi, acquisition, 
   const { getSaveOptions, handleSaveProject: _handleSaveProject, handleSaveProjectAs: _handleSaveProjectAs, handleLoadProject: _handleLoadProject, handleOpenDirectory, handleProjectSetupComplete: _handleProjectSetupComplete } = projectActions;
 
   const closeCurrentProject = createProjectCloser({
-    projectManager, closeUi, getSaveOptions, setShowWelcomeModal, toast,
+    projectManager, closeUi, getSaveOptions, toast,
+    returnToDashboard: () => {
+      // The home view already offers recent projects. A delayed welcome
+      // overlay could intercept the first selection after closing a project.
+      batch(() => {
+        setShowWelcomeModal(false);
+        setLeftPanelTab("dashboard");
+        setOverview(false);
+        setReportsVisible(false);
+      });
+    },
     releaseWorkspace: () => {
       batch(() => {
         centerPaneTabs.closeAllTabs();

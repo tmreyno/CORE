@@ -68,7 +68,7 @@ pub async fn project_db_close(window: tauri::Window) -> Result<(), String> {
 }
 
 fn take_window_project(label: &str) -> Option<ProjectDatabase> {
-    let (db, last_project) = sessions::take(label);
+    let (db, last_project) = sessions::take(label, crate::services::hashing::queue::close_project);
     // The reader pools are shared across windows. Leave other projects' caches intact.
     if last_project {
         super::vfs::clear_image_readers();
@@ -148,5 +148,26 @@ pub fn cleanup_window_project_db(label: &str) {
         info!(window = %label, "Project DB cleaned up on window destroy");
         // Stop project-scoped audit logging (safety net)
         crate::logging::clear_project_log();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_window_project;
+
+    #[test]
+    fn project_close_cancels_only_its_own_active_hash_batch() {
+        use crate::services::hashing::queue as hash_queue;
+        use std::sync::atomic::Ordering;
+        let label = "project-close-active-verify";
+        let active = hash_queue::begin(label).unwrap();
+        let other = hash_queue::begin("project-close-other-verify").unwrap();
+        hash_queue::set_paused(label, true).unwrap();
+        drop(take_window_project(label));
+        assert!(active.stopped() && !active.paused() && active.closing.load(Ordering::Acquire));
+        assert!(!other.stopped() && !other.closing.load(Ordering::Acquire));
+        drop(active);
+        let next = hash_queue::begin(label).unwrap();
+        assert!(!next.stopped() && !next.closing.load(Ordering::Acquire));
     }
 }

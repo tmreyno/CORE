@@ -135,6 +135,7 @@ export function vfsExportVerified<T>({
   destination,
   operationId,
   progress,
+  project,
   root,
   stream,
 }: {
@@ -142,6 +143,7 @@ export function vfsExportVerified<T>({
   destination: string;
   operationId: string;
   progress: unknown;
+  project: import("@/features/projects/state/ntfsExport").NtfsExportScope | null;
   root: string;
   stream: string | null | undefined;
 }) {
@@ -150,6 +152,7 @@ export function vfsExportVerified<T>({
     destination,
     operationId,
     progress,
+    project,
     root,
     stream,
   });

@@ -23,6 +23,8 @@ import { formatHashDate } from "@/utils";
 import {
   type HashHistoryEntry,
   type FileHashInfo,
+  projectDigestAlgorithm,
+  recordedComparison,
 } from "@/types/hash";
 import { logger } from "@/utils/logger";
 
@@ -38,6 +40,16 @@ export interface UseHashHistoryDeps {
   fileInfoMap: Accessor<Map<string, ContainerInfo>>;
 }
 
+// A source date may be local wall time or have more than millisecond
+// precision. Retain its text separately from the display-only Date.
+function referenceTime(value?: string | null) {
+  const raw = value?.trim() ? value : "";
+  return {
+    timestamp: new Date(Date.parse(raw) || 0),
+    recorded: { computed_at: raw, timestamp_recorded: !!raw },
+  };
+}
+
 // ─── Hook ───────────────────────────────────────────────────────────────────
 
 export function useHashHistory(deps: UseHashHistoryDeps) {
@@ -48,187 +60,75 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
   const [fileHashMap, setFileHashMap] = createSignal<Map<string, FileHashInfo>>(new Map());
   const [hashHistory, setHashHistory] = createSignal<Map<string, HashHistoryEntry[]>>(new Map());
 
-  /** Tracks which files have already had stored hashes imported */
-  const importedFiles = new Set<string>();
+  // The wizard and the background reader can deliver progressively richer
+  // metadata for one path. Process each new snapshot and keep both origins
+  // when a stored value happens to equal a previous computation.
+  const importedFiles = new Map<string, ContainerInfo>();
 
-  // ── Auto-import stored hashes when file info arrives ───────────────────
+  function addReferences(
+    history: Map<string, HashHistoryEntry[]>, filePath: string, references: readonly StoredHash[],
+  ): number {
+    if (!references.length) return 0;
+    const existing = history.get(filePath) ?? [];
+    const seen = new Set<string>();
+    for (const entry of existing) {
+      if (entry.source !== "stored") continue;
+      const hash = entry.hash.trim().toLowerCase();
+      const algorithm = projectDigestAlgorithm(entry.algorithm, hash);
+      if (algorithm) seen.add(algorithm + ":" + hash);
+    }
+    const added: HashHistoryEntry[] = [];
+    for (const ref of references) {
+      const hash = ref.hash.trim().toLowerCase();
+      const algorithm = projectDigestAlgorithm(ref.algorithm, hash);
+      if (!algorithm) continue;
+      const key = algorithm + ":" + hash;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // Status flags in a companion log describe a different comparison.
+      added.push({
+        algorithm: ref.algorithm.toUpperCase(), hash, source: "stored",
+        ...referenceTime(ref.timestamp),
+      });
+    }
+    if (added.length) history.set(filePath, [...added, ...existing]);
+    return added.length;
+  }
+
+  const referencesFor = (info: ContainerInfo): StoredHash[] => [
+    ...(info.e01?.stored_hashes ?? []),
+    ...(info.l01?.stored_hashes ?? []),
+    ...additionalAd1References(info),
+    ...(info.companion_log?.stored_hashes ?? []),
+    ...(info.ufed?.stored_hashes ?? []),
+  ];
 
   createEffect(on(fileInfoMap, (infoMap) => {
-    for (const [filePath, info] of infoMap.entries()) {
-      if (!importedFiles.has(filePath)) {
-        importStoredHashesToHistory(filePath, info);
-        importedFiles.add(filePath);
-      }
+    let history: Map<string, HashHistoryEntry[]> | undefined;
+    let added = 0;
+    for (const [filePath, info] of infoMap) {
+      if (importedFiles.get(filePath) === info) continue;
+      importedFiles.set(filePath, info);
+      const references = referencesFor(info);
+      if (!references.length) continue;
+      history ??= new Map(hashHistory());
+      added += addReferences(history, filePath, references);
     }
+    if (history && added) setHashHistory(history);
   }));
 
-  // ── importStoredHashesToHistory ────────────────────────────────────────
-
-  /**
-   * Import stored hashes from container info into the hash history.
-   * Called when container info is loaded to populate history with
-   * acquisition-time hashes. Standardized across all container types:
-   * E01, L01, AD1, UFED, Raw with companion logs.
-   */
   const importStoredHashesToHistory = (filePath: string, info: ContainerInfo) => {
     const history = new Map(hashHistory());
-    const existingHistory = history.get(filePath) ?? [];
-
-    // Best fallback date from the container
-    const containerFallbackDate =
-      info.e01?.acquiry_date ||
-      info.l01?.acquiry_date ||
-      info.ad1?.companion_log?.acquisition_date ||
-      info.ufed?.extraction_info?.start_time ||
-      info.companion_log?.acquisition_finished ||
-      info.companion_log?.verification_finished ||
-      null;
-
-    // Collect all stored hashes from various sources
-    const allStoredHashes: Array<{ algorithm: string; hash: string; timestamp?: string | null }> = [];
-
-    // E01/Ex01
-    if (info.e01?.stored_hashes) {
-      const acquiryDate = info.e01.acquiry_date;
-      allStoredHashes.push(
-        ...info.e01.stored_hashes.map((sh) => ({
-          algorithm: sh.algorithm,
-          hash: sh.hash,
-          timestamp: sh.timestamp ?? acquiryDate,
-        })),
-      );
-    }
-
-    // L01/Lx01
-    if (info.l01?.stored_hashes) {
-      const acquiryDate = info.l01.acquiry_date;
-      allStoredHashes.push(
-        ...info.l01.stored_hashes.map((sh) => ({
-          algorithm: sh.algorithm,
-          hash: sh.hash,
-          timestamp: sh.timestamp ?? acquiryDate,
-        })),
-      );
-    }
-
-    allStoredHashes.push(...additionalAd1References(info));
-
-    // Generic companion log
-    if (info.companion_log?.stored_hashes) {
-      const logDate = info.companion_log.verification_finished ?? info.companion_log.acquisition_finished;
-      allStoredHashes.push(
-        ...info.companion_log.stored_hashes.map((sh) => ({
-          algorithm: sh.algorithm,
-          hash: sh.hash,
-          timestamp: sh.timestamp ?? logDate,
-        })),
-      );
-    }
-
-    // UFED
-    if (info.ufed?.stored_hashes) {
-      const extractionDate = info.ufed.extraction_info?.end_time ?? info.ufed.extraction_info?.start_time;
-      allStoredHashes.push(
-        ...info.ufed.stored_hashes.map((sh) => ({
-          algorithm: sh.algorithm,
-          hash: sh.hash,
-          timestamp: (sh as { timestamp?: string }).timestamp ?? extractionDate,
-        })),
-      );
-    }
-
-    // Deduplicate and convert to history entries
-    const newEntries: HashHistoryEntry[] = [];
-    const seen = new Set<string>();
-
-    for (const sh of allStoredHashes) {
-      const normalizedHash = sh.hash.toLowerCase().trim();
-      const normalizedAlgo = sh.algorithm.toUpperCase().replace(/-/g, "");
-      const key = `${normalizedAlgo}:${normalizedHash}`;
-
-      const alreadyExists =
-        existingHistory.some(
-          (h: HashHistoryEntry) =>
-            h.algorithm.toUpperCase().replace(/-/g, "") === normalizedAlgo &&
-            h.hash.toLowerCase().trim() === normalizedHash,
-        ) || seen.has(key);
-
-      if (!alreadyExists && normalizedHash.length >= 32) {
-        seen.add(key);
-        const effectiveTimestamp = sh.timestamp ?? containerFallbackDate;
-        newEntries.push({
-          algorithm: sh.algorithm.toUpperCase(),
-          hash: normalizedHash,
-          timestamp: effectiveTimestamp ? new Date(effectiveTimestamp) : new Date(0),
-          source: "stored",
-          verified: undefined,
-          verified_against: undefined,
-        });
-      }
-    }
-
-    if (newEntries.length > 0) {
-      history.set(filePath, [...newEntries, ...existingHistory]);
-      setHashHistory(history);
-      log.debug(` Imported ${newEntries.length} stored hashes for ${filePath}`);
-    }
+    if (addReferences(history, filePath, referencesFor(info))) setHashHistory(history);
   };
 
-  // ── importPreloadedStoredHashes ───────────────────────────────────────
-
-  /**
-   * Import pre-loaded stored hashes directly (from wizard step 2).
-   * Fast path that doesn't require full ContainerInfo.
-   */
   const importPreloadedStoredHashes = (hashMap: Map<string, StoredHash[]>) => {
     const history = new Map(hashHistory());
-    let totalImported = 0;
-
-    for (const [filePath, storedHashes] of hashMap.entries()) {
-      if (importedFiles.has(filePath)) continue;
-
-      const existingHistory = history.get(filePath) ?? [];
-      const newEntries: HashHistoryEntry[] = [];
-
-      for (const sh of storedHashes) {
-        const normalizedHash = sh.hash.toLowerCase().trim();
-        const normalizedAlgo = sh.algorithm.toUpperCase().replace(/-/g, "");
-
-        const alreadyExists =
-          existingHistory.some(
-            (h: HashHistoryEntry) =>
-              h.algorithm.toUpperCase().replace(/-/g, "") === normalizedAlgo &&
-              h.hash.toLowerCase().trim() === normalizedHash,
-          ) ||
-          newEntries.some(
-            (h: HashHistoryEntry) =>
-              h.algorithm.toUpperCase().replace(/-/g, "") === normalizedAlgo &&
-              h.hash.toLowerCase().trim() === normalizedHash,
-          );
-
-        if (!alreadyExists && normalizedHash.length >= 32) {
-          newEntries.push({
-            algorithm: sh.algorithm.toUpperCase(),
-            hash: normalizedHash,
-            timestamp: sh.timestamp ? new Date(sh.timestamp) : new Date(0),
-            source: "stored",
-            verified: sh.verified ?? undefined,
-            verified_against: undefined,
-          });
-        }
-      }
-
-      if (newEntries.length > 0) {
-        history.set(filePath, [...newEntries, ...existingHistory]);
-        importedFiles.add(filePath);
-        totalImported += newEntries.length;
-      }
+    let added = 0;
+    for (const [filePath, storedHashes] of hashMap) {
+      added += addReferences(history, filePath, storedHashes);
     }
-
-    if (totalImported > 0) {
-      setHashHistory(history);
-      log.debug(` Imported ${totalImported} pre-loaded stored hashes from ${hashMap.size} files`);
-    }
+    if (added) setHashHistory(history);
   };
 
   // ── recordHashToHistory ───────────────────────────────────────────────
@@ -285,7 +185,7 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
       algorithm,
       hash,
       timestamp,
-      source: isStoredVerification ? "verified" : "computed",
+      source: isStoredVerification && options?.verified ? "verified" : "computed",
       verified: isStoredVerification ? options?.verified ?? undefined : undefined,
       verified_against: options?.verifiedAgainst,
       comparison_source: options?.comparisonSource,
@@ -303,6 +203,8 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
       hash_value: string;
       computed_at: string;
       source?: string;
+      timestamp_recorded?: boolean;
+      comparison_source?: string;
       verification?: {
         result: "match" | "mismatch" | "pending";
         verified_against: string;
@@ -317,27 +219,28 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
       if (validHashes.length === 0) continue;
 
       const entries: HashHistoryEntry[] = validHashes.map((h) => {
-        let timestamp: Date;
-        if (h.computed_at && h.computed_at !== "Invalid Date") {
-          const parsed = new Date(h.computed_at);
-          timestamp = !isNaN(parsed.getTime()) ? parsed : new Date();
-        } else {
-          timestamp = new Date();
-        }
-
+        const parsed = Date.parse(h.computed_at);
+        const source = h.source === "stored" || h.source === "verified" || h.source === "computed"
+          ? h.source : "unknown";
+        const legacyEpoch = (source === "stored" || source === "unknown") &&
+          h.computed_at === "1970-01-01T00:00:00.000Z" && h.timestamp_recorded == null;
+        const recordedTime = legacyEpoch || !h.computed_at?.trim() ? false : h.timestamp_recorded;
+        const verification = (h.source == null || source === "computed" || source === "verified") &&
+          (h.comparison_source == null || h.comparison_source === "stored")
+          ? recordedComparison(h.algorithm, h.hash_value, h.verification)
+          : undefined;
+        // A saved comparison is an earlier observation. No evidence was
+        // reread here, and a missing origin must not become a computation.
         return {
           algorithm: h.algorithm || "UNKNOWN",
           hash: h.hash_value,
-          timestamp,
-          source: (h.source as "computed" | "stored" | "verified") || "computed",
-          verified:
-            h.verification?.result === "match"
-              ? true
-              : h.verification?.result === "mismatch"
-                ? false
-                : undefined,
-          verified_against: h.verification?.verified_against,
-          comparison_source: h.verification ? "stored" : undefined,
+          timestamp: new Date(Number.isFinite(parsed) ? parsed : 0),
+          source: source !== "verified" || verification?.result === "match" ? source
+            : verification?.result === "mismatch" ? "computed" : "unknown",
+          comparison_source: h.comparison_source === "history" && source === "computed"
+            ? "history" : h.comparison_source === "stored" && verification ? "stored" : undefined,
+          recorded: { computed_at: h.computed_at, timestamp_recorded: recordedTime, verification },
+          verified_against: verification?.verified_against,
         };
       });
       history.set(filePath, entries);
@@ -385,6 +288,7 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
 
   /** Clear all hash manager state (for new project or reset). */
   const clearAll = () => {
+    importedFiles.clear();
     setFileHashMap(new Map());
     setHashHistory(new Map());
     log.debug(" Cleared all state");
@@ -434,13 +338,12 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
 
     // E01 container hashes
     if (plainInfo.e01?.stored_hashes) {
-      const containerDate = plainInfo.e01.acquiry_date;
       for (const h of plainInfo.e01.stored_hashes) {
         allHashes.push({
           algorithm: h.algorithm || "",
           hash: h.hash || "",
           verified: h.verified ?? null,
-          timestamp: h.timestamp || containerDate || null,
+          timestamp: h.timestamp || null,
           source: h.source || "container",
         });
       }
@@ -448,13 +351,12 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
 
     // L01 container hashes
     if (plainInfo.l01?.stored_hashes) {
-      const containerDate = plainInfo.l01.acquiry_date;
       for (const h of plainInfo.l01.stored_hashes) {
         allHashes.push({
           algorithm: h.algorithm || "",
           hash: h.hash || "",
           verified: h.verified ?? null,
-          timestamp: h.timestamp || containerDate || null,
+          timestamp: h.timestamp || null,
           source: h.source || "container",
         });
       }
@@ -462,13 +364,12 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
 
     // UFED container hashes
     if (plainInfo.ufed?.stored_hashes) {
-      const containerDate = plainInfo.ufed.extraction_info?.start_time;
       for (const h of plainInfo.ufed.stored_hashes) {
         allHashes.push({
           algorithm: h.algorithm || "",
           hash: h.hash || "",
           verified: null,
-          timestamp: containerDate || null,
+          timestamp: (h as { timestamp?: string }).timestamp || null,
           source: "container",
           filename: h.filename || null,
         });
@@ -481,13 +382,12 @@ export function useHashHistory(deps: UseHashHistoryDeps) {
 
     // Companion log hashes
     if (plainInfo.companion_log?.stored_hashes) {
-      const logDate = plainInfo.companion_log.verification_finished || plainInfo.companion_log.acquisition_finished;
       for (const h of plainInfo.companion_log.stored_hashes) {
         allHashes.push({
           algorithm: h.algorithm || "",
           hash: h.hash || "",
           verified: h.verified ?? null,
-          timestamp: h.timestamp || logDate || null,
+          timestamp: h.timestamp || null,
           source: h.source || "companion",
         });
       }

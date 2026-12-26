@@ -15,13 +15,13 @@ function setup() {
     clearProject: vi.fn(async () => ({ success: true })),
   };
   const releaseWorkspace = vi.fn();
-  const setShowWelcomeModal = vi.fn();
+  const returnToDashboard = vi.fn();
   const toast = { success: vi.fn(), warning: vi.fn() };
   const getSaveOptions = () => ({ rootPath: "/case", hashHistory: new Map() });
   const close = createProjectCloser({
-    projectManager, getSaveOptions, closeUi, releaseWorkspace, setShowWelcomeModal, toast,
+    projectManager, getSaveOptions, closeUi, releaseWorkspace, returnToDashboard, toast,
   });
-  return { close, closeUi, projectManager, releaseWorkspace, setShowWelcomeModal, toast };
+  return { close, closeUi, projectManager, releaseWorkspace, returnToDashboard, toast };
 }
 
 describe("closing a project from the application shell", () => {
@@ -56,8 +56,8 @@ describe("closing a project from the application shell", () => {
     expect(releaseWorkspace).not.toHaveBeenCalled();
   });
 
-  it("waits for persistence before releasing tabs and returning to welcome", async () => {
-    const { close, closeUi, projectManager, releaseWorkspace, setShowWelcomeModal } = setup();
+  it("waits for persistence before releasing tabs and returning to the dashboard", async () => {
+    const { close, closeUi, projectManager, releaseWorkspace, returnToDashboard } = setup();
     vi.mocked(confirmUnsavedChanges).mockResolvedValueOnce("save");
     projectManager.clearProject.mockImplementationOnce(async () => {
       expect(projectManager.saveProject).toHaveBeenCalledWith(
@@ -73,16 +73,16 @@ describe("closing a project from the application shell", () => {
     expect(await close("close-project")).toBe(true);
     expect(releaseWorkspace).toHaveBeenCalledOnce();
     expect(closeUi.projectCloseModal().show).toBe(false);
-    expect(setShowWelcomeModal).toHaveBeenCalledWith(true);
+    expect(returnToDashboard).toHaveBeenCalledOnce();
   });
 
   it("skips saving an unchanged case and warns when writes were still in progress", async () => {
-    const { close, projectManager, setShowWelcomeModal, toast } = setup();
+    const { close, projectManager, returnToDashboard, toast } = setup();
     projectManager.modified = () => false;
     projectManager.clearProject.mockImplementationOnce(async () => ({ success: true, flushTimedOut: true }));
     expect(await close("switch-project")).toBe(true);
     expect(projectManager.saveProject).not.toHaveBeenCalled();
     expect(toast.warning).toHaveBeenCalledOnce();
-    expect(setShowWelcomeModal).not.toHaveBeenCalled();
+    expect(returnToDashboard).not.toHaveBeenCalled();
   });
 });

@@ -15,7 +15,8 @@ export function additionalAd1References(info?: ContainerInfo | null) {
     if (!algorithm || !hash || generic.some(ref =>
       algorithmsMatch(ref.algorithm, algorithm) && ref.hash.toLowerCase() === hash.toLowerCase()
     )) return [];
-    return [{ algorithm, hash, timestamp: log.acquisition_date ?? null }];
+    // An acquisition date does not establish when this digest was recorded.
+    return [{ algorithm, hash, timestamp: null }];
   });
 }
 

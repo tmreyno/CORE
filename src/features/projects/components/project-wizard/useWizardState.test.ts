@@ -116,3 +116,174 @@ it("keeps all assigned locations when creating without evidence", async () => {
     }));
   } finally {dispose();}
 });
+
+function createSetup() {
+  const [open, setOpen] = createSignal(true);
+  const onComplete = vi.fn();
+  return createRoot(dispose => ({
+    state: useWizardState({
+      projectRoot: "", get isOpen() { return open(); },
+      onClose: () => setOpen(false), onComplete,
+    }),
+    setOpen, onComplete, dispose,
+  }));
+}
+
+it("requires an existing absolute working folder and only reads paths during discovery", async () => {
+  const { state, dispose } = createSetup();
+  try {
+    await state.useProjectRoot("local");
+    expect(state.error()).toMatch(/full path/);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    mockInvoke.mockImplementation(async (command, args) => {
+      if (command === "path_is_directory") return args.path === "/Project 42";
+      if (command === "path_exists") return false;
+      return [];
+    });
+    await state.useProjectRoot("/missing");
+    expect(state.error()).toMatch(/unavailable/);
+    expect(state.step()).toBe(-1);
+    await state.useProjectRoot("/Project 42");
+    expect(state.step()).toBe(1);
+    expect(state.projectName()).toBe("Project 42");
+    expect(state.effectiveProjectRoot()).toBe("/Project 42");
+    expect(mockInvoke).not.toHaveBeenCalledWith("check_path_writable", expect.anything());
+    expect(mockInvoke).not.toHaveBeenCalledWith("create_folders_from_template", expect.anything());
+  } finally { dispose(); }
+});
+
+it("scans typed evidence before review and hashes only the approved folder", async () => {
+  const { state, dispose, onComplete } = createSetup();
+  try {
+    mockInvoke.mockResolvedValueOnce(["/prior/A.E01"]);
+    await state.discoverEvidence("/prior");
+    state.setEvidencePath("/evidence");
+    expect(state.needsEvidenceScan()).toBe(true);
+    expect(state.discoveredEvidence()).toEqual([]);
+    mockInvoke.mockResolvedValueOnce(["/evidence/B.E01"]);
+    state.handleContinue();
+    expect(mockInvoke).toHaveBeenLastCalledWith("discover_evidence_files", { dirPath: "/evidence", recursive: true });
+    await vi.waitFor(() => expect(state.needsEvidenceScan()).toBe(false));
+    expect(onComplete).not.toHaveBeenCalled();
+    const hashes = [{ algorithm: "SHA-256", value: "a".repeat(64) }];
+    mockInvoke.mockResolvedValueOnce(hashes);
+    state.handleContinue();
+    await vi.waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(mockInvoke).toHaveBeenLastCalledWith("get_stored_hashes_only", { inputPath: "/evidence/B.E01" });
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({
+      evidencePath: "/evidence",
+      discoveredEvidence: ["/evidence/B.E01"],
+      loadedStoredHashes: new Map([["/evidence/B.E01", hashes]]),
+    }));
+  } finally { dispose(); }
+});
+
+it.each(["ok", "failure", "close"])("ignores a stale evidence scan after changing away and back (%s)", async action => {
+  const { state, dispose, setOpen, onComplete } = createSetup();
+  try {
+    let resolve!: (files: string[]) => void;
+    let reject!: (error: Error) => void;
+    mockInvoke.mockReturnValueOnce(new Promise<string[]>((done, fail) => { resolve = done; reject = fail; }));
+    const old = state.discoverEvidence("/vault");
+    state.handleContinue();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(state.scanning()).toBe(true);
+    if (action === "close") { setOpen(false); setOpen(true); }
+    else state.setEvidencePath("/other");
+    state.setEvidencePath("/vault");
+    mockInvoke.mockResolvedValueOnce(["/vault/current.E01"]);
+    await state.discoverEvidence("/vault");
+    if (action === "failure") reject(new Error("stale"));
+    else resolve(["/vault/old.E01"]);
+    await expect(old).resolves.toEqual([]);
+    expect(state.error()).toBeNull();
+    expect(state.discoveredEvidence()).toEqual(["/vault/current.E01"]);
+    expect(state.scanning()).toBe(false);
+  } finally { dispose(); }
+});
+
+it("keeps an unreadable or empty folder distinct from an explicit choice to create without evidence", async () => {
+  const { state, dispose, onComplete } = createSetup();
+  try {
+    mockInvoke.mockRejectedValueOnce(new Error("denied"));
+    await state.discoverEvidence("/restricted");
+    expect(state.error()).toMatch(/denied/);
+    expect(state.needsEvidenceScan()).toBe(true);
+    mockInvoke.mockResolvedValueOnce([]);
+    await state.discoverEvidence("/empty");
+    state.handleContinue();
+    expect(state.error()).toMatch(/No evidence/);
+    expect(onComplete).not.toHaveBeenCalled();
+    state.handleSkip();
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ skipEvidenceScan: true, discoveredEvidence: [] }));
+  } finally { dispose(); }
+});
+
+it("does not attach processed data from a previous folder after a delayed reply", async () => {
+  const { state, dispose, onComplete } = createSetup();
+  try {
+    let finish!: (result: unknown[]) => void;
+    mockInvoke.mockReturnValueOnce(new Promise<unknown[]>(resolve => { finish = resolve; }));
+    const pending = state.discoverDatabases("/old");
+    state.setProcessedDbPath("/new");
+    expect(state.databaseCount()).toBe(0);
+    mockInvoke.mockResolvedValueOnce([{ path: "/new/example" }]);
+    await state.discoverDatabases("/new");
+    finish([{ path: "/old/prior" }]);
+    await pending;
+    state.handleSkip();
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({
+      processedDbPath: "/new", discoveredDatabases: [{ path: "/new/example" }],
+    }));
+    state.setProcessedDbPath("/other");
+    expect(state.discoveredDatabases()).toEqual([]);
+  } finally { dispose(); }
+});
+
+it("drops delayed root discovery after closing and opening a different project", async () => {
+  const { state, dispose, setOpen } = createSetup();
+  try {
+    let finish!: (result: boolean) => void;
+    mockInvoke.mockResolvedValueOnce(true);
+    mockInvoke.mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve; }));
+    const pending = state.useProjectRoot("/old");
+    await vi.waitFor(() => expect(state.scanning()).toBe(true));
+    setOpen(false);
+    setOpen(true);
+    mockInvoke.mockImplementation(async (command, args) => {
+      if (command === "path_is_directory") return args.path === "/new/";
+      if (command === "path_exists") return false;
+      if (command === "discover_evidence_files") return ["/new/image.E01"];
+      return [];
+    });
+    await state.useProjectRoot("/new/");
+    finish(false);
+    await pending;
+    expect(state.projectName()).toBe("new");
+    expect(state.step()).toBe(1);
+    expect(state.discoveredEvidence()).toEqual(["/new/image.E01"]);
+    expect(state.scanning()).toBe(false);
+  } finally { dispose(); }
+});
+
+it("ignores old case-document results after editing a folder or reopening the wizard", async () => {
+  const { state, setOpen, dispose } = createSetup();
+  try {
+    let finish!: (rows: unknown[]) => void;
+    mockInvoke.mockReturnValueOnce(new Promise<unknown[]>(resolve => { finish = resolve; }));
+    const pending = state.discoverCaseDocuments("/old");
+    expect(state.scanning()).toBe(true);
+    setOpen(false);
+    expect(state.scanning()).toBe(false);
+    setOpen(true);
+    mockInvoke.mockResolvedValueOnce([{ path: "/new/notes.txt" }]);
+    await state.discoverCaseDocuments("/new");
+    expect(state.discoveredCaseDocCount()).toBe(1);
+    finish([{ path: "/old/a" }, { path: "/old/b" }]);
+    await pending;
+    expect(state.caseDocumentsPath()).toBe("/new");
+    expect(state.discoveredCaseDocCount()).toBe(1);
+    state.setCaseDocumentsPath("/replacement");
+    expect(state.discoveredCaseDocCount()).toBe(0);
+  } finally { dispose(); }
+});

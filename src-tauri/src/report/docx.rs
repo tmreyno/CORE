@@ -176,7 +176,18 @@ impl DocxGenerator {
             rows.push(("Requestor", requestor.clone()));
         }
 
-        let docx = self.add_info_table(docx, &rows);
+        let mut docx = self.add_info_table(docx, &rows);
+        if let Some(text) = super::details::case_description(report) {
+            docx = docx.add_paragraph(
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text("Case Description").bold().size(20)),
+            );
+            for line in text.lines() {
+                docx = docx
+                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(line).size(20)));
+            }
+        }
 
         // Examiner section
         let docx = docx.add_paragraph(

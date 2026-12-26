@@ -57,6 +57,7 @@ export function useWorkspace({ services, reviewChanged }: {
   const [layout,setLayout]=createSignal<Layout>();
   const [presets,setPresets]=createSignal<Partial<Record<Layout,SavedLayout>>>({});
   let captureSearch: (()=>SearchResume) | undefined;
+  let searchOwner: string | undefined;
   const availability = useEvidenceAvailability(caseIdentity, fileManager.discoveredFiles, fileManager.scanningEvidence);
   createEffect(on(caseIdentity, () => {
     setReportsVisible(false);
@@ -100,13 +101,17 @@ export function useWorkspace({ services, reviewChanged }: {
   // Search: initial query from text selection in viewers
   const [searchInitialQuery, setSearchInitialQuery] = createSignal<string | undefined>(undefined);
 
-  const registerSearch = (getter: (() => SearchResume) | undefined) => { captureSearch = getter; };
+  const registerSearch = (getter: (() => SearchResume) | undefined) => {
+    searchOwner = caseIdentity();
+    captureSearch = getter;
+  };
+  const getProjectSearchSnapshot = () => searchOwner === caseIdentity() ? captureSearch?.() : undefined;
   const getSearchSnapshot = () => captureSearch?.();
 
   return {
     ...appState, showPanel, caseIdentity, restoredWorkspace, setOverview, setReportsVisible,
     setViewerMetadata, setActivityView, setLinkedDataNodes, setSearchInitialQuery, reportsVisible,
-    overview, bookmarkNotesTab, findingsFilter, pendingOnly, getSearchSnapshot, lastResult,
+    overview, bookmarkNotesTab, findingsFilter, pendingOnly, getSearchSnapshot, getProjectSearchSnapshot, lastResult,
     reviewedSources, viewerMemory, records, layout, presets, activityView, setBookmarkNotesTab,
     setRecords, setPendingOnly, setFindingsFilter, setLayout, setPresets, panels, registerSearch,
     setLastResult, searchInitialQuery, revision, selectedFindings, availability, setRevision,

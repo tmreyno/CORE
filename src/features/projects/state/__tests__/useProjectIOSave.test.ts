@@ -61,6 +61,58 @@ function makeProjectIO(projectPath: string | null = null) {
 }
 
 describe("Project I/O save serialization", () => {
+  it("does not backdate verification to a stored digest or promote historical matches", async () => {
+    const { io } = makeProjectIO();
+    const path = "/case/drive.E01";
+    const digest = "a".repeat(64);
+    const computed = new Date("2026-02-16T10:00:00Z");
+    const row = { hash: digest, verified_against: digest, algorithm: "SHA-256", verified: true, timestamp: computed };
+    mockInvoke.mockImplementation(async (cmd: string) => cmd === "project_save"
+      ? { success: true, path: "/case/seed.cffx" } : "0.1.112");
+    const result = await io.saveProject({
+      rootPath: "/case",
+      hashHistory: new Map([[path, [
+        { ...row, source: "stored", comparison_source: "stored", timestamp: new Date(0) },
+        { ...row, source: "computed", comparison_source: "history" },
+        { ...row, source: "verified", comparison_source: "stored" },
+        { ...row, source: "verified", comparison_source: "stored", verified: false, verified_against: "b".repeat(64) },
+        { ...row, source: "verified", comparison_source: "stored", verified_against: undefined },
+        { ...row, source: "stored", recorded: { computed_at: "1970-01-01T00:00:00.000Z", timestamp_recorded: false } },
+        { ...row, source: "stored", recorded: { computed_at: "1970-01-01T00:00:00.000Z", timestamp_recorded: true } },
+        { ...row, source: "stored", recorded: { computed_at: "2026-12-25 6:8:3", timestamp_recorded: true } },
+      ]]]),
+      evidenceCache: {
+        discoveredFiles: [], fileInfoMap: new Map(),
+        fileHashMap: new Map([[path, { algorithm: row.algorithm, hash: digest, verified: true,
+          verifiedAgainst: digest, comparisonSource: "stored" }]]),
+      },
+    }, "/case/seed.cffx");
+    expect(result.success).toBe(true);
+    const call = mockInvoke.mock.calls.find(([command]) => command === "project_save");
+    const hashes = call?.[1].project.hash_history.files[path];
+    expect(hashes[0].source).toBe("stored");
+    expect(hashes[0]).toMatchObject({ computed_at: "", timestamp_recorded: false });
+    expect(hashes[5]).toMatchObject({ computed_at: "1970-01-01T00:00:00.000Z", timestamp_recorded: false });
+    expect(hashes[6]).toMatchObject({ computed_at: "1970-01-01T00:00:00.000Z", timestamp_recorded: true });
+    expect(hashes[7]).toMatchObject({ computed_at: "2026-12-25 6:8:3", timestamp_recorded: true });
+    expect(hashes[1].source).toBe("computed");
+    expect(hashes[1].comparison_source).toBe("history");
+    expect(hashes[2].source).toBe("verified");
+    expect(hashes[2].comparison_source).toBe("stored");
+    expect(hashes[3].source).toBe("computed");
+    expect(hashes[3].verification.result).toBe("mismatch");
+    expect(hashes[4].source).toBeUndefined();
+    expect(hashes[4].verification).toBeUndefined();
+    const { computed_at, verified } = call?.[1].project.evidence_cache.computed_hashes[path];
+    expect(computed_at).toBe("");
+    expect(verified).toBeUndefined();
+    expect(hashes[0].verification).toBeUndefined();
+    expect(hashes[1].verification).toBeUndefined();
+    expect(hashes[2].verification).toEqual({
+      result: "match", verified_against: digest, verified_at: computed.toISOString(),
+    });
+  });
+
   it("persists center entry tab metadata used by evidence engines", async () => {
     const { io } = makeProjectIO();
     mockInvoke.mockImplementation((command: string) => {
@@ -217,5 +269,54 @@ describe("Save As database handoff", () => {
     await expect(io.saveProject(options, original)).resolves.toMatchObject({ success: true });
     const request = mockInvoke.mock.calls.find(([cmd]) => cmd === "project_save");
     expect(request?.[1]).not.toHaveProperty("sourcePath");
+  });
+});
+
+describe("First project save and audit routing", () => {
+  const path = "/case/new.cffx";
+  const options: BuildProjectOptions = { rootPath: "/case", hashHistory: new Map() };
+
+  it("waits for the paired database before recording the initial save", async () => {
+    const { io, logger } = makeProjectIO();
+    const order: string[] = [];
+    vi.mocked(logger.logActivity).mockImplementation((_category, action) => { order.push(action); });
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "project_save") {
+        order.push("snapshot");
+        return { success: true, path };
+      }
+      if (cmd === "project_db_open") {
+        expect(args).toEqual({ cffxPath: path });
+        await Promise.resolve();
+        order.push("paired");
+      }
+      return "0.1.126";
+    });
+    await expect(io.saveProject(options, path)).resolves.toMatchObject({ success: true });
+    expect(order).toEqual(["snapshot", "paired", "save"]);
+  });
+
+  it("reports the partial first save if the database is unavailable", async () => {
+    const { io, logger, setters } = makeProjectIO();
+    mockInvoke.mockImplementation(async cmd => {
+      if (cmd === "project_save") return { success: true, path };
+      if (cmd === "project_db_open") throw new Error("write denied");
+      return "0.1.126";
+    });
+    await expect(io.saveProject(options, path)).resolves.toMatchObject({
+      success: false, path, error: expect.stringContaining("write denied"),
+    });
+    expect(logger.logActivity).not.toHaveBeenCalled();
+    expect(setters.setProjectPath).not.toHaveBeenCalled();
+    expect(setters.setModified).not.toHaveBeenCalledWith(false);
+  });
+
+  it.each([path, "/case/copy.cffx"])("keeps the native database handoff when saving an existing case to %s", async dest => {
+    const { io, logger } = makeProjectIO(path);
+    mockInvoke.mockImplementation(async cmd => cmd === "project_save"
+      ? { success: true, path: dest } : "0.1.126");
+    await expect(io.saveProject(options, dest)).resolves.toMatchObject({ success: true });
+    expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "project_db_open")).toBe(false);
+    expect(logger.logActivity).toHaveBeenCalledTimes(1);
   });
 });

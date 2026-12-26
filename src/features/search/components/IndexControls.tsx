@@ -75,6 +75,10 @@ export function indexingLabel(progress: IndexProgress | null) {
     progress.phase === "extractingContent"
       ? "Indexing content"
       : "Indexing names";
+  const warning = progress.checkpointError ? " · Cannot save checkpoints" : "";
+  if (progress.phase === "extractingContent" && !progress.filesIndexed && !progress.filesTotal) {
+    return `${action} · ${name} · Reading first files…${warning}`;
+  }
   const total = progress.filesTotal
     ? ` of ${progress.filesTotal.toLocaleString()}`
     : "";
@@ -82,6 +86,5 @@ export function indexingLabel(progress: IndexProgress | null) {
     ? ` · ${progress.contentExtracted.toLocaleString()} with text`
     : "";
   const reuse = progress.resumed ? ` · ${progress.resumed.toLocaleString()} restored` : "";
-  const warning = progress.checkpointError ? " · Cannot save checkpoints" : "";
   return `${action} · ${name} · ${progress.filesIndexed.toLocaleString()}${total} entries${text}${reuse}${warning}`;
 }

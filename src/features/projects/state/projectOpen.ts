@@ -11,7 +11,7 @@ import { logAuditAction } from "@/utils/telemetry";
 import { logger as appLogger } from "@/utils/logger";
 import { addRecentProject } from "@/features/settings/components/preferences";
 import { isTauri } from "@/utils/platform";
-import { seedDatabaseFromProject } from "../api/useProjectDbRead";
+import { restoreSessionClosures, seedDatabaseFromProject } from "../api/useProjectDbRead";
 import type { FFXProject, ProjectLoadResult } from "@/types/project";
 import { pickBrowserProjectFile } from "./browserProjectFile";
 import type {
@@ -120,10 +120,10 @@ export function createProjectOpener({
           });
           log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
 
-          // Seed the .ffxdb from .cffx data if tables are empty (non-blocking)
-          seedDatabaseFromProject(result.project).catch((err) => {
-            log.warn("DB seeding failed (non-fatal):", err);
-          });
+          await restoreSessionClosures(result.project);
+          // Finish seeding before new session writes or a second project load
+          // can change which database receives the remaining rows.
+          await seedDatabaseFromProject(result.project);
         } catch (dbErr) {
           log.warn("Could not open project database:", dbErr);
           // Non-fatal: project still loads without the DB

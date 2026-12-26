@@ -19,6 +19,30 @@ export const verdicts = [
   "Excluded",
 ] as const;
 export type Verdict = (typeof verdicts)[number];
+/** Keep review choices visible even when the native popup loses focus. */
+export function ReviewDecision(props: {
+  value: Verdict;
+  change: (status: Verdict) => void;
+}) {
+  return (
+    <div role="group" aria-label="File review status"
+      class="ml-auto inline-flex flex-wrap items-center gap-0.5 p-0.5 rounded-lg border border-border bg-bg-secondary">
+      <For each={verdicts}>{choice =>
+        <button type="button" aria-pressed={choice === props.value}
+          title={choice === "Pending" ? "Return file to pending review" : "Mark file as " + choice.toLowerCase()}
+          class="rounded-md px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          classList={{
+            "bg-accent/15 text-accent font-semibold": choice === props.value,
+            "text-txt-secondary hover:text-txt hover:bg-bg-hover": choice !== props.value,
+          }}
+          onClick={() => { if (choice !== props.value) props.change(choice); }}>
+          {choice}
+        </button>
+      }</For>
+    </div>
+  );
+}
+
 export type ReviewFile = {
   entry: SelectedEntry;
   status: Verdict;

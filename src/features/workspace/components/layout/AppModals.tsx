@@ -108,7 +108,9 @@ export interface AppModalsProps {
   projectKey?: string;
   resumeSearch?: import("@/features/projects/state/reviewWorkspace").SearchResume;
   registerSearch?: (get: () => import("@/features/projects/state/reviewWorkspace").SearchResume) => void;
-  onSearchChange?: () => void;
+  onSearchChange?: SearchPanelProps["onSearchChange"];
+  searchSessionId?: SearchPanelProps["sessionId"];
+  onSearchExport?: SearchPanelProps["onExportActivity"];
   onCancelSetup?: () => void;
   pendingPaths?: string[];
   showProjectWizard: Accessor<boolean>;
@@ -170,6 +172,8 @@ export const AppModals: Component<AppModalsProps> = (props) => {
         <SearchPanel
           sources={props.sources}
           projectKey={props.projectKey}
+          sessionId={props.searchSessionId}
+          onExportActivity={props.onSearchExport}
           resumeSearch={props.resumeSearch}
           registerSearch={props.registerSearch}
           onSearchChange={props.onSearchChange}

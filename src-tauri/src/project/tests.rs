@@ -101,6 +101,9 @@ mod project_tests {
         project.hash_history.files.insert(
             "evidence.E01".to_string(),
             vec![ProjectFileHash {
+                timestamp_recorded: Some(true),
+                source: Some("computed".into()),
+                comparison_source: Some("history".into()),
                 algorithm: "SHA-256".to_string(),
                 hash_value: "abc123".to_string(),
                 computed_at: chrono::Utc::now().to_rfc3339(),
@@ -122,7 +125,31 @@ mod project_tests {
         );
         assert_eq!(deserialized.notes.len(), 1);
         assert_eq!(deserialized.tags.len(), 1);
-        assert!(deserialized.hash_history.files.contains_key("evidence.E01"));
+        let history = &deserialized.hash_history.files["evidence.E01"][0];
+        assert_eq!(history.timestamp_recorded, Some(true));
+        assert_eq!(history.source.as_deref(), Some("computed"));
+        assert_eq!(history.comparison_source.as_deref(), Some("history"));
+        assert!(history.verification.is_none());
+    }
+
+    #[test]
+    fn test_hash_history_legacy_source_absent() {
+        let old: ProjectFileHash = serde_json::from_value(serde_json::json!({
+            "algorithm":"MD5", "hash_value":"a".repeat(32),
+            "computed_at":"2025-04-01T01:23:45Z"
+        }))
+        .unwrap();
+        assert!(old.source.is_none() && old.comparison_source.is_none());
+        assert!(old.verification.is_none());
+        let saved = serde_json::to_value(old).unwrap();
+        for field in [
+            "source",
+            "comparison_source",
+            "verification",
+            "timestamp_recorded",
+        ] {
+            assert!(saved.get(field).is_none());
+        }
     }
 
     #[test]

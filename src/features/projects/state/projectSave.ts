@@ -181,6 +181,18 @@ export function createProjectSaves(
       log.debug(`saveProject: Result success=${result.success}, path=${result.path}`);
       if (result.success) {
         const savedPath = result.path || savePath;
+        if (!sourcePath) {
+          // The first save creates the JSON snapshot. Open its sibling DB
+          // before publishing the save event so this window can persist it.
+          // Save As already switches the database in the native command.
+          try {
+            await native.projectDbOpen({ cffxPath: savedPath });
+          } catch (err) {
+            const error = `Project file written, but the project database could not be opened: ${String(err)}`;
+            setters.setError(error);
+            return { success: false, path: savedPath, error };
+          }
+        }
         batch(() => {
           setters.setProject(proj);
           setters.setProjectPath(savedPath);
@@ -193,7 +205,7 @@ export function createProjectSaves(
         log.debug("saveProject: State updated, modified=false");
 
         // Log the save
-        logger.logActivity('project', 'save', `Project saved to ${savePath}`, savePath);
+        logger.logActivity('project', 'save', `Project saved to ${savedPath}`, savedPath);
 
         // Audit log project saved
         logAuditAction("project_saved", {

@@ -248,7 +248,7 @@ export function TreePanel(props: TreePanelProps) {
               <span class="text-sm">No file tree available</span>
               <span class="text-xs text-txt-muted mt-1">{props.info?.raw || props.info?.e01
                   ? "Expand the image in Evidence to browse its contents."
-                  : "Select a UFED, AD1, or archive file."}</span>
+                  : "Expand an image in Evidence to browse files, or select an AD1, UFED or archive for this tree."}</span>
             </div>
           }
         >

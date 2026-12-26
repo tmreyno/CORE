@@ -527,16 +527,16 @@ describe("ContainerEntryViewer", () => {
         <ContainerEntryViewer entry={entry} viewMode="auto" />
       );
 
-      // Wait for async mock chain to resolve (CI runners may be slower)
-      for (let i = 0; i < 20; i++) {
-        await tick(100);
-        if (container.textContent?.includes("Registry")) break;
+      try {
+        // The registry viewer loads lazily after detection. Wait for the
+        // rendered badge even on a cold module cache, then dispose on failure.
+        await vi.waitFor(() => {
+          expect(container.textContent).toContain("Registry");
+        }, { timeout: 8000 });
+      } finally {
+        dispose();
       }
-
-      // Registry viewer renders with "Registry" badge
-      expect(container.textContent).toContain("Registry");
-      dispose();
-    });
+    }, 10000);
 
     it("uses disk file path directly for content detection", async () => {
       mockInvoke.mockImplementation(async (cmd: string) => {

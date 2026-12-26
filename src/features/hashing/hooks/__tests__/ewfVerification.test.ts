@@ -19,6 +19,68 @@ const hash = "1".repeat(32);
 const algorithm = "MD5";
 
 describe("EWF verification status", () => {
+  it.each(["E01", "application/x-ewf", "Ex01", "Lx01", "raw"])(
+    "distinguishes container checks from measured batch progress for %s",
+    async container_type => {
+      await createRoot(async dispose => {
+        const clock = vi.spyOn(Date, "now");
+        try {
+          let send!: (e: { payload: Record<string, unknown> }) => void;
+          mockListen.mockImplementation(async (event?: string, callback?: typeof send) => {
+            if (event === "batch-progress" && callback) send = callback;
+            return () => {};
+          });
+          const [fileHashMap, setFileHashMap] = createSignal(new Map<string, FileHashInfo>());
+          const [selectedFiles, setSelectedFiles] = createSignal(new Set([path]));
+          const setWorking = vi.fn();
+          const setOk = vi.fn();
+          const setError = vi.fn();
+          const computation = useHashComputation({
+            discoveredFiles: () => [{ ...file, container_type }], selectedFiles, setSelectedFiles,
+            fileHashMap, setFileHashMap, fileInfoMap: () => new Map(), hashHistory: () => new Map(),
+            selectedHashAlgorithm: () => algorithm, recordHashToHistory: vi.fn(),
+            updateFileStatus: vi.fn(), updateFileStatusThrottled: vi.fn(), loadFileInfo: vi.fn(),
+            setWorking, setOk, setError,
+          });
+          const observations: [string, number, boolean][] = [];
+          mockInvoke.mockImplementation(async command => {
+            if (command !== "batch_hash") return;
+            const total = 80 * 2 ** 30;
+            let time = Date.now();
+            for (const current of [undefined, 0, total / 128, total / 64, total * 255 / 256]) {
+              clock.mockReturnValue(time += 500);
+              send({ payload: {
+                path, status: current === undefined ? "started" : "progress",
+                percent: (current ?? 0) * 100 / total,
+                chunksProcessed: current, chunksTotal: current === undefined ? undefined : total,
+              } });
+              const updates = setWorking.mock.calls;
+              observations.push([updates[updates.length - 1][0], computation.activeBatches()[0].percent, fileHashMap().has(path)]);
+            }
+            send({ payload: { path, status: "error", error: "checksum error" } });
+            return [{ path, error: "checksum error" }];
+          });
+          vi.mocked(ask).mockResolvedValueOnce(true);
+          await computation.hashSelectedFiles();
+          const initial = container_type === "raw" ? "Hashing case.E01 · 0%" : "Checking container case.E01";
+          expect(observations).toEqual([
+            [initial + " · 0/1 finished", 0, false],
+            [initial + " · 0/1 finished", 0, false],
+            ["Hashing case.E01 · less than 1% · 0/1 finished", 0, false],
+            ["Hashing case.E01 · 1% · 0/1 finished", 1, false],
+            ["Hashing case.E01 · 99% · 0/1 finished", 99, false],
+          ]);
+          expect(setOk).not.toHaveBeenCalled();
+          expect(setError).toHaveBeenCalledWith(expect.stringContaining("checksum error"));
+          expect(fileHashMap().size).toBe(0);
+        } finally {
+          clock.mockRestore();
+          dispose();
+        }
+      });
+    },
+  );
+
   it.each(["disk.E01", "archive.L01", "copy.Ex01", "evidence.ad1"])("treats both stored outcomes as historical on reopening %s", filename => {
     createRoot((dispose) => {
       const manager = useHashHistory({ fileInfoMap: () => new Map() });
@@ -91,6 +153,18 @@ describe("EWF verification status", () => {
       dispose();
     });
   });
+});
+
+it("reports a repeat only when the earlier digest came from a computation", () => {
+  const md5 = "a".repeat(32);
+  const match = (source: string) =>
+    determineVerification(md5, "MD5", [], [{ source, algorithm: "MD5", hash: md5 }]);
+  for (const source of ["unknown", "stored"]) {
+    expect(match(source)).toEqual({ comparisonSource: undefined, verified: null, verifiedAgainst: undefined });
+  }
+  for (const source of ["computed", "verified"]) {
+    expect(match(source)).toEqual({ comparisonSource: "history", verified: null, verifiedAgainst: md5 });
+  }
 });
 
 it.each(["active", "detached"])("links a verification to its own project only (%s)", async mode => {

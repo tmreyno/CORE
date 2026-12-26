@@ -2,9 +2,10 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { Channel } from "@tauri-apps/api/core";
 import * as native from "@/features/evidence/api/native";
 import { open } from "@tauri-apps/plugin-dialog";
+import { captureNtfsProject, type ExportReceipt } from "@/features/projects/state/ntfsExport";
 import type { VfsEntry } from "@/types/vfs";
 
-type Source = { containerPath: string; entry: VfsEntry };
+type Source = { containerPath: string; entry: VfsEntry; project: ReturnType<typeof captureNtfsProject> };
 type Status = {
   directory: string;
   entries: number;
@@ -27,6 +28,7 @@ const [selection, select] = createSignal<Source>();
 const [phase, change] = createSignal<Phase>("ready");
 const [status, update] = createSignal<Status>();
 const [message, notify] = createSignal("");
+const [auditWarning, warn] = createSignal("");
 let modal: HTMLDialogElement | undefined;
 const busy = () => phase() === "running" || phase() === "cancelling";
 const labels: Record<Phase, string> = {
@@ -43,7 +45,8 @@ const labels: Record<Phase, string> = {
 
 export function requestVerifiedExport(containerPath: string, entry: VfsEntry) {
   if (!modal || modal.open || busy()) return;
-  select({ containerPath, entry });
+  select({ containerPath, entry, project: captureNtfsProject() });
+  warn("");
   update(undefined);
   change("ready");
   notify("");
@@ -73,6 +76,7 @@ export function VerifiedExportDialog() {
     const result = await native.vfsExportStatus({ directory }).catch(() => "unknown");
     if (modal.open || busy()) return;
     select(undefined);
+    warn("");
     change(result === "incomplete" || result === "complete" ? result : "unknown");
     notify(directory);
     modal.showModal();
@@ -80,6 +84,11 @@ export function VerifiedExportDialog() {
   async function start() {
     const source = selection();
     if (!source || !destination() || phase() !== "ready") return;
+    if (!source.project.current()) {
+      notify("Select the source again from a single open project with an active session.");
+      return;
+    }
+    const target = source.containerPath + "::" + source.entry.path;
     operationId = crypto.randomUUID();
     const id = operationId;
     const progress = new Channel<Status>();
@@ -95,7 +104,8 @@ export function VerifiedExportDialog() {
     change("running");
     notify("");
     try {
-      const result = await native.vfsExportVerified<Status>({
+      const result = await native.vfsExportVerified<Status & ExportReceipt>({
+        project: source.project.scope ?? null,
         containerPath: source.containerPath,
         root: source.entry.path,
         destination: destination(),
@@ -103,15 +113,22 @@ export function VerifiedExportDialog() {
         operationId,
         progress,
       });
+      if (id !== operationId) return;
       if (!/^[a-f0-9]{64}$/.test(result.manifestSha256 ?? ""))
         throw new Error("Missing manifest digest");
       update(result);
       change("verified");
       remember();
+      warn(source.project.receive(result, id, target, "completed", result.manifestSha256!));
     } catch (error) {
-      const reason = String(error);
-      change(reason === "Export cancelled" ? "cancelled" : "failed");
+      if (id !== operationId) return;
+      const receipt = error && typeof error === "object" && "reason" in error
+        ? error as { reason: string } & ExportReceipt : undefined;
+      const reason = receipt?.reason ?? String(error);
+      const terminal = reason === "Export cancelled" ? "cancelled" : "failed";
+      change(!receipt && source.project.scope ? "unknown" : terminal);
       notify(reason);
+      warn(source.project.receive(receipt ?? {}, id, target, terminal));
       if (tracked) {
         const remaining = await native.vfsExportStatus({
           directory: status()?.directory,
@@ -238,6 +255,9 @@ export function VerifiedExportDialog() {
             Inspect the destination before using these files. Restart detection checks the manifest
             marker only. It does not revalidate the files.
           </p>
+        </Show>
+        <Show when={auditWarning()}>
+          <p role="alert" class="break-all text-warning">{auditWarning()}</p>
         </Show>
         <Show when={message()}>
           <p role="status" class="break-all">
