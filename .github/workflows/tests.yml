@@ -345,6 +345,10 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/validation/webkit-smoke.sh
 
+      - name: Check native startup with and without a portable marker on macOS
+        if: runner.os == 'macOS'
+        run: python3 tests/end-to-end/native-macos.py "${CARGO_TARGET_DIR:-target}/release/bundle/macos/CORE-FFX.app"
+
       - name: Verify AppImage startup on Ubuntu 24.04
         if: runner.os == 'Linux'
         run: bash scripts/check-appimage.sh target/release/bundle/appimage/*.AppImage

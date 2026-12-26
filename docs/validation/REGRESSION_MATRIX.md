@@ -18,6 +18,7 @@ cargo check --locked --workspace
 cargo check --locked -p core-ffx --no-default-features --features acquire --tests
 cargo check --locked -p core-ffx --no-default-features --features review --tests
 cargo clippy --locked --workspace --all-targets
+cargo clippy --locked -p core-ffx --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --no-fail-fast -- --test-threads=1
 ```
 
@@ -40,6 +41,20 @@ prove that a caller sent the right value or that a native library succeeded.
 | Export and cancellation | Verified export, archive and interruption tests | Compare extracted bytes and verify cancel leaves no successful audit event. Check source media digests and timestamps before and after |
 | Editions and platforms | [CI workflow](../../.github/workflows/tests.yml), reduced Cargo builds | Run the packaged app on macOS, Windows and Linux. Check keyboard and native menus, file dialogs and updater configuration |
 | Performance | [Benchmark script](../../scripts/run-hash-benchmarks.sh) | Compare the same data, storage and algorithm on the same host. Record peak memory and elapsed time |
+
+## Testing a local macOS bundle
+
+The [native startup check](../../tests/end-to-end/native-macos.py) opens
+a copy of a trusted local build twice, with and without a portable marker.
+Each run has a new home and temporary folder. The test checks the database
+location, schema and integrity, then terminates only the test process. It needs a logged-in macOS GUI session.
+Run it separately from the browser-mode navigation test.
+
+```sh
+npm run tauri build -- --debug --bundles app --no-sign \
+  --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+python3 tests/end-to-end/native-macos.py "${CARGO_TARGET_DIR:-target}/debug/bundle/macos/CORE-FFX.app"
+```
 
 ## Release evidence
 
