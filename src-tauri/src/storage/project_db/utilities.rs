@@ -107,12 +107,26 @@ impl ProjectDatabase {
         Ok((log_size, frames_checkpointed))
     }
 
-    /// Create a backup copy of the database
-    pub fn backup_to(&self, dest_path: &str) -> SqlResult<()> {
-        let conn = self.conn.lock();
-        let mut dest = rusqlite::Connection::open(dest_path)?;
-        let backup = rusqlite::backup::Backup::new(&conn, &mut dest)?;
-        backup.run_to_completion(100, std::time::Duration::from_millis(50), None)?;
+    /// Stage a complete SQLite snapshot alongside the destination. Opening
+    /// an existing file as SQLite's backup target would replace its contents,
+    /// even when a different window has that case open.
+    pub fn backup_to(&self, destination: &str) -> Result<(), String> {
+        use std::path::Path;
+        let target = Path::new(destination);
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let staging = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|e| format!("Cannot stage case database: {e}"))?
+            .into_temp_path();
+        self.conn
+            .lock()
+            .backup(rusqlite::DatabaseName::Main, &staging, None)
+            .map_err(|e| format!("Cannot copy case database: {e}"))?;
+        staging
+            .persist_noclobber(target)
+            .map_err(|e| format!("Cannot create {}: {e}", target.display()))?;
         Ok(())
     }
 

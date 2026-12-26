@@ -15,6 +15,7 @@
 //! named `<project>.ffxdb-index/`.
 
 pub mod coverage;
+mod documents;
 pub mod export;
 mod extract;
 pub mod forensic;
@@ -27,6 +28,7 @@ pub mod ocr;
 #[cfg(feature = "flavor-review")]
 pub mod page_search;
 pub mod query;
+mod range_reader;
 
 use std::collections::HashMap;
 use std::io::ErrorKind;

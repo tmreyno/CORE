@@ -72,8 +72,10 @@ export interface UseSearchOptions {
   debounceMs?: number;
   /** Max search history items */
   maxHistory?: number;
-  /** Storage key for history */
+  /** Explicit storage key. Without a key, queries stay in this panel only. */
   storageKey?: string;
+  /** Read-only source for legacy saves without importing recent queries. */
+  legacySavedKey?: string;
   /** Project data wins over profile-local saves, including an explicit empty list. */
   saved?: SavedSearch[];
   onSavedChange?: () => void;
@@ -89,11 +91,13 @@ export interface EvidencePage {
 
 export interface EvidencePageRequest {
   cursor?: string;
+  isCurrent?: () => boolean;
   report: (page: EvidencePage) => void;
 }
 
 export interface SearchPanelProps {
   projectKey?: string;
+  projectPath?: string | null;
   sessionId?: string | null;
   onExportActivity?: import("@/features/projects/state/types").ActivityLogger["logActivity"];
   resumeSearch?: import("@/features/projects/state/reviewWorkspace").SearchResume;

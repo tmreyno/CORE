@@ -1,3 +1,4 @@
+import type { ReportProjectScope } from "@/features/projects/api/useProjectDbSync";
 import type { DbCocAmendment, DbCocItem, DbCocTransfer, DbCollectedItem, DbEvidenceCollection } from "@/types/projectDb";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
@@ -29,8 +30,8 @@ export function projectDbExportEvidenceCollectionPackage({
   return invoke<string>("project_db_export_evidence_collection_package", { collectionId, outputPath });
 }
 
-export function projectDbGetAllCocTransfers<T>() {
-  return invoke<T>("project_db_get_all_coc_transfers");
+export function projectDbGetAllCocTransfers<T>({ reportScope }: { reportScope?: ReportProjectScope } = {}) {
+  return invoke<T>("project_db_get_all_coc_transfers", { reportScope });
 }
 
 export function projectDbGetEvidenceCollectionById<T>({ id }: { id: string }) {
@@ -54,15 +55,17 @@ export function projectDbUpdateEvidenceCollectionStatus<T>({
 export function projectDbSyncCocItems({
   items,
   performedBy,
+  reportScope,
 }: {
   items: { item: DbCocItem; transfers: DbCocTransfer[] }[];
   performedBy?: string;
+  reportScope?: ReportProjectScope;
 }) {
-  return invoke<void>("project_db_sync_coc_items", { items, performedBy });
+  return invoke<void>("project_db_sync_coc_items", { items, performedBy, reportScope });
 }
 
 export function projectDbAmendCocItem({
-  cocItemId, fieldName, oldValue, newValue, amendedByInitials, reason,
+  cocItemId, fieldName, oldValue, newValue, amendedByInitials, reason, reportScope,
 }: {
   cocItemId: string;
   fieldName: string;
@@ -70,24 +73,32 @@ export function projectDbAmendCocItem({
   newValue: string;
   amendedByInitials: string;
   reason: string;
+  reportScope?: ReportProjectScope;
 }) {
   return invoke<DbCocAmendment>("project_db_amend_coc_item", {
-    cocItemId, fieldName, oldValue, newValue, amendedByInitials, reason,
+    cocItemId, fieldName, oldValue, newValue, amendedByInitials, reason, reportScope,
   });
 }
 
-export function projectDbLockCocItem({ id, lockedBy }: { id: string; lockedBy: string }) {
-  return invoke<string>("project_db_lock_coc_item", { id, lockedBy });
+export function projectDbLockCocItem({
+  id, lockedBy, reportScope,
+}: {
+  id: string;
+  lockedBy: string;
+  reportScope?: ReportProjectScope;
+}) {
+  return invoke<string>("project_db_lock_coc_item", { id, lockedBy, reportScope });
 }
 
 export function projectDbDeleteCocItem({
-  id, voidedBy, reason,
+  id, voidedBy, reason, reportScope,
 }: {
   id: string;
   voidedBy: string;
   reason: string;
+  reportScope?: ReportProjectScope;
 }) {
-  return invoke<void>("project_db_delete_coc_item", { id, voidedBy, reason });
+  return invoke<void>("project_db_delete_coc_item", { id, voidedBy, reason, reportScope });
 }
 
 export function projectDbUpsertCollectedItem<T>({ record }: { record: DbCollectedItem }) {

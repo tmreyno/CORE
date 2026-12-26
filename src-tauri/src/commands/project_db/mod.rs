@@ -16,6 +16,8 @@ mod bookmarks;
 mod collections;
 mod evidence;
 mod forensic;
+#[cfg(test)]
+mod isolation_tests;
 mod processed;
 mod search;
 mod source_analysis;
@@ -35,7 +37,7 @@ pub use utilities::*;
 pub use workflow::*;
 
 use crate::project_db::ProjectDatabase;
-use crate::storage::sessions;
+use crate::storage::sessions::{self, OpeningWindow, ProjectOwner};
 pub(crate) use crate::storage::sessions::{with_project_db, with_project_db_result};
 use tracing::{info, warn};
 
@@ -50,8 +52,8 @@ use tracing::{info, warn};
 /// can have its own project open independently.
 #[tauri::command]
 pub async fn project_db_open(window: tauri::Window, cffx_path: String) -> Result<String, String> {
-    let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || sessions::open(label, cffx_path))
+    let opening = OpeningWindow::begin(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || sessions::open(opening, cffx_path))
         .await
         .map_err(|e| format!("Project DB open task failed: {}", e))?
 }
@@ -62,13 +64,16 @@ pub async fn project_db_open(window: tauri::Window, cffx_path: String) -> Result
 #[tauri::command]
 pub async fn project_db_close(window: tauri::Window) -> Result<(), String> {
     let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || project_db_close_blocking(label))
+    // Detach before scheduling the checkpoint. A queued close must never
+    // remove a new database that subsequently reused this window label.
+    let db = take_window_project(&label);
+    tauri::async_runtime::spawn_blocking(move || project_db_close_blocking(label, db))
         .await
         .map_err(|e| format!("Project DB close task failed: {}", e))?
 }
 
 fn take_window_project(label: &str) -> Option<ProjectDatabase> {
-    let (db, last_project) = sessions::take(label, crate::services::hashing::queue::close_project);
+    let (db, last_project) = OpeningWindow::detach(label);
     // The reader pools are shared across windows. Leave other projects' caches intact.
     if last_project {
         super::vfs::clear_image_readers();
@@ -76,8 +81,8 @@ fn take_window_project(label: &str) -> Option<ProjectDatabase> {
     db
 }
 
-fn project_db_close_blocking(label: String) -> Result<(), String> {
-    if let Some(db) = take_window_project(&label) {
+fn project_db_close_blocking(label: String, db: Option<ProjectDatabase>) -> Result<(), String> {
+    if let Some(db) = db {
         // Checkpoint WAL before closing — best-effort, don't fail the close
         match db.wal_checkpoint() {
             Ok((log_size, frames)) => {
@@ -91,8 +96,6 @@ fn project_db_close_blocking(label: String) -> Result<(), String> {
             }
         }
         info!(window = %label, "Project DB closed");
-        // Stop project-scoped audit logging
-        crate::logging::clear_project_log();
     }
     Ok(())
 }
@@ -116,8 +119,8 @@ pub fn project_db_path(window: tauri::Window) -> Result<String, String> {
 pub async fn project_db_get_stats(
     window: tauri::Window,
 ) -> Result<crate::project_db::ProjectDbStats, String> {
-    let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || with_project_db(&label, |db| db.get_stats()))
+    let owner = ProjectOwner::capture(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || owner.with(|db| db.get_stats()))
         .await
         .map_err(|e| format!("Project DB stats task failed: {}", e))?
 }
@@ -128,7 +131,7 @@ pub async fn project_db_get_stats(
 
 /// Clean up the project database for a destroyed window.
 ///
-/// Called from `on_window_event(WindowEvent::Destroyed)` in `app/bootstrap.rs`.
+/// Called from `common_window_event` in `app/bootstrap.rs` on window destruction.
 /// This is a safety net — normally the frontend calls `project_db_close`
 /// before the window closes, but if the window is force-closed or crashes,
 /// this ensures the database connection is dropped and WAL is checkpointed.
@@ -146,8 +149,6 @@ pub fn cleanup_window_project_db(label: &str) {
             }
         }
         info!(window = %label, "Project DB cleaned up on window destroy");
-        // Stop project-scoped audit logging (safety net)
-        crate::logging::clear_project_log();
     }
 }
 

@@ -1,11 +1,15 @@
-//! Selected fields from Windows artifacts. Restrict reads to live, framed
+//! Selected fields from Windows and SQLite artifacts. Restrict reads to live, framed
 //! structures. These are leads for review, never evidence of execution by a user.
-use super::indexer::MAX_CONTENT_SIZE;
+use super::indexer::{MAX_CONTENT_SIZE, MAX_STREAM_TEXT_BYTES};
+use crate::common::{EvidenceByteSource, EvidenceSourceRef};
 use std::io::{Cursor, Read};
+use std::sync::Arc;
 
 mod browser;
 mod examination;
 mod shortcuts;
+mod sqlite_vfs;
+mod stream;
 
 pub use examination::ArtifactView;
 
@@ -27,6 +31,18 @@ pub async fn examine_artifact(
         }
         if size != 0 && len != size {
             return Err("The entry size changed. Rescan the evidence before continuing.".into());
+        }
+        let leaf = entry_path.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+        let ext = leaf.rsplit_once('.').map_or("", |(_, ext)| ext);
+        let bounded = match source.source_ref() {
+            EvidenceSourceRef::ContainerEntry { container_type, .. }
+            | EvidenceSourceRef::VfsEntry { container_type: Some(container_type), .. } =>
+                matches!(container_type.as_str(), "e01" | "raw" | "ad1"),
+            EvidenceSourceRef::LocalFile { .. } => true,
+            _ => false,
+        };
+        if bounded && supports(&leaf, ext) && streamable(ext) {
+            return examination::inspect_stream(source, len, ext);
         }
         if len > 64 * 1024 * 1024 {
             return Err("The structured viewer supports files up to 64 MiB. Review the source file instead.".into());
@@ -59,16 +75,36 @@ pub(super) fn supports(name: &str, ext: &str) -> bool {
             .any(|n| name.eq_ignore_ascii_case(n)))
 }
 
+pub(super) fn streamable(ext: &str) -> bool {
+    matches!(ext, "evtx" | "db" | "sqlite" | "sqlite3" | "")
+}
+
+pub(super) fn extract_stream(
+    source: Arc<dyn EvidenceByteSource>,
+    size: u64,
+    ext: &str,
+) -> Result<(String, &'static str), String> {
+    let result = stream::with_reader(source, size, |reader| match ext {
+        "evtx" => events(reader),
+        _ => browser::query(reader, browser::fields),
+    })?;
+    Ok(outcome(result))
+}
+
 pub(super) fn extract(bytes: &[u8], ext: &str) -> (String, &'static str) {
     let result = std::panic::catch_unwind(|| match ext {
         "lnk" => shortcuts::link(bytes),
         "pf" => prefetch(bytes),
-        "evtx" => events(bytes),
+        "evtx" => events(Cursor::new(bytes)),
         "automaticdestinations-ms" => jump_list(bytes),
         "customdestinations-ms" => shortcuts::custom(bytes),
         _ => browser::read(bytes),
     })
     .unwrap_or(Err(FAILED));
+    outcome(result)
+}
+
+fn outcome(result: Parsed<String>) -> (String, &'static str) {
     match result {
         Ok(text) if text.trim().is_empty() => (String::new(), "empty_text"),
         Ok(text) => (text, "forensic"),
@@ -183,13 +219,12 @@ fn jump_list(data: &[u8]) -> Parsed<String> {
     }
 }
 
-fn events(data: &[u8]) -> Parsed<String> {
-    use evtx::{EvtxParser, ParserSettings};
+fn events(data: impl Read + std::io::Seek) -> Parsed<String> {
     use serde_json::Value;
     // Keep only field values, so searching for "computer" doesn't hit every
     // event file merely because the XML schema contains a Computer element.
     fn values(v: &Value, out: &mut String) {
-        if out.len() >= MAX_CONTENT_SIZE {
+        if out.len() >= MAX_STREAM_TEXT_BYTES {
             return;
         }
         match v {
@@ -207,20 +242,15 @@ fn events(data: &[u8]) -> Parsed<String> {
             }
         }
     }
-    let settings = ParserSettings::default()
-        .validate_checksums(true)
-        .recover_records(false);
-    let mut parser = EvtxParser::from_read_seek(Cursor::new(data))
-        .map_err(|_| FAILED)?
-        .with_configuration(settings);
+    let (mut parser, _) = stream::events(data, false)?;
     let mut output = String::new();
     let mut failed = false;
-    for record in parser.records_json_value().take(1024) {
+    for record in parser.records_json_value().take(4096) {
         match record {
             Ok(record) => values(&record.data, &mut output),
             Err(_) => failed = true,
         }
-        if output.len() >= MAX_CONTENT_SIZE {
+        if output.len() >= MAX_STREAM_TEXT_BYTES {
             break;
         }
     }
@@ -233,3 +263,6 @@ fn events(data: &[u8]) -> Parsed<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stream_tests;

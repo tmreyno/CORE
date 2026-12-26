@@ -62,8 +62,6 @@ export function createProjectIO(
     });
 
     setters.setProject({ ...proj, sessions } as FFXProject);
-    setters.setCurrentSessionId(null);
-
     // Write-through: end session in .ffxdb
     const endedSession = sessions.find(s => s.session_id === sessionId);
     dbSync.endSession(sessionId, endedSession?.summary);
@@ -73,6 +71,7 @@ export function createProjectIO(
       durationSeconds: sessions.find(s => s.session_id === sessionId)?.duration_seconds,
     });
     logger.flushActivity();
+    setters.setCurrentSessionId(null);
   };
 
   /**
@@ -194,7 +193,7 @@ export function createProjectIO(
     signals, setters, logger, getDefaultProjectPath,
   );
   const loadProject = createProjectOpener({
-    signals, setters, logger, autoSave, endCurrentSession, startNewSession,
+    signals, setters, logger, autoSave, startNewSession,
   });
 
   /**

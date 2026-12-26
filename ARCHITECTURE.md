@@ -12,7 +12,7 @@ coordinates a window's project, selection, viewers, menu and jobs.
 | Background work, storage or OS integration | [Backend map](docs/architecture/BACKEND.md) |
 | Evidence reader or writer | [Forensic libraries](docs/architecture/FORENSIC_LIBRARIES.md) |
 | Build dependencies and editions | [Dependency guide](docs/architecture/DEPENDENCIES.md) |
-| Regression checks | [Validation matrix](docs/validation/REGRESSION_MATRIX.md), [migration record](docs/development/REFACTOR_PLAN.md) and [integration results](docs/validation/INTEGRATION.md) |
+| Regression checks | [Validation matrix](docs/validation/REGRESSION_MATRIX.md), [migration record](docs/development/REFACTOR_PLAN.md) and [development checks](docs/validation/DEVELOPMENT.md) |
 
 ## Trace one operation
 

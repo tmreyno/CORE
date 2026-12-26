@@ -5,6 +5,7 @@ import type { ReviewFile } from "@/features/workspace/components/investigation/W
 import type { SearchIndexTask } from "@/features/search/components/IndexControls";
 import { IndexControls, indexingLabel } from "@/features/search/components/IndexControls";
 import { coverageLabel } from "@/features/search/components/EvidenceCoverage";
+import { Ad1EmbeddedCheck } from "@/features/viewers/components/detail-panel/Ad1EmbeddedCheck";
 import { formatBytes } from "@/utils";
 import "./CoverageDashboard.css";
 
@@ -93,7 +94,7 @@ export function CoverageDashboard(props: CoverageProps) {
             [
               ["Files with text", () => count(totals().text)],
               ["Awaiting review", () => count(totals().remaining)],
-              ["Read failures", () => count(totals().unreadable)],
+              ["Index read failures", () => count(totals().unreadable)],
               ["Images to verify", () => totals().verify.toLocaleString()],
             ] as const
           }
@@ -153,7 +154,8 @@ export function CoverageDashboard(props: CoverageProps) {
       </Show>
       <p class="text-xs text-txt-muted">
         Counts include file paths and aliases. Text can be partial. Files await
-        review until you mark a decision.
+        review until you mark a decision. Index failures count only attempted
+        reads. A file with searchable text can still contain damaged blocks.
         <Show when={index.indexing()}>
           {" "}
           Counts reflect the last saved index.
@@ -281,6 +283,12 @@ export function CoverageDashboard(props: CoverageProps) {
                   </div>
                 </>
               )}
+            </Show>
+            <Show when={/\.ad1$/i.test(row.file.filename) && !props.offline.includes(row.file.path)}>
+              <details class="text-xs">
+                <summary class="cursor-pointer text-accent py-1">Check embedded file hashes</summary>
+                <Ad1EmbeddedCheck path={row.file.path} busy={index.indexing()} />
+              </details>
             </Show>
           </article>
         )}

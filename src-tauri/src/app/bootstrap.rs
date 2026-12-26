@@ -8,7 +8,7 @@
 
 #[cfg(feature = "flavor-review")]
 use crate::search;
-use crate::{archive, commands, database, ufed};
+use crate::{archive, commands, database, menu, ufed};
 use tracing::info;
 
 /// Common setup logic shared by all build flavors.
@@ -84,7 +84,11 @@ fn deferred_init(app_handle: tauri::AppHandle, run_start: std::time::Instant) {
 
 /// Common window event handler shared by all build flavors.
 pub(super) fn common_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::Focused(true) = event {
+        let _ = menu::refresh_project_menu(window);
+    }
     if let tauri::WindowEvent::Destroyed = event {
+        menu::forget_window(window.label());
         #[cfg(feature = "flavor-review")]
         search::remove_search_index(window.label());
         // Project cleanup cancels both pending and active hash work for this window.

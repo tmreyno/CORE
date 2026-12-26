@@ -91,6 +91,16 @@ export interface AppSecondaryModalsProps {
 // ---------------------------------------------------------------------------
 
 export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) => {
+  const reportScope = () => {
+    const manager = props.projectManager;
+    const project = manager.project();
+    const projectPath = manager.projectPath();
+    const sessionId = manager.currentSessionId();
+    const user = manager.currentUser();
+    if (!project?.project_id || !projectPath || !sessionId || !user ||
+        !project.sessions.some(s => s.session_id === sessionId && s.user === user && !s.ended_at)) return null;
+    return { projectId: project.project_id, projectPath, sessionId, user };
+  };
   const errors = createMemo(() => props.showReportWizard() && isFullEdition()
     ? reportErrors(props.hashManager.verificationErrors(), props.fileManager.fileStatusMap())
     : undefined);
@@ -118,6 +128,7 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
       <Show when={isFullEdition() && props.showReportWizard()}>
         <Suspense fallback={<div class="modal-overlay"><div class="flex items-center justify-center h-full text-txt-muted text-sm">Loading report wizard…</div></div>}>
           <ReportWizard
+            projectScope={reportScope()}
             files={props.fileManager.discoveredFiles()}
             fileInfoMap={props.fileManager.fileInfoMap()}
             fileHashMap={props.hashManager.fileHashMap()}

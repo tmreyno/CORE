@@ -50,9 +50,10 @@
 //! ```
 
 use parking_lot::Mutex;
-use std::io::{BufWriter, Write};
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use tracing::Level;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
@@ -60,143 +61,143 @@ use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 // Project-Scoped Audit Log Writer
 // =============================================================================
 
-/// Shared state for the project-scoped audit log writer.
-///
-/// When a project is open, `inner` holds a `BufWriter<File>` pointed at the
-/// project's log directory. When no project is open, writes are silently
-/// discarded (the layer still exists but produces no output).
-struct ProjectLogState {
-    writer: Option<BufWriter<std::fs::File>>,
-    dir: Option<PathBuf>,
+/// Keep global diagnostics separate. An arbitrary tracing event from a worker
+/// thread cannot safely be attributed to the last project or focused window.
+struct ProjectLog {
+    dir: PathBuf,
+    file: std::fs::File,
 }
 
-static PROJECT_LOG: LazyLock<Arc<Mutex<ProjectLogState>>> = LazyLock::new(|| {
-    Arc::new(Mutex::new(ProjectLogState {
-        writer: None,
-        dir: None,
-    }))
-});
+static PROJECT_LOGS: LazyLock<Mutex<HashMap<String, ProjectLog>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// A `std::io::Write` implementation that delegates to the project log writer.
-/// When no project is open, writes succeed but are discarded.
-struct ProjectLogWriter {
-    state: Arc<Mutex<ProjectLogState>>,
-}
-
-impl Write for ProjectLogWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let mut guard = self.state.lock();
-        if let Some(ref mut w) = guard.writer {
-            w.write(buf)
-        } else {
-            // Discard — no project open
-            Ok(buf.len())
+impl ProjectLog {
+    fn open(manifest: &Path) -> std::io::Result<Self> {
+        let name = manifest
+            .file_name()
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        let logs = manifest
+            .parent()
+            .ok_or(std::io::ErrorKind::InvalidInput)?
+            .join("logs");
+        let dir = logs.join(name);
+        for path in [&logs, &dir] {
+            if let Err(err) = std::fs::create_dir(path) {
+                if err.kind() != std::io::ErrorKind::AlreadyExists
+                    || !path.symlink_metadata()?.is_dir()
+                {
+                    return Err(err);
+                }
+            }
         }
+        let date = chrono::Local::now().format("%Y-%m-%d");
+        let path = dir.join(format!("ffx-project-audit.{date}.log"));
+        if let Ok(metadata) = path.symlink_metadata() {
+            if !metadata.is_file() {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+            #[cfg(unix)]
+            if std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        Ok(Self { dir, file })
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        let mut guard = self.state.lock();
-        if let Some(ref mut w) = guard.writer {
-            w.flush()
-        } else {
-            Ok(())
+    fn record(
+        &mut self,
+        label: &str,
+        event: &str,
+        entry: Option<&crate::project_db::DbActivityEntry>,
+    ) {
+        let row = serde_json::json!({
+            "timestamp": chrono::Utc::now().to_rfc3339(), "window":label,
+            "event":event, "entry":entry
+        });
+        if let Err(err) = writeln!(self.file, "{row}") {
+            tracing::warn!("Could not append project audit log: {err}");
         }
     }
 }
 
-/// `MakeWriter` for the project log layer. Creates a `ProjectLogWriter`
-/// that shares state with all other writers via `PROJECT_LOG`.
-struct ProjectLogMakeWriter {
-    state: Arc<Mutex<ProjectLogState>>,
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for ProjectLogMakeWriter {
-    type Writer = ProjectLogWriter;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        ProjectLogWriter {
-            state: Arc::clone(&self.state),
+// Called while switching the database binding. A failed open must never
+// leave the old writer active for subsequent events.
+pub fn set_project_log_dir(label: &str, manifest: &Path) {
+    clear_project_log(label);
+    match ProjectLog::open(manifest) {
+        Ok(mut writer) => {
+            writer.record(label, "open", None);
+            PROJECT_LOGS.lock().insert(label.to_owned(), writer);
         }
+        Err(err) => tracing::warn!("Could not open project audit log: {err}"),
     }
 }
 
-/// Start writing project-scoped audit logs to the given project directory.
-///
-/// Creates a `logs/` subdirectory alongside the project files and opens
-/// a daily-stamped JSON log file. Called when a project database is opened.
-///
-/// Log file naming: `ffx-project-audit.YYYY-MM-DD.log`
-pub fn set_project_log_dir(project_dir: &Path) {
-    let log_dir = project_dir.join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
+pub fn clear_project_log(label: &str) {
+    if let Some(mut writer) = PROJECT_LOGS.lock().remove(label) {
+        writer.record(label, "close", None);
+    }
+}
 
-    // Build daily-stamped filename
-    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let log_file = log_dir.join(format!("ffx-project-audit.{date}.log"));
+pub fn project_log_dir(label: &str) -> Option<PathBuf> {
+    PROJECT_LOGS.lock().get(label).map(|log| log.dir.clone())
+}
 
-    match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_file)
-    {
-        Ok(file) => {
-            let mut guard = PROJECT_LOG.lock();
-            guard.writer = Some(BufWriter::new(file));
-            guard.dir = Some(log_dir);
-            tracing::info!(
-                target: "forensic_audit",
-                path = %log_file.display(),
-                "Project audit log opened"
+/// Record only committed activity, inside the same window database guard.
+pub fn record_project_activity(label: &str, entry: &crate::project_db::DbActivityEntry) {
+    if let Some(writer) = PROJECT_LOGS.lock().get_mut(label) {
+        writer.record(label, "activity", Some(entry));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn case_logs_separate_sibling_projects_and_forget_stale_writers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (alpha, bravo) = ("audit-alpha", "audit-bravo");
+    set_project_log_dir(alpha, &tmp.path().join("A.cffx"));
+    set_project_log_dir(bravo, &tmp.path().join("B.cffx"));
+    let a = project_log_dir(alpha).unwrap();
+    let b = project_log_dir(bravo).unwrap();
+    assert_ne!(a, b);
+    set_project_log_dir(alpha, &tmp.path().join("missing/C.cffx"));
+    assert!(project_log_dir(alpha).is_none());
+    assert_eq!(project_log_dir(bravo).unwrap(), b);
+    clear_project_log(bravo);
+    for (dir, label) in [(a, alpha), (b, bravo)] {
+        let rows = read_project_audit_logs(&dir, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        for line in rows {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&line).unwrap()["window"],
+                label
             );
         }
-        Err(e) => {
-            tracing::warn!(
-                "Failed to open project audit log {}: {e}",
-                log_file.display()
-            );
-        }
     }
-}
-
-/// Stop writing project-scoped audit logs. Flushes and closes the log file.
-/// Called when a project database is closed.
-pub fn clear_project_log() {
-    let mut guard = PROJECT_LOG.lock();
-    if let Some(ref mut w) = guard.writer {
-        let _ = w.flush();
-    }
-    guard.writer = None;
-    guard.dir = None;
-    tracing::info!(target: "forensic_audit", "Project audit log closed");
-}
-
-/// Get the project log directory, if a project log is currently active.
-pub fn project_log_dir() -> Option<PathBuf> {
-    let guard = PROJECT_LOG.lock();
-    guard.dir.clone()
 }
 
 /// Read recent project-scoped audit log entries from the project's log directory.
 ///
 /// Reads up to `max_lines` lines from the most recent project log files,
 /// returning them newest-first. Each line is a JSON-formatted log entry.
-pub fn read_project_audit_logs(
-    project_dir: &Path,
-    max_lines: usize,
-) -> Result<Vec<String>, String> {
-    let log_dir = project_dir.join("logs");
+pub fn read_project_audit_logs(log_dir: &Path, max_lines: usize) -> Result<Vec<String>, String> {
     if !log_dir.exists() {
         return Ok(Vec::new());
     }
 
-    let mut log_files: Vec<_> = std::fs::read_dir(&log_dir)
+    let mut log_files: Vec<_> = std::fs::read_dir(log_dir)
         .map_err(|e| format!("Failed to read project log directory: {e}"))?
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("ffx-project-audit.")
+            entry.file_type().is_ok_and(|t| t.is_file())
+                && entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("ffx-project-audit.")
         })
         .map(|entry| entry.path())
         .collect();
@@ -243,7 +244,7 @@ pub fn read_project_audit_logs(
 /// - Project-scoped file output (active only when a project is open)
 ///
 /// Global audit logs: `<app-local data>/<app log dir>/logs/<audit basename>.YYYY-MM-DD.log`
-/// Project audit logs: `<project_dir>/logs/ffx-project-audit.YYYY-MM-DD.log`
+/// Project audit logs: `<project_dir>/logs/<manifest>/ffx-project-audit.YYYY-MM-DD.log`
 pub fn init() {
     // Build filter from environment or use defaults
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -289,25 +290,11 @@ pub fn init() {
             })
     });
 
-    // Project-scoped layer - writes to project directory when a project is open.
-    // The writer discards output when no project is active.
-    let project_filter = EnvFilter::new("ffx_check=info,ffx_check_lib=info");
-    let project_layer = fmt::layer()
-        .with_target(true)
-        .with_thread_ids(false)
-        .with_ansi(false)
-        .json()
-        .with_writer(ProjectLogMakeWriter {
-            state: Arc::clone(&PROJECT_LOG),
-        })
-        .with_filter(project_filter);
-
     // Configure the subscriber with all layers
     let subscriber = tracing_subscriber::registry()
         .with(filter)
         .with(console_layer)
-        .with(file_layer)
-        .with(project_layer);
+        .with(file_layer);
 
     // Set as global default (ignore error if already set)
     let _ = tracing::subscriber::set_global_default(subscriber);

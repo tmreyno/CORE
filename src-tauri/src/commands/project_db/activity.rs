@@ -25,7 +25,11 @@ pub fn project_db_insert_activity(
     entry: DbActivityEntry,
 ) -> Result<(), String> {
     validate_activity(&entry)?;
-    with_project_db(window.label(), |db| db.insert_activity(&entry))
+    with_project_db(window.label(), |db| {
+        db.insert_activity(&entry)?;
+        crate::logging::record_project_activity(window.label(), &entry);
+        Ok(())
+    })
 }
 
 /// Query activity log with filters.

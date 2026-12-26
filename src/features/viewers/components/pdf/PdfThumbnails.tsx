@@ -9,6 +9,7 @@ import { Component, Show, For } from "solid-js";
 interface PdfThumbnailsProps {
   thumbnails: string[];
   currentPage: number;
+  startPage?: number;
   show: boolean;
   onSelectPage: (page: number) => void;
 }
@@ -22,28 +23,28 @@ export const PdfThumbnails: Component<PdfThumbnailsProps> = (props) => {
             {(thumb, index) => (
               <button
                 class={`w-full p-1 rounded border transition-colors ${
-                  props.currentPage === index() + 1
+                  props.currentPage === index() + (props.startPage ?? 1)
                     ? "border-accent bg-accent/10"
                     : "border-border hover:border-border hover:bg-bg-panel/50"
                 }`}
-                onClick={() => props.onSelectPage(index() + 1)}
+                onClick={() => props.onSelectPage(index() + (props.startPage ?? 1))}
               >
                 <Show
                   when={thumb}
                   fallback={
                     <div class="aspect-[3/4] bg-bg-panel flex items-center justify-center">
-                      <span class="text-xs text-txt-muted">{index() + 1}</span>
+                      <span class="text-xs text-txt-muted">{index() + (props.startPage ?? 1)}</span>
                     </div>
                   }
                 >
                   <img
                     src={thumb}
-                    alt={`Page ${index() + 1}`}
+                    alt={`Page ${index() + (props.startPage ?? 1)}`}
                     class="w-full"
                   />
                 </Show>
                 <span class="text-2xs leading-tight text-txt-secondary mt-1 block">
-                  {index() + 1}
+                  {index() + (props.startPage ?? 1)}
                 </span>
               </button>
             )}

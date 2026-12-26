@@ -124,3 +124,21 @@ fn malformed_hive_does_not_create_verified_identity() {
     assert_eq!(a.metadata["system.identityStatus"], "unavailable");
     assert_ne!(a.confidence, "high");
 }
+
+#[test]
+fn artifact_batch_cannot_follow_a_window_to_another_open_instance() {
+    use crate::storage::sessions::replace_test_database;
+    let dir = tempfile::tempdir().unwrap();
+    let label = "isolation-artifact";
+    let path = dir.path().join("first.ffxdb");
+    replace_test_database(label, Some(ProjectDatabase::open(&path).unwrap()));
+    let owner = ProjectOwner::capture(label).unwrap();
+    replace_test_database(label, None);
+    for destination in [path, dir.path().join("second.ffxdb")] {
+        replace_test_database(label, Some(ProjectDatabase::open(&destination).unwrap()));
+        assert!(persistence::save(&owner, Some(&evidence()), &[record("/late")]).is_err());
+        let db = replace_test_database(label, None).unwrap();
+        assert!(db.get_artifact("record").unwrap().is_none());
+        assert!(db.get_evidence_files().unwrap().is_empty());
+    }
+}

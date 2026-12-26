@@ -141,6 +141,7 @@ export function Dialogs(props: { shell: AppShellState }) {
         onCancelSetup={() => setPendingSources([])}
         pendingPaths={pendingSources().map(file => file.path)}
         projectKey={caseIdentity()}
+        projectPath={projectManager.projectPath()}
         setShowProjectWizard={setShowProjectWizard}
         pendingProjectRoot={pendingProjectRoot}
         setPendingProjectRoot={setPendingProjectRoot}

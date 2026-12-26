@@ -1,10 +1,13 @@
-//! Bounded, read-only MAPI search. A hit identifies the containing file.
+//! Bounded, read-only MAPI and MIME search. A hit identifies the containing file.
 //! Attachments, RTF-only bodies and some property representations are omitted,
 //! so even a successful extraction must retain partial coverage.
 
-use crate::common::{read_range_fully, EvidenceByteSource};
+use super::indexer::MAX_STREAM_TEXT_BYTES;
+use super::range_reader::Reader as RangeReader;
+use crate::common::EvidenceByteSource;
 #[cfg(test)]
 use std::io::Cursor;
+use std::sync::Arc;
 
 mod examination;
 mod outlook;
@@ -14,8 +17,9 @@ mod unicode4k;
 pub use examination::MailExamination;
 use examination::Message;
 
-const MAX_STORE: u64 = 64 * 1024 * 1024;
 const MAX_TEXT: usize = 256 * 1024;
+// Compound File Binary builds sector tables proportional to the file size.
+const MAX_MSG: u64 = 512 * 1024 * 1024;
 const MAX_MESSAGES: usize = 4096;
 const MAX_FOLDERS: usize = 1024;
 const SUBJECT: u16 = 0x0037;
@@ -27,16 +31,18 @@ const TAGS: &[u16] = &[
 ];
 
 pub(super) fn extract(
-    source: &dyn EvidenceByteSource,
+    source: Arc<dyn EvidenceByteSource>,
     size: u64,
     ext: &str,
 ) -> Result<(String, &'static str), String> {
-    if size > MAX_STORE {
-        return Ok((String::new(), "oversized"));
-    }
-    let data = read_range_fully(source, 0, size as usize).map_err(|e| e.to_string())?;
-    Ok(std::panic::catch_unwind(move || parse(data, ext))
-        .unwrap_or_else(|_| (String::new(), "failed")))
+    let mut text = String::new();
+    let result = read(source, size, ext, &mut Output::Index(&mut text))?;
+    let status = if !text.is_empty() {
+        "partial"
+    } else {
+        result.err().unwrap_or("empty_text")
+    };
+    Ok((text, status))
 }
 
 #[tauri::command]
@@ -53,51 +59,69 @@ pub async fn examine_mail(
             .rsplit_once('.')
             .map(|(_, s)| s.to_ascii_lowercase())
             .unwrap_or_default();
-        inspect_source(source.as_ref(), &ext)
+        inspect_source(source, &ext)
     })
     .await
     .map_err(|e| format!("Could not finish mail examination ({e})"))?
 }
 
-fn inspect_source(source: &dyn EvidenceByteSource, ext: &str) -> Result<MailExamination, String> {
-    let limit = match ext {
-        "pst" | "ost" | "msg" => MAX_STORE,
-        "mbox" | "eml" => 10 * 1024 * 1024,
-        _ => return Err("Choose an Outlook, EML or mbox file.".into()),
-    };
-    let len = source.len().map_err(|e| e.to_string())?;
-    if len > limit {
-        return Err(format!(
-            "This file exceeds the {} MiB mail examination limit.",
-            limit >> 20
-        ));
+fn inspect_source(
+    source: Arc<dyn EvidenceByteSource>,
+    ext: &str,
+) -> Result<MailExamination, String> {
+    if !matches!(ext, "pst" | "ost" | "msg" | "mbox" | "eml") {
+        return Err("Choose an Outlook, EML or mbox file.".into());
     }
+    let len = source.len().map_err(|e| e.to_string())?;
     if len == 0 {
         return Err("This mail file is empty.".into());
     }
-    let data = read_range_fully(source, 0, len as usize).map_err(|e| e.to_string())?;
-    std::panic::catch_unwind(move || inspect_data(data, ext))
-        .map_err(|_| "The mail reader could not decode this file.".to_string())?
-}
-
-fn inspect_data(data: Vec<u8>, ext: &str) -> Result<MailExamination, String> {
     let mut review = MailExamination::default();
-    if matches!(ext, "eml" | "mbox") {
-        examination::mime(&data, ext == "mbox", &mut review);
-    } else {
-        let result = read_mapi(data, ext, &mut Output::View(&mut review));
-        if let Err(reason) = result {
-            if review.messages.is_empty() {
-                return Err(match reason{
-                    "encrypted"=>"Encrypted Outlook stores cannot be examined here.",
-                    "unsupported"=>"This Outlook format is unsupported. Choose a Unicode v23 PST, unencrypted v36 store or Outlook MSG.",
-                    _=>"Could not decode Outlook records. Check the original file and image segments.",
-                }.into());
-            }
-            review.truncated = true;
+    let result = read(source, len, ext, &mut Output::View(&mut review))?;
+    if let Err(reason) = result {
+        if review.messages.is_empty() {
+            return Err(match reason {
+                "oversized" => "This file exceeds a mail reader limit. Review the original in a compatible mail viewer.",
+                "encrypted" => "Encrypted Outlook stores cannot be examined here.",
+                "unsupported" => "This Outlook format is unsupported. Choose a Unicode v23 PST, unencrypted v36 store or Outlook MSG.",
+                _ => "Could not decode mail records. Check the original file and image segments.",
+            }.into());
         }
+        review.truncated = true;
     }
     Ok(review)
+}
+
+// Keep source failures distinct from invalid or unsupported mail structures.
+fn read(
+    source: Arc<dyn EvidenceByteSource>,
+    size: u64,
+    ext: &str,
+    out: &mut Output<'_>,
+) -> Result<Result<(), &'static str>, String> {
+    if ext == "msg" && size > MAX_MSG {
+        return Ok(Err("oversized"));
+    }
+    let Some(reader) = RangeReader::new(source, size, ext) else {
+        return Ok(Err("oversized"));
+    };
+    let state = reader.state.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if matches!(ext, "eml" | "mbox") {
+            examination::mime(reader, ext == "mbox", out)
+        } else {
+            read_mapi(reader, ext, out)
+        }
+    }))
+    .unwrap_or(Err("failed"));
+    if let Some(error) = state.error.take() {
+        return Err(error);
+    }
+    if state.limited.get() {
+        out.truncate();
+        return Ok(Err("oversized"));
+    }
+    Ok(result)
 }
 
 // Index and review follow the same field and node references, with different
@@ -109,7 +133,7 @@ enum Output<'a> {
 impl Output<'_> {
     fn full(&self) -> bool {
         match self {
-            Self::Index(text) => text.len() >= MAX_TEXT,
+            Self::Index(text) => text.len() >= MAX_STREAM_TEXT_BYTES,
             Self::View(review) => review.full(),
         }
     }
@@ -125,31 +149,27 @@ impl Output<'_> {
     }
 }
 
-fn parse(data: Vec<u8>, ext: &str) -> (String, &'static str) {
-    let mut text = String::new();
-    let result = read_mapi(data, ext, &mut Output::Index(&mut text));
-    let status = if !text.is_empty() {
-        "partial"
-    } else {
-        result.err().unwrap_or("empty_text")
-    };
-    (text, status)
-}
-
-fn read_mapi(data: Vec<u8>, ext: &str, out: &mut Output<'_>) -> Result<(), &'static str> {
+fn read_mapi(mut reader: RangeReader, ext: &str, out: &mut Output<'_>) -> Result<(), &'static str> {
+    use std::io::Seek;
+    let data = reader
+        .range(0, reader.len.min(528) as usize)
+        .ok_or("failed")?;
+    reader.rewind().map_err(|_| "failed")?;
     let result = if ext == "msg" {
         if !data.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
             return Err("unsupported");
         }
-        outlook::msg(data, out)
+        outlook::msg(reader, out)
     } else if !data.starts_with(b"!BDN") || !matches!(data.get(8..10), Some(b"SO" | b"SM")) {
         return Err("unsupported");
     } else {
         match data.get(10..12) {
             Some([36, 0]) if data.get(513).is_some_and(|&c| c != 0) => return Err("encrypted"),
-            Some([36, 0]) => unicode4k::extract(&data, out),
+            Some([36, 0]) => unicode4k::extract(reader, &data, out),
             // The v23 reader supports the PST client signature and version only.
-            Some([23, 0]) if data.get(8..14) == Some(b"SM\x17\0\x13\0") => outlook::pst(data, out),
+            Some([23, 0]) if data.get(8..14) == Some(b"SM\x17\0\x13\0") => {
+                outlook::pst(reader, out)
+            }
             _ => return Err("unsupported"),
         }
     };
@@ -195,7 +215,7 @@ fn normalize(id: u16, value: &str) -> Option<std::borrow::Cow<'_, str>> {
 // Keep the same field order in MSG, PST and OST results. Prefer plain text.
 fn append_message(text: &mut String, mut field: impl FnMut(u16) -> Option<String>) {
     for &id in TAGS {
-        if text.len() >= MAX_TEXT {
+        if text.len() >= MAX_STREAM_TEXT_BYTES {
             break;
         }
         let Some(value) = field(id) else {
@@ -204,16 +224,16 @@ fn append_message(text: &mut String, mut field: impl FnMut(u16) -> Option<String
         let Some(value) = normalize(id, &value) else {
             continue;
         };
-        let limit = (MAX_TEXT - text.len()).min(value.len());
+        let limit = (MAX_STREAM_TEXT_BYTES - text.len()).min(value.len());
         text.push_str(&value[..value.floor_char_boundary(limit)]);
-        if text.len() < MAX_TEXT {
+        if text.len() < MAX_STREAM_TEXT_BYTES {
             text.push('\n');
         }
         if id == BODY {
             break;
         }
     }
-    if !text.is_empty() && text.len() < MAX_TEXT && !text.ends_with("\n\n") {
+    if !text.is_empty() && text.len() < MAX_STREAM_TEXT_BYTES && !text.ends_with("\n\n") {
         text.push('\n');
     }
 }

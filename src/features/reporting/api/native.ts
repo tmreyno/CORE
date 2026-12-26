@@ -1,15 +1,16 @@
+import type { ReportProjectScope } from "@/features/projects/api/useProjectDbSync";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
-export function generateReport({
-  format,
-  outputPath,
-  report,
-}: {
+export function generateReport(args: {
   format: unknown;
   outputPath: string;
   report: unknown;
+  reportScope?: ReportProjectScope;
 }) {
-  return invoke<string>("generate_report", { format, outputPath, report });
+  const { format, outputPath, report, reportScope } = args;
+  return "reportScope" in args
+    ? invoke<string>("generate_report", { format, outputPath, report, reportScope })
+    : invoke<string>("generate_report", { format, outputPath, report });
 }
 
 export function getOutputFormats<T>() {
@@ -28,6 +29,14 @@ export function projectDbGetReports<T>() {
   return invoke<T>("project_db_get_reports");
 }
 
-export function writeReportPackage({ outputPath, content }: { outputPath: string; content: string }) {
-  return invoke<string>("write_report_package", { outputPath, content });
+export function writeReportPackage({
+  outputPath,
+  content,
+  reportScope,
+}: {
+  outputPath: string;
+  content: string;
+  reportScope?: ReportProjectScope;
+}) {
+  return invoke<string>("write_report_package", { outputPath, content, reportScope });
 }

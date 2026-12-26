@@ -301,7 +301,9 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::
     // =========================================================================
     // Window submenu
     // =========================================================================
-    let window_menu = SubmenuBuilder::new(app, "Window")
+    // Tauri registers this identifier as the system Window menu on macOS.
+    // AppKit then lists each case by title, even when it is minimized.
+    let window_menu = SubmenuBuilder::with_id(app, tauri::menu::WINDOW_SUBMENU_ID, "Window")
         .minimize()
         .maximize()
         .separator()
@@ -617,15 +619,21 @@ pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 
 /// Emit an event to the focused webview window.
 ///
-/// Falls back to the first window if none is focused (e.g., when menu is active).
+/// Never guess between multiple cases while focus is ambiguous.
 fn emit_to_focused_window<R: Runtime>(app: &AppHandle<R>, action: &str) {
     let windows = app.webview_windows();
 
     // Try to find the focused window
     let focused = windows.values().find(|w| w.is_focused().unwrap_or(false));
 
-    if let Some(window) = focused.or_else(|| windows.values().next()) {
-        let _ = window.emit("menu-action", action);
+    if let Some(window) = focused.or_else(|| {
+        if windows.len() == 1 {
+            windows.values().next()
+        } else {
+            None
+        }
+    }) {
+        let _ = window.emit_to(window.label(), "menu-action", action);
     }
 }
 
@@ -722,11 +730,40 @@ const PROJECT_DEPENDENT_IDS: &[&str] = &[
     "import-acquisitions",
 ];
 
+// macOS has one application menu. Background saves and closes cannot
+// determine what should be enabled in the focused window.
+static PROJECT_WINDOWS: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(crate) fn forget_window(label: &str) {
+    PROJECT_WINDOWS.lock().remove(label);
+}
+
+pub(crate) fn refresh_project_menu(window: &tauri::Window) -> Result<(), String> {
+    let has_project = PROJECT_WINDOWS.lock().contains(window.label());
+    apply_menu_state(window.app_handle(), has_project)
+}
+
 /// Tauri command: Enable or disable project-dependent menu items.
 ///
 /// Called by the frontend when a project is loaded/created or closed.
 #[tauri::command]
-pub async fn set_project_menu_state(app: AppHandle, has_project: bool) -> Result<(), String> {
+pub async fn set_project_menu_state(
+    window: tauri::Window,
+    has_project: bool,
+) -> Result<(), String> {
+    if has_project {
+        PROJECT_WINDOWS.lock().insert(window.label().into());
+    } else {
+        forget_window(window.label());
+    }
+    if window.is_focused().map_err(|e| e.to_string())? {
+        refresh_project_menu(&window)?;
+    }
+    Ok(())
+}
+
+fn apply_menu_state(app: &AppHandle, has_project: bool) -> Result<(), String> {
     use tauri::menu::MenuItemKind;
 
     let menu = app.menu().ok_or("No application menu found")?;

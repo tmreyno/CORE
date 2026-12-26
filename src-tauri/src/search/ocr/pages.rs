@@ -18,15 +18,15 @@ struct Pdf {
 }
 #[cfg(not(all(target_os = "macos", core_macos_ocr)))]
 impl Pdf {
-    fn open(_: &[u8]) -> Result<Self, String> {
+    fn open(_: Arc<dyn crate::common::EvidenceByteSource>, _: u64) -> Result<Self, String> {
         Err("Page OCR requires macOS Vision. Use the original PDF viewer on this device.".into())
     }
-    fn page(&self, _: u32) -> (String, &'static str) {
-        (String::new(), "ocr_unavailable")
+    fn page(&self, _: u32) -> Result<(String, &'static str), String> {
+        Ok((String::new(), "ocr_unavailable"))
     }
 }
 
-const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+use super::MAX_PDF_BYTES;
 const MAX_RANGE: u32 = 250;
 
 #[derive(Clone, Debug, Serialize)]
@@ -65,9 +65,9 @@ fn active_index(label: &str) -> Result<Arc<SearchIndex>, String> {
         .ok_or_else(|| "Open a project with a search index to save page OCR.".to_string())
 }
 
-fn read_source(source: &PdfSource) -> Result<(Vec<u8>, String), String> {
+fn read_source(source: &PdfSource, cancelled: impl Fn() -> bool) -> Result<(Pdf, String), String> {
     if source.size == 0 || source.size > MAX_PDF_BYTES {
-        return Err("Page recognition supports PDFs up to 64 MiB with a known size.".into());
+        return Err("Page recognition supports PDFs up to 1 GiB with a known size.".into());
     }
     let reader = indexer::examination_source(
         &source.container_path,
@@ -78,10 +78,32 @@ fn read_source(source: &PdfSource) -> Result<(Vec<u8>, String), String> {
     if reader.len().map_err(|e| e.to_string())? != source.size {
         return Err("The PDF size changed. Check the evidence source and reopen the file.".into());
     }
-    let bytes =
-        read_range_fully(reader.as_ref(), 0, source.size as usize).map_err(|e| e.to_string())?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
-    Ok((bytes, digest))
+    if source.size > 64 * 1024 * 1024
+        && !matches!(reader.source_ref(),
+        crate::common::EvidenceSourceRef::ContainerEntry {container_type: ref ty,..}
+        | crate::common::EvidenceSourceRef::VfsEntry {container_type: Some(ref ty),..}
+        if matches!(ty.as_str(), "e01"|"raw"|"ad1"))
+    {
+        return Err("Page recognition for this archive is limited to 64 MiB.".into());
+    }
+    let mut hash = Sha256::new();
+    let mut offset = 0;
+    while offset < source.size {
+        if cancelled() {
+            return Err("PDF read cancelled.".into());
+        }
+        let length = (source.size - offset).min(1024 * 1024) as usize;
+        let bytes = read_range_fully(reader.as_ref(), offset, length)
+            .map_err(|e| format!("Cannot verify PDF bytes at offset {offset}. {e}"))?;
+        hash.update(&bytes);
+        offset += length as u64;
+    }
+    let pdf = Pdf::open(reader, source.size).map_err(|e| match e.as_str() {
+        "encrypted" => "Encrypted PDFs cannot be recognized.".to_owned(),
+        "failed" => "Unable to read the PDF page list.".to_owned(),
+        _ => e,
+    })?;
+    Ok((pdf, format!("{:x}", hash.finalize())))
 }
 
 fn validate_range(first: u32, last: u32, count: u32) -> Result<(), String> {
@@ -102,14 +124,14 @@ fn run(index: &SearchIndex, job: &Job, redo: bool) -> Result<(), String> {
     let db = cache::connect(&index.index_path, false)?;
     let (source, expected, count) = cache::lookup(&db, &id)?;
     validate_range(first, last, count)?;
-    let (bytes, hash) = read_source(&source)?;
+    let (pdf, hash) = read_source(&source, || {
+        index.closed.load(Ordering::Acquire) || snapshot().cancelled
+    })?;
     if expected != hash {
         db.execute("DELETE FROM documents WHERE id=?", [&id])
             .map_err(|e| e.to_string())?;
         return Err("The source PDF changed. Reopen it before running recognition.".into());
     }
-    let pdf = Pdf::open(&bytes)?;
-    drop(bytes);
     if pdf.count != count {
         return Err("The page count changed. Reopen this PDF.".into());
     }
@@ -124,7 +146,7 @@ fn run(index: &SearchIndex, job: &Job, redo: bool) -> Result<(), String> {
         {
             snapshot().skipped += 1;
         } else {
-            let (text, status) = pdf.page(page);
+            let (text, status) = pdf.page(page)?;
             if index.closed.load(Ordering::Acquire) {
                 break;
             }
@@ -158,8 +180,8 @@ pub async fn pdf_page_open(
 ) -> Result<PageDocument, String> {
     let index = active_index(window.label())?;
     background(move || {
-        let (bytes, hash) = read_source(&source)?;
-        let count = Pdf::open(&bytes)?.count;
+        let (pdf, hash) = read_source(&source, || index.closed.load(Ordering::Acquire))?;
+        let count = pdf.count;
         if index.closed.load(Ordering::Acquire) {
             return Err("Project closed".into());
         }

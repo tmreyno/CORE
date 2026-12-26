@@ -169,6 +169,8 @@ it("can inspect coverage across the index and restore a scoped, filtered search"
     expect(host.textContent).toContain("No searchable text extracted");
     expect(host.textContent).toContain("Rebuild content index");
     expect(host.textContent).toContain("128 KiB");
+    expect(host.textContent).toContain("2 MiB");
+    expect(host.textContent).toContain("Verify embedded files");
     expect(host.textContent).toContain("8 MiB");
     expect(host.textContent).toContain("check that all image segments");
     const summary = host.querySelector("summary")!;

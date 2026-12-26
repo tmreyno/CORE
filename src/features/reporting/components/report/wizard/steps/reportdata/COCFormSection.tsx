@@ -149,8 +149,9 @@ export function COCFormSection() {
     if (!info || !initials || !reason) return;
     const result = await custody.projectDbAmendCocItem({
       cocItemId: info.itemId, fieldName: info.field, oldValue: info.oldValue,
-      newValue: amendNewValue(), amendedByInitials: initials, reason,
+      newValue: amendNewValue(), amendedByInitials: initials, reason, reportScope: ctx.requireReportScope(),
     });
+    ctx.requireReportScope();
     if (result.cocItemId !== info.itemId || result.fieldName !== info.field) {
       throw new Error("Unexpected amendment acknowledgement. Reload the record.");
     }
@@ -165,10 +166,12 @@ export function COCFormSection() {
     const item = ctx.cocItems().find(row => row.id === id);
     if (!item || !initials) return;
     validateCustodyItem(item, ctx.caseInfo().case_number);
-    await persistCocItemsToDb([item], initials);
+    await persistCocItemsToDb([item], initials, ctx.requireReportScope());
+    const reportScope = ctx.requireReportScope();
     // A failed lock still leaves a saved draft. It now requires an audited void.
     ctx.setCocItems(items => items.map(row => row.id === id ? { ...row, saved: true } : row));
-    const lockedAt = await custody.projectDbLockCocItem({ id: item.id, lockedBy: initials });
+    const lockedAt = await custody.projectDbLockCocItem({ id: item.id, lockedBy: initials, reportScope });
+    ctx.requireReportScope();
     if (!lockedAt) throw new Error("Missing lock acknowledgement. Reload the record.");
     for (const transfer of item.transfers) pendingTransfers.delete(transfer.id);
     ctx.setCocItems(items => items.map(row => row.id === id
@@ -183,7 +186,8 @@ export function COCFormSection() {
     const initials = voidInitials().trim();
     const reason = voidReason().trim();
     if (!id || !initials || !reason) return;
-    await custody.projectDbDeleteCocItem({ id, voidedBy: initials, reason });
+    await custody.projectDbDeleteCocItem({ id, voidedBy: initials, reason, reportScope: ctx.requireReportScope() });
+    ctx.requireReportScope();
     ctx.setCocItems(items => items.map(row => row.id === id ? { ...row, status: "voided" as const } : row));
     setVoidingItemId(null);
     setVoidInitials("");

@@ -33,6 +33,21 @@ This keeps a call to a data API from loading the entire viewer or wizard.
 | viewers | `components/container-viewer/lazyViewers.ts` and viewer-specific folders |
 | workspace | `components/layout`, `components/investigation` and pane hooks |
 
+## Operations that can outlive a window or case
+
+- [Menu actions](../../src/app/hooks/useMenuActions.ts) listen on the
+  current WebView. Dispose the listener even if registration completes
+  after the component unmounts.
+- [The search panel](../../src/features/search/components/SearchPanelComponent.tsx)
+  tracks the project, path and session. [The index hook](../../src/features/search/hooks/useSearchIndex.ts)
+  filters progress so an older job cannot update the new case.
+- [PDF loading](../../src/features/viewers/components/pdf/pdfHelpers.ts)
+  uses bounded range requests for larger documents. Keep abort handling,
+  byte counts and offset checks when adding a new source type.
+- [Project database synchronization](../../src/features/projects/api/useProjectDbSync.ts)
+  defines `ReportProjectScope`. Pass the originating scope through report
+  persistence and custody actions.
+
 ## Adding a feature
 
 1. Put the UI, behavior, API and tests together. Reuse the existing

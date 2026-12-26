@@ -89,6 +89,48 @@ function type(input: HTMLInputElement, value: string) {
 }
 const find = () => host.querySelector<HTMLInputElement>('input[type="search"]')!;
 
+it("uses the full narrow pane for either scan or text without losing the page", async () => {
+  let resize!: (width: number) => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (width) =>
+          callback([{ contentRect: { width } } as ResizeObserverEntry], this as ResizeObserver);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    pages.set(2, "Database");
+    pages.set(3, "Database management");
+    const save = mount("database", "page:2");
+    await vi.waitFor(() => expect(openPage).toHaveBeenLastCalledWith(2));
+    resize(465);
+    const panel = host.querySelector("aside")!;
+    const view = () => host.querySelector('[aria-label="Page view"]');
+    expect(panel.classList.contains("invisible")).toBe(true);
+    expect(view()?.textContent).toContain("2 hits");
+    view()!.querySelectorAll("button")[1].click();
+    expect(panel.classList.contains("invisible")).toBe(false);
+    panel.querySelector<HTMLButtonElement>('[aria-label="Go to page 3"]')!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Database management"));
+    button("PDF · 3").click();
+    expect(panel.classList.contains("invisible")).toBe(true);
+    button("Bookmark page").click();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: "page:3" }));
+    resize(960);
+    expect(view()).toBeNull();
+    expect(panel.classList.contains("invisible")).toBe(false);
+    expect(pdf.loadPdfDocument).toHaveBeenCalledOnce();
+    expect(api.recognize).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("resolves an existing search sample to its specific page without reloading the PDF", async () => {
   api.recognize.mockImplementation(async () => {
     pages.set(2, "COMPUTER\n ORGANISATION <note>");
@@ -181,15 +223,20 @@ it("keeps the saved page when its query matches an earlier page in the open PDF"
   pages.set(8, "shared term on the saved page");
   const [focus, setFocus] = createSignal({ id: "page:4", query: "" });
   const bookmark = vi.fn();
-  dispose = render(() => <PageExaminer entry={entry} initialId={focus().id} query={focus().query}
-    onBookmark={bookmark}/>, host);
+  dispose = render(
+    () => <PageExaminer entry={entry} initialId={focus().id} query={focus().query} onBookmark={bookmark} />,
+    host,
+  );
   await vi.waitFor(() => expect(openPage).toHaveBeenCalledWith(4));
-  setFocus({id:"page:8",query:"shared term"});
+  setFocus({ id: "page:8", query: "shared term" });
   await vi.waitFor(() => expect(host.textContent).toContain("2 matching pages"));
   await vi.waitFor(() => expect(host.querySelector("mark")?.textContent).toBe("shared term"));
   button("Bookmark page").click();
-  expect(bookmark).toHaveBeenCalledWith(expect.objectContaining({
-    id:"page:8", description:expect.stringContaining("on the saved page"),
-  }));
+  expect(bookmark).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: "page:8",
+      description: expect.stringContaining("on the saved page"),
+    }),
+  );
   expect(pdf.loadPdfDocument).toHaveBeenCalledOnce();
 });

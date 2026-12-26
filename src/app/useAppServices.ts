@@ -46,6 +46,7 @@ export function useAppServices() {
   const searchIndex = useSearchIndex({
     hasProject: () => !!projectManager.hasProject(),
     projectPath: () => projectManager.projectPath(),
+    projectId: () => projectManager.project()?.project_id,
     discoveredFilePaths: () => fileManager.discoveredFiles().map(f => f.path),
     scanningEvidence: fileManager.scanningEvidence,
     scanSucceeded: () => fileManager.statusKind() === "ok",

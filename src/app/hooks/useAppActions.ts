@@ -14,7 +14,7 @@
 
 import type { ExaminationFocus } from "@/features/examination/components/navigation";
 import { getContainerBrowserMode } from "@/features/evidence/components/EvidenceTree/containerDetection";
-import type { Accessor, Setter } from "solid-js";
+import { untrack, type Accessor, type Setter } from "solid-js";
 import type { EvidencePageRequest } from "@/features/search/types";
 import type { ContextMenuItem, SearchFilter, SearchResult, TabViewMode } from "@/components";
 import type { DiscoveredFile } from "@/types";
@@ -116,6 +116,15 @@ export function searchEntry(result: SearchResult, containerFile: DiscoveredFile)
 
 export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 'projectManager'> & EvidenceOpenDeps) {
   const { fileManager, projectManager, onOpenEvidenceFile } = deps;
+  // Native record commands resolve the window's current database separately.
+  // Do not send a previous project's terms to a database bound during an await.
+  const owner = () => untrack(() => {
+    const id = projectManager.project()?.project_id;
+    const path = projectManager.projectPath?.();
+    const session = projectManager.currentSessionId?.();
+    return () => projectManager.project()?.project_id === id &&
+      projectManager.projectPath?.() === path && projectManager.currentSessionId?.() === session;
+  });
   
   /**
    * Search handler for SearchPanel — searches Tantivy index + FTS5 cross-entity.
@@ -126,6 +135,8 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
    */
   const handleSearch = async (query: string, filters: SearchFilter, warn?: (message: string) => void, page?: EvidencePageRequest): Promise<SearchResult[]> => {
     if (!query || query.length < 1) return [];
+    const sameOwner = owner();
+    const current = () => sameOwner() && (page?.isCurrent?.() ?? true);
 
     const results: SearchResult[] = [];
     let tantivySearched = false;
@@ -155,6 +166,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
         if (filters.sizeRange?.max !== undefined) opts.maxSize = filters.sizeRange.max;
 
         const searchResults = await searchQuery(opts);
+        if (!current()) return [];
         tantivySearched = true;
         page?.report({
           totalHits: searchResults.totalHits,
@@ -181,6 +193,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
           });
         }
       } catch (err) {
+        if (!current()) return [];
         if (page?.cursor || stored || !/no (search )?index (available|open)/i.test(String(err))) throw err;
         if (isTauri) warn?.("Evidence index unavailable. Only top-level filenames and paths were checked for evidence.");
         log.warn("Tantivy search failed (index may not be open), falling back:", err);
@@ -221,7 +234,9 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
       try {
         // Never present stale records from a failed refresh as current matches.
         await commands.projectDb.rebuildFts();
+        if (!current()) return [];
         const ftsResults = await commands.projectDb.searchFts(query, 30);
+        if (!current()) return [];
 
         for (const r of ftsResults) {
           const sourceKey = canonicalFtsSource(r.source);
@@ -238,6 +253,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
           });
         }
       } catch (err) {
+        if (!current()) return [];
         warn?.("Project records could not be searched.");
         log.error("FTS cross-entity search failed:", err);
       }
@@ -252,6 +268,10 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
    * Handle search result selection - navigates to file or container entry.
    */
   const handleSearchResultSelect = (result: SearchResult, focus?: ExaminationFocus) => {
+    const sameOwner = owner();
+    const openIfCurrent = (file: DiscoveredFile) => {
+      if (sameOwner()) onOpenEvidenceFile?.(file);
+    };
     // FTS cross-entity result — notify with match info
     if (result.id.startsWith("fts:")) {
       const source = result.matchType || "unknown";
@@ -270,7 +290,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
           if (focus) deps.onOpenEntry(entry, focus);
           else deps.onOpenEntry(entry);
         } else {
-          openEvidenceAfterSelection(fileManager.selectAndViewFile, containerFile, onOpenEvidenceFile);
+          openEvidenceAfterSelection(fileManager.selectAndViewFile, containerFile, openIfCurrent);
         }
         announce(`Found ${result.name} in ${getBasename(containerFile.path)}`);
       }
@@ -278,7 +298,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
       // Result is a top-level file
       const file = fileManager.discoveredFiles().find(f => f.path === result.path);
       if (file) {
-        openEvidenceAfterSelection(fileManager.selectAndViewFile, file, onOpenEvidenceFile);
+        openEvidenceAfterSelection(fileManager.selectAndViewFile, file, openIfCurrent);
         announce(`Selected ${result.name}`);
       }
     }

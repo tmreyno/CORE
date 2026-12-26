@@ -19,6 +19,7 @@ use core_types::mobile::{
 };
 
 use super::{types::*, ForensicReport, OutputFormat, ReportGenerator};
+use crate::commands::project_db::{with_report_db, ReportProjectScope};
 use crate::common::hex::format_size_compact;
 use crate::project_db::{
     DbAnnotation, DbArtifactEvidenceSummary, DbArtifactExtractorSummary, DbEvidenceFile,
@@ -69,12 +70,17 @@ impl Default for ReportState {
 /// Generate a report in the specified format
 #[tauri::command]
 pub async fn generate_report(
+    window: tauri::Window,
     report: ForensicReport,
     format: OutputFormat,
     output_path: String,
+    report_scope: Option<ReportProjectScope>,
     state: State<'_, ReportState>,
 ) -> Result<String, String> {
     let generator = state.generator.lock();
+    if let Some(scope) = report_scope {
+        scope.check_output(window.label())?;
+    }
 
     generator
         .generate(&report, format, &output_path)
@@ -85,7 +91,19 @@ pub async fn generate_report(
 
 /// Publish the wizard's portable JSON package without overwriting an existing file.
 #[tauri::command]
-pub fn write_report_package(output_path: String, content: String) -> Result<String, String> {
+pub fn write_report_package(
+    window: tauri::Window,
+    output_path: String,
+    content: String,
+    report_scope: Option<ReportProjectScope>,
+) -> Result<String, String> {
+    if let Some(scope) = report_scope {
+        scope.check_output(window.label())?;
+    }
+    publish_report_package(output_path, content)
+}
+
+fn publish_report_package(output_path: String, content: String) -> Result<String, String> {
     let package: serde_json::Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
     if !package.is_object() {
         return Err("Expected a report object".into());
@@ -469,8 +487,9 @@ pub fn extract_evidence_from_containers(
 #[tauri::command]
 pub fn extract_report_evidence_from_project_db(
     window: tauri::Window,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<ProjectDbReportEvidence, String> {
-    crate::commands::project_db::with_project_db(window.label(), project_db_report_evidence)
+    with_report_db(window.label(), report_scope, project_db_report_evidence)
 }
 
 fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectDbReportEvidence> {
@@ -1383,7 +1402,7 @@ pub async fn export_evidence_collection(
         "json" => {
             let package = build_evidence_collection_package(&data, &case_number, "CORE-FFX")?;
             let json = serde_json::to_string_pretty(&package).map_err(|e| e.to_string())?;
-            write_report_package(output_path.clone(), json)?;
+            publish_report_package(output_path.clone(), json)?;
         }
         "pdf" => {
             // Build a minimal ForensicReport to feed the PDF renderer

@@ -8,7 +8,9 @@
 //! and UI state.
 
 use super::with_project_db;
-use crate::project_db::{DbCaseDocument, DbRecentSearch, DbReportRecord, DbSavedSearch};
+use crate::project_db::{
+    DbCaseDocument, DbRecentSearch, DbReportRecord, DbSavedSearch, ProjectDatabase,
+};
 
 const MAX_SEARCH_RESPONSE_ROWS: usize = 10_000;
 const MAX_SEARCH_FIELD_CHARS: usize = 4096;
@@ -22,14 +24,77 @@ const SEARCH_TRUNCATED_SUFFIX: &str = "... [truncated]";
 // Report Commands
 // =============================================================================
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportProjectScope {
+    project_id: String,
+    project_path: std::path::PathBuf,
+    session_id: String,
+    user: String,
+}
+
+impl ReportProjectScope {
+    fn check_session(&self, db: &ProjectDatabase) -> rusqlite::Result<()> {
+        let valid = db.path() == ProjectDatabase::db_path_for_project(&self.project_path)
+            && self.project_path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("cffx"))
+            && !self.project_id.trim().is_empty()
+            && !self.session_id.trim().is_empty()
+            && !self.user.trim().is_empty()
+            && db.conn.lock().query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=?1 AND user=?2 AND ended_at IS NULL)",
+                rusqlite::params![self.session_id, self.user],
+                |row| row.get::<_, bool>(0),
+            )?;
+        if !valid {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "The original report project session is no longer active".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Check the saved project identity before publishing, outside the window lock.
+    #[cfg(feature = "flavor-review")]
+    pub(crate) fn check_output(&self, label: &str) -> Result<(), String> {
+        #[derive(serde::Deserialize)]
+        struct Identity {
+            project_id: String,
+        }
+        with_project_db(label, |db| self.check_session(db))?;
+        let text =
+            crate::project::read_project_json_with_limit(&self.project_path, "report project")?;
+        let identity: Identity = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if identity.project_id != self.project_id {
+            return Err("The report project identifier changed".into());
+        }
+        Ok(())
+    }
+}
+
+/// Validate and use the same database under the window registry lock. The
+/// shared commands are also used outside the report wizard, without a scope.
+pub(crate) fn with_report_db<T>(
+    label: &str,
+    scope: Option<ReportProjectScope>,
+    work: impl FnOnce(&ProjectDatabase) -> rusqlite::Result<T>,
+) -> Result<T, String> {
+    with_project_db(label, |db| {
+        if let Some(scope) = scope {
+            scope.check_session(db)?;
+        }
+        work(db)
+    })
+}
+
 /// Insert a report record.
 #[tauri::command]
 pub fn project_db_insert_report(
     window: tauri::Window,
     report: DbReportRecord,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<(), String> {
     let report = bounded_report_record(report);
-    with_project_db(window.label(), |db| db.insert_report(&report))
+    with_report_db(window.label(), report_scope, |db| db.insert_report(&report))
 }
 
 /// Open only existing report documents. Do not grant general opener access.
@@ -285,6 +350,37 @@ fn bounded_search_json_value(value: serde_json::Value, depth: usize) -> serde_js
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_scope_rejects_other_databases_examiners_and_closed_sessions() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut scope = ReportProjectScope {
+            project_id: "A".into(),
+            project_path: folder.path().join("a.cffx"),
+            session_id: "a1".into(),
+            user: "examiner".into(),
+        };
+        let db = ProjectDatabase::open(&scope.project_path.with_extension("ffxdb")).unwrap();
+        db.conn.lock().execute_batch(
+            "INSERT INTO users(username,first_access,last_access) VALUES('examiner','now','now');
+             INSERT INTO sessions(session_id,user,started_at,app_version) VALUES('a1','examiner','now','1');"
+        ).unwrap();
+        scope.check_session(&db).unwrap();
+        scope.project_path = folder.path().join("b.cffx");
+        assert!(scope.check_session(&db).is_err());
+        scope.project_path = folder.path().join("a.cffx");
+        scope.user = "other".into();
+        assert!(scope.check_session(&db).is_err());
+        scope.user = "examiner".into();
+        scope.session_id = "a2".into();
+        assert!(scope.check_session(&db).is_err());
+        scope.session_id = "a1".into();
+        db.conn
+            .lock()
+            .execute("UPDATE sessions SET ended_at='closed'", [])
+            .unwrap();
+        assert!(scope.check_session(&db).is_err());
+    }
 
     #[test]
     fn bounded_report_record_caps_config_error_and_paths() {

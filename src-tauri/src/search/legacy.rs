@@ -6,7 +6,9 @@ mod excel;
 mod powerpoint;
 mod word;
 
-type Ole<'a> = cfb::CompoundFile<Cursor<&'a [u8]>>;
+trait ReadSeek: Read + std::io::Seek {}
+impl<T: Read + std::io::Seek> ReadSeek for T {}
+type Ole<'a> = cfb::CompoundFile<Box<dyn ReadSeek + 'a>>;
 type Parsed<T> = Result<T, &'static str>;
 const FAILED: &str = "failed";
 const MAX_SOURCE: usize = 10 * 1024 * 1024;
@@ -25,7 +27,12 @@ fn parse(bytes: &[u8], ext: &str) -> Parsed<String> {
     if bytes.len() > MAX_SOURCE {
         return Err("oversized");
     }
-    let mut ole = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|_| FAILED)?;
+    parse_reader(Cursor::new(bytes), ext)
+}
+
+pub(super) fn parse_reader(reader: impl Read + std::io::Seek, ext: &str) -> Parsed<String> {
+    let reader: Box<dyn ReadSeek + '_> = Box::new(reader);
+    let mut ole = cfb::CompoundFile::open(reader).map_err(|_| FAILED)?;
     if ole.is_stream("/EncryptedPackage") || ole.is_stream("/EncryptionInfo") {
         return Err("encrypted");
     }
@@ -41,7 +48,7 @@ fn stream(ole: &mut Ole<'_>, name: &str) -> Parsed<Vec<u8>> {
     let stream = ole.open_stream(name).map_err(|_| FAILED)?;
     let len = stream.len();
     if len > MAX_SOURCE as u64 {
-        return Err(FAILED);
+        return Err("oversized");
     }
     let mut data = Vec::new();
     stream

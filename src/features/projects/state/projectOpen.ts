@@ -25,15 +25,22 @@ interface ProjectOpenDependencies {
   setters: ProjectStateSetters;
   logger: ActivityLogger;
   autoSave: Pick<AutoSaveManager, "startAutoSave">;
-  endCurrentSession: () => void;
   startNewSession: () => Promise<void>;
 }
 
 /** Load the database before publishing the project to reactive consumers. */
 export function createProjectOpener({
-  signals, setters, logger, autoSave, endCurrentSession, startNewSession,
+  signals, setters, logger, autoSave, startNewSession,
 }: ProjectOpenDependencies): ProjectIO["loadProject"] {
+  let openingProject = false;
   return async (customPath) => {
+    // The app closes and drains the old project before switching. Never
+    // replace an active database under outstanding writes or an open picker.
+    if (isTauri && (signals.project() || signals.loading() || openingProject)) {
+      return { project: null, error: "Finish the current operation and close the active project before opening another." };
+    }
+    openingProject = true;
+    let installed = false;
     log.debug(`loadProject called with customPath=${customPath}`);
     try {
       let loadPath = customPath;
@@ -105,28 +112,24 @@ export function createProjectOpener({
 
       log.debug(`loadProject: Result success=${result.success}, hasProject=${!!result.project}`);
       if (result.success && result.project) {
-        // End any existing session (fire-and-forget — no await needed)
-        endCurrentSession();
-
         // CRITICAL ORDER: Open the project database (.ffxdb) FIRST, before
         // setting project signals. When setProject() fires, reactive effects
         // throughout the app immediately query the DB (collections, menu state,
         // etc.). If the DB isn't open yet, those queries fail and retry with
         // 500ms delays, causing a visible load stall.
+        const t1 = performance.now();
+        const dbMsg = await native.projectDbOpen({
+          cffxPath: loadPath,
+        });
+        log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
         try {
-          const t1 = performance.now();
-          const dbMsg = await native.projectDbOpen({
-            cffxPath: loadPath,
-          });
-          log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
-
           await restoreSessionClosures(result.project);
           // Finish seeding before new session writes or a second project load
           // can change which database receives the remaining rows.
           await seedDatabaseFromProject(result.project);
         } catch (dbErr) {
-          log.warn("Could not open project database:", dbErr);
-          // Non-fatal: project still loads without the DB
+          await native.projectDbClose();
+          throw dbErr;
         }
 
         // Now set all project signals in a batch — this ensures reactive effects
@@ -142,6 +145,7 @@ export function createProjectOpener({
         if (isTauri) {
           native.setProjectMenuState({ hasProject: true }).catch(() => {});
         }
+        installed = true;
         log.info(`loadProject: batch signal setters took ${(performance.now() - t0).toFixed(1)}ms`);
 
         // Start a new session for this user
@@ -185,7 +189,7 @@ export function createProjectOpener({
       const errorMsg = e instanceof Error ? e.message : String(e);
       const currentProject = signals.project();
 
-      if (currentProject) {
+      if (installed && currentProject) {
         log.warn(
           `loadProject: post-load setup reported a non-fatal error - ${errorMsg}`,
         );
@@ -199,6 +203,7 @@ export function createProjectOpener({
       setters.setError(errorMsg);
       return { project: null, error: errorMsg };
     } finally {
+      openingProject = false;
       setters.setLoading(false);
     }
   };

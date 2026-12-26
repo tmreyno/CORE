@@ -27,7 +27,7 @@ export function PdfViewer(props: PdfViewerProps) {
         currentPage={viewer.currentPage()}
         numPages={viewer.numPages()}
         scale={viewer.scale()}
-        loading={viewer.loading()}
+        loading={viewer.loading() || !!viewer.error()}
         showThumbnails={viewer.showThumbnails()}
         onPrevPage={viewer.goToPrevPage}
         onNextPage={viewer.goToNextPage}
@@ -44,6 +44,7 @@ export function PdfViewer(props: PdfViewerProps) {
         <PdfThumbnails
           thumbnails={viewer.thumbnails()}
           currentPage={viewer.currentPage()}
+          startPage={viewer.thumbnailStart()}
           show={viewer.showThumbnails()}
           onSelectPage={viewer.goToPage}
         />
@@ -93,6 +94,7 @@ export function PdfViewer(props: PdfViewerProps) {
 
       {/* Status bar */}
       <div class="px-3 py-1 border-t border-border bg-bg-toolbar text-xs text-txt-muted shrink-0">
+        <Show when={viewer.ranged()}><span class="text-accent">Pages loaded on demand · </span></Show>
         <span class="truncate">{props.path}</span>
       </div>
     </div>

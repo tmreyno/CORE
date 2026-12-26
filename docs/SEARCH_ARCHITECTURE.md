@@ -155,7 +155,13 @@ is_ad1() → is_l01() → is_archive() → is_ewf() → is_raw() → skip
 
 ## Content Extraction Pipeline
 
-Choose **Index file contents** to index evidence text. The index stores up to 256 KiB of text per entry. Structured documents and images have a 10 MiB input limit, with a separate 64 MiB limit for Outlook sources. Plain files on bounded readers can contribute an initial text prefix even above the structured input limit. Search index files can contain sensitive evidence text and should remain with the case.
+Choose **Index file contents** to index evidence text. Keep the index and saved OCR pages with the case because they may contain sensitive evidence text.
+
+The default reader accepts up to 10 MiB of input and indexes up to 256 KiB of text per file. Plain files can contribute an initial text prefix above this input limit. On sources with direct range access, selected mail, database, event log and document readers can index up to 2 MiB of text per file. Individual formats have additional limits.
+
+- Mail and Office readers cache up to 32 windows of 64 KiB each. These readers and the SQLite and EVTX readers limit cumulative reads to 256 MiB per pass. A seek past 4 GiB is possible without reading the preceding bytes. Archive members that require full expansion retain smaller input limits.
+- Office XML extraction reads selected package members within a 32 MiB expansion budget. It checks the selected member's decoded length and CRC even if the text cap is reached early. Legacy Office extraction reads selected compound streams.
+- On supported Macs, CORE samples large PDFs up to 1 GiB. The viewer requests pages on demand. PDF.js can still reserve memory proportional to the document length. **Page OCR** checks the complete document digest for saved page results. Select a range of up to 250 pages to extend the initial sample. In a narrow pane, switch between **PDF** and **Recognized text** to compare the same page.
 
 ### Coverage and review
 
@@ -163,14 +169,16 @@ Open **Coverage** to filter the entire inventory by status. **Restore search** r
 
 To search within a group, combine the coverage filter and a content term, such as `coverage:mail AND content:secured`. Choose **Bookmark** on selected results to retain the query and file paths. The report wizard includes the query alongside the examiner's notes. A coverage-only selection does not assert a content match. Review the wording and confirm any OCR transcription in the original before exporting.
 
-When a completed v6 content index covers only unchanged E01 sources, CORE reuses the inventory and reads newly supported formats and previously unreadable files. A pending search runs when indexing finishes. During a staged upgrade, stopping leaves the earlier index available. **Retry indexing** performs a full rebuild from the discovered evidence. If a segment changes, rescan the evidence first.
+When a completed v6 or v7 content index covers only unchanged E01 sources, CORE can reuse the inventory and read newly supported formats and previously unreadable files. A pending search runs when indexing finishes. During a staged upgrade, stopping leaves the earlier index available. **Retry indexing** performs a full rebuild from the discovered evidence. If a segment changes, rescan the evidence first.
+
+**Index read failures** count paths that failed during the reads attempted by the indexer. For AD1, open **Check embedded file hashes** on the project dashboard and select **Verify embedded files** to read whole files. A short read validates every compressed block it touches. Other blocks can still be damaged. The check distinguishes unreadable files from readable files with mismatched digests and lists up to 512 read errors with offsets. Verify the acquisition separately against its original reference.
 
 | Query | Scope and limitations |
 |---|---|
-| `coverage:forensic` | Selected values from up to 1,024 records per EVTX log, paths and strings from Windows shortcuts and Jump Lists, executable and resource names from uncompressed Prefetch, and selected browser SQLite columns. SQLite reads a private read-only snapshot without WAL data, views or cookie values. |
-| `coverage:mail` | Selected subject, address and message fields from Outlook MSG, Unicode v23 PST and unencrypted v36 OST/PST stores. Up to 4,096 messages. Complex nodes, attachments and RTF-only bodies can be absent. Terms may occur in different fields or messages within a matching file. |
+| `coverage:forensic` | Selected values from up to 4,096 records per EVTX log, paths and strings from Windows shortcuts and Jump Lists, executable and resource names from uncompressed Prefetch, and selected SQLite columns. The read-only SQLite VFS reads the main file directly. It omits WAL and journal changes, views, virtual tables and sensitive fields such as cookie values. |
+| `coverage:mail` | Selected subject, address and message fields from EML, MBOX, Outlook MSG, Unicode v23 PST and unencrypted v36 OST/PST stores. Up to 4,096 messages. Complex nodes, attachments and RTF-only bodies can be absent. Terms may occur in different fields or messages within a matching file. |
 | `coverage:legacy` | Word, Excel and PowerPoint files and templates with older extensions. The parser distinguishes binary Office documents, ZIP-based Office XML and disguised Word RTF. Embedded objects and some stories or cells can be absent. |
-| `coverage:ocr` | Approximate text from local macOS Vision. Up to three pages from a PDF with no usable text layer, three TIFF frames, or the first eligible raster image. Verify handwriting, identifiers and equations against the original. |
+| `coverage:ocr` | Approximate text from local macOS Vision. CORE samples up to three pages from a large PDF or a smaller PDF without usable text, up to three TIFF frames, or the first eligible raster image. Verify handwriting, identifiers and equations against the original. |
 | `coverage:ocr_skipped` | Raster images with a long edge under 320 pixels, a short edge under 48 pixels or fewer than 40,000 pixels. Raster images over 40 megapixels or 16,384 pixels per edge count as oversized. |
 | `coverage:ocr_empty`, `coverage:ocr_failed`, `coverage:ocr_unavailable` | Recognition returned no usable text, failed or timed out, or the recognition service was unavailable. These entries need manual review. |
 | `coverage:unreadable` | A read failed. A successful directory scan or readable header cannot establish that every compressed block is readable. Check the source and its segments before retrying. |

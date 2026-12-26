@@ -7,8 +7,12 @@
 //! Own the database map and lock discipline shared by open, close, Save As
 //! and per-window reads and writes. No Tauri handles are required.
 
+mod ownership;
 mod save_as;
-pub(crate) use save_as::save_project_as;
+#[cfg(test)]
+pub(crate) use ownership::lock_case;
+pub(crate) use ownership::{OpeningWindow, ProjectOwner};
+pub(crate) use save_as::{claim_new_destination, WindowSave};
 
 use crate::project_db::ProjectDatabase;
 use parking_lot::Mutex;
@@ -64,49 +68,41 @@ where
     }
 }
 
-pub(crate) fn open(label: String, cffx_path: String) -> Result<String, String> {
+pub(crate) fn open(opening: OpeningWindow, cffx_path: String) -> Result<String, String> {
+    opening.check()?;
+    let label = &opening.label;
     let t0 = std::time::Instant::now();
     let cffx = PathBuf::from(&cffx_path);
     let db_path = ProjectDatabase::db_path_for_project(&cffx);
 
+    let lock = opening.lease(&cffx)?;
+    let states = load_project_states_for_db_open(&cffx)?;
+    opening.check()?;
     let is_new = !db_path.exists();
     info!(window = %label, "project_db_open: starting (is_new: {}, path: {})", is_new, db_path.display());
 
-    let db =
+    let mut db =
         ProjectDatabase::open(&db_path).map_err(|e| format!("Failed to open project DB: {}", e))?;
+    db.window_lock = Some((cffx.clone(), lock));
     info!(window = %label, "project_db_open: ProjectDatabase::open took {:?}", t0.elapsed());
 
     // Use the same resolved project state as the UI so .ffxdb evidence IDs
     // and paths stay aligned with project_load().
-    match load_project_states_for_db_open(&cffx) {
-        Ok(Some((raw_project, resolved_project))) => {
-            if is_new {
-                if let Err(e) = db.migrate_from_project(&resolved_project) {
-                    warn!("Migration from .cffx had errors: {}", e);
-                }
-            } else if let Err(e) =
-                repair_existing_project_db_paths(&db, &raw_project, &resolved_project)
-            {
-                warn!("Existing .ffxdb path repair had errors: {}", e);
+    if let Some((raw_project, resolved_project)) = states {
+        if is_new {
+            if let Err(e) = db.migrate_from_project(&resolved_project) {
+                warn!("Migration from .cffx had errors: {}", e);
             }
+        } else if let Err(e) =
+            repair_existing_project_db_paths(&db, &raw_project, &resolved_project)
+        {
+            warn!("Existing .ffxdb path repair had errors: {}", e);
         }
-        Ok(None) => {}
-        Err(e) => warn!("Could not prepare .cffx migration data: {}", e),
     }
 
     let db_path_str = db_path.to_string_lossy().to_string();
+    let old_db = opening.install(&cffx, db)?;
     info!(window = %label, "Project DB opened: {} (new: {})", db_path_str, is_new);
-
-    // Start project-scoped audit logging alongside the project files
-    if let Some(project_dir) = db_path.parent() {
-        crate::logging::set_project_log_dir(project_dir);
-    }
-
-    // Store keyed by the calling window's label
-    let old_db = {
-        let mut guard = PROJECT_DBS.lock();
-        guard.insert(label.clone(), db)
-    };
     if let Some(old_db) = old_db {
         match old_db.wal_checkpoint() {
             Ok((log_size, frames)) => {
@@ -296,15 +292,16 @@ pub(crate) fn is_open(label: &str) -> bool {
     PROJECT_DBS.lock().contains_key(label)
 }
 
-/// Return ownership to the caller for checkpointing after releasing the lock.
-/// Only the last window closing an active case can release shared VFS readers.
-/// Run the cancellation hook before removing the database while holding the session lock.
-pub(crate) fn take(label: &str, on_close: impl FnOnce(&str)) -> (Option<ProjectDatabase>, bool) {
-    let mut guard = PROJECT_DBS.lock();
-    on_close(label);
-    let db = guard.remove(label);
-    let last = db.is_some() && guard.is_empty();
-    (db, last)
+#[cfg(test)]
+pub(crate) fn replace_test_database(
+    label: &str,
+    next: Option<ProjectDatabase>,
+) -> Option<ProjectDatabase> {
+    let mut windows = PROJECT_DBS.lock();
+    match next {
+        Some(db) => windows.insert(label.to_owned(), db),
+        None => windows.remove(label),
+    }
 }
 
 #[cfg(test)]
@@ -336,11 +333,14 @@ mod tests {
         let path = manifest.to_str().unwrap();
         let first = "compatibility-first";
         let second = "compatibility-second";
-        let db = open(first.into(), path.into()).unwrap();
+        let db = open(OpeningWindow::begin(first).unwrap(), path.into()).unwrap();
         assert_eq!(Path::new(&db), manifest.with_extension("ffxdb"));
+        let second_manifest = dir.path().join("empty.cffx");
+        let second_project = FFXProject::new(".");
+        assert!(crate::project::save_project(&second_project, second_manifest.to_str()).success);
         open(
-            second.into(),
-            dir.path().join("empty.cffx").to_str().unwrap().into(),
+            OpeningWindow::begin(second).unwrap(),
+            second_manifest.to_str().unwrap().into(),
         )
         .unwrap();
         assert!(with_project_db(second, |db| db.get_notes())
@@ -349,10 +349,10 @@ mod tests {
         let original = crate::project::load_project(path).project.unwrap();
         assert_eq!(original.project_id, "compatibility");
         assert!(crate::project::save_project(&original, Some(path)).success);
-        drop(take(first, |_| {}));
+        drop(OpeningWindow::detach(first));
         assert!(!is_open(first));
         assert!(is_open(second));
-        open(first.into(), path.into()).unwrap();
+        open(OpeningWindow::begin(first).unwrap(), path.into()).unwrap();
         let records = with_project_db(first, |db| db.get_notes()).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(
@@ -362,9 +362,8 @@ mod tests {
         let reopened = crate::project::load_project(path).project.unwrap();
         assert_eq!(reopened.project_id, original.project_id);
         assert_eq!(reopened.db_path, original.db_path);
-        drop(take(first, |_| {}));
-        drop(take(second, |_| {}));
-        crate::logging::clear_project_log();
+        drop(OpeningWindow::detach(first));
+        drop(OpeningWindow::detach(second));
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub mod timeline;
 mod unix_accounts;
 mod windows;
 
-use super::with_project_db;
+use super::{with_project_db, ProjectOwner};
 use crate::commands::artifacts::artifact_extract_source;
 use crate::commands::hash::HashSourceInput;
 use crate::common::{ArtifactExtractionOptions, NormalizedArtifact};
@@ -131,7 +131,9 @@ pub fn project_db_upsert_artifact(
     window: tauri::Window,
     artifact: DbNormalizedArtifact,
 ) -> Result<(), String> {
-    persistence::save(window.label(), None, std::slice::from_ref(&artifact))
+    with_project_db(window.label(), |db| {
+        persistence::persist_records(db, None, std::slice::from_ref(&artifact))
+    })
 }
 
 /// Get a normalized artifact by ID.
@@ -235,6 +237,7 @@ pub async fn project_db_extract_artifact_source(
         extractor,
     } = request;
 
+    let owner = ProjectOwner::capture(window.label())?;
     let resolved_evidence_id = resolve_evidence_id(evidence_file.as_ref(), evidence_file_id)?;
     let (artifact, record) = extract_project_db_artifact_record(
         source,
@@ -244,7 +247,7 @@ pub async fn project_db_extract_artifact_source(
     )
     .await?;
     persistence::save(
-        window.label(),
+        &owner,
         evidence_file.as_ref(),
         std::slice::from_ref(&record),
     )?;
@@ -278,6 +281,7 @@ pub async fn project_db_collect_system_identity_sources(
     }
 
     let scanned = sources.len();
+    let owner = ProjectOwner::capture(window.label())?;
     let resolved_evidence_id = resolve_evidence_id(evidence_file.as_ref(), evidence_file_id)?;
     let extractor = extractor
         .map(|value| normalize_artifact_extractor(Some(value)))
@@ -314,7 +318,7 @@ pub async fn project_db_collect_system_identity_sources(
     let inserted = records.len();
     let skipped = scanned.saturating_sub(matched);
 
-    persistence::save(window.label(), evidence_file.as_ref(), &records)?;
+    persistence::save(&owner, evidence_file.as_ref(), &records)?;
 
     Ok(ProjectDbCollectSystemIdentityResult {
         scanned,
@@ -351,6 +355,7 @@ pub async fn project_db_collect_binary_artifact_sources(
     }
 
     let scanned = sources.len();
+    let owner = ProjectOwner::capture(window.label())?;
     let resolved_evidence_id = resolve_evidence_id(evidence_file.as_ref(), evidence_file_id)?;
     let extractor = extractor
         .map(|value| normalize_artifact_extractor(Some(value)))
@@ -387,7 +392,7 @@ pub async fn project_db_collect_binary_artifact_sources(
     let inserted = records.len();
     let skipped = scanned.saturating_sub(matched);
 
-    persistence::save(window.label(), evidence_file.as_ref(), &records)?;
+    persistence::save(&owner, evidence_file.as_ref(), &records)?;
 
     Ok(ProjectDbCollectBinaryArtifactsResult {
         scanned,

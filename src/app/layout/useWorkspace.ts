@@ -30,7 +30,7 @@ export function useWorkspace({ services, reviewChanged }: {
   });
   const appState = useAppState();
   const { setLeftPanelMode, setLeftPanelTab } = appState.leftPanel;
-  const { setShowSearchPanel } = appState.modals;
+  const { setShowSearchPanel, setShowReportWizard } = appState.modals;
   const { setCollapsed: setLeftCollapsed } = panels.left;
   log.debug(`UI state & panels initialized (+${(performance.now() - t0).toFixed(1)}ms)`);
 
@@ -48,7 +48,11 @@ export function useWorkspace({ services, reviewChanged }: {
   // Save and activity updates replace the project object. Only a change of case
   // should discard navigation, report state and the return link to search.
   const caseIdentity = createMemo(() => projectManager.project()?.project_id);
-  const restoredWorkspace = createMemo(on(caseIdentity, () => readWorkspace(projectManager.project()?.ui_state)));
+  // Copies can share an ID. A reopened case also gets a fresh session.
+  const workspaceOwner = createMemo(() => JSON.stringify([
+    caseIdentity(), projectManager.projectPath(), projectManager.currentSessionId()
+  ]));
+  const restoredWorkspace = createMemo(on(workspaceOwner, () => readWorkspace(projectManager.project()?.ui_state)));
   const [findingsFilter,setFindingsFilter] = createSignal("");
   const [pendingOnly,setPendingOnly] = createSignal(false);
   const [reviewedSources,setReviewedSources] = createSignal(new Set<string>());
@@ -59,9 +63,10 @@ export function useWorkspace({ services, reviewChanged }: {
   let captureSearch: (()=>SearchResume) | undefined;
   let searchOwner: string | undefined;
   const availability = useEvidenceAvailability(caseIdentity, fileManager.discoveredFiles, fileManager.scanningEvidence);
-  createEffect(on(caseIdentity, () => {
+  createEffect(on(workspaceOwner, () => {
     setReportsVisible(false);
     setOverview(false);
+    setShowReportWizard(false);
     setRevision(undefined);
     setIssued(undefined);
     setSelectedFindings(undefined);
@@ -102,14 +107,14 @@ export function useWorkspace({ services, reviewChanged }: {
   const [searchInitialQuery, setSearchInitialQuery] = createSignal<string | undefined>(undefined);
 
   const registerSearch = (getter: (() => SearchResume) | undefined) => {
-    searchOwner = caseIdentity();
+    searchOwner = workspaceOwner();
     captureSearch = getter;
   };
-  const getProjectSearchSnapshot = () => searchOwner === caseIdentity() ? captureSearch?.() : undefined;
+  const getProjectSearchSnapshot = () => searchOwner === workspaceOwner() ? captureSearch?.() : undefined;
   const getSearchSnapshot = () => captureSearch?.();
 
   return {
-    ...appState, showPanel, caseIdentity, restoredWorkspace, setOverview, setReportsVisible,
+    ...appState, showPanel, caseIdentity, workspaceOwner, restoredWorkspace, setOverview, setReportsVisible,
     setViewerMetadata, setActivityView, setLinkedDataNodes, setSearchInitialQuery, reportsVisible,
     overview, bookmarkNotesTab, findingsFilter, pendingOnly, getSearchSnapshot, getProjectSearchSnapshot, lastResult,
     reviewedSources, viewerMemory, records, layout, presets, activityView, setBookmarkNotesTab,

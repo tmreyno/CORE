@@ -25,6 +25,9 @@ pub struct ProjectDatabase {
     pub(crate) instance: Arc<()>,
     pub(crate) conn: Mutex<Connection>,
     pub(crate) path: PathBuf,
+    // Owned only by live window connections. Drop after closing SQLite so
+    // another process cannot claim the project during a final checkpoint.
+    pub(crate) window_lock: Option<(PathBuf, Arc<std::fs::File>)>,
     pub(crate) last_wal_checkpoint: Mutex<Option<super::types::ProjectDbWalCheckpointStatus>>,
 }
 
@@ -78,6 +81,7 @@ impl ProjectDatabase {
             instance: Arc::new(()),
             conn: Mutex::new(conn),
             path: db_path.to_path_buf(),
+            window_lock: None,
             last_wal_checkpoint: Mutex::new(None),
         };
 

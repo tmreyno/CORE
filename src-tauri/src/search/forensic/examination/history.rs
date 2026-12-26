@@ -117,144 +117,150 @@ fn visits(db: &Connection, view: &mut ArtifactView, clock: Clock) -> SqlResult<b
 }
 
 pub(super) fn read(data: &[u8]) -> Parsed<ArtifactView> {
-    browser::snapshot(data, |db| {
-        let mut view=ArtifactView::new("Browser records","Visits and URL summaries are separate records. This view reads the database only, without WAL sidecars, cookie values or saved form values.");
-        let mut recognized = false;
-        for clock in [Clock::Chromium, Clock::Firefox, Clock::Safari] {
-            recognized |= visits(db, &mut view, clock)?;
+    browser::snapshot(data, rows)
+}
+
+pub(super) fn rows(db: &Connection) -> SqlResult<Option<ArtifactView>> {
+    let mut view=ArtifactView::new("Browser records","Visits and URL summaries are separate records. This view reads the database only, without WAL sidecars, cookie values or saved form values.");
+    let mut recognized = false;
+    for clock in [Clock::Chromium, Clock::Firefox, Clock::Safari] {
+        recognized |= visits(db, &mut view, clock)?;
+    }
+    let sources: &[(&str, &str, &[&str])] = &[
+        (
+            "urls",
+            "URL summary",
+            &["title", "url", "visit_count", "last_visit_time"],
+        ),
+        (
+            "moz_places",
+            "URL summary",
+            &["title", "url", "visit_count", "last_visit_date"],
+        ),
+        ("history_items", "URL summary", &["url", "visit_count"]),
+        (
+            "downloads",
+            "Download",
+            &[
+                "target_path",
+                "current_path",
+                "full_path",
+                "url",
+                "referrer",
+                "tab_url",
+                "start_time",
+                "end_time",
+            ],
+        ),
+        (
+            "downloads_url_chains",
+            "Download URL",
+            &["url", "chain_index", "id"],
+        ),
+        (
+            "moz_bookmarks",
+            "Bookmark",
+            &["title", "dateAdded", "lastModified"],
+        ),
+        (
+            "cookies",
+            "Cookie metadata",
+            &[
+                "host_key",
+                "name",
+                "path",
+                "creation_utc",
+                "last_access_utc",
+            ],
+        ),
+        (
+            "moz_cookies",
+            "Cookie metadata",
+            &["host", "name", "path", "creationTime", "lastAccessed"],
+        ),
+        (
+            "moz_formhistory",
+            "Form field",
+            &["fieldname", "firstUsed", "lastUsed"],
+        ),
+        ("favicons", "Site icon", &["url"]),
+        ("autofill", "Autofill field", &["name"]),
+    ];
+    for &(table, kind, allowed) in sources {
+        let available = browser::columns(db, table)?;
+        let names = allowed
+            .iter()
+            .copied()
+            .filter(|s| has(&available, s))
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            continue;
         }
-        let sources: &[(&str, &str, &[&str])] = &[
-            (
-                "urls",
-                "URL summary",
-                &["title", "url", "visit_count", "last_visit_time"],
-            ),
-            (
-                "moz_places",
-                "URL summary",
-                &["title", "url", "visit_count", "last_visit_date"],
-            ),
-            ("history_items", "URL summary", &["url", "visit_count"]),
-            (
-                "downloads",
-                "Download",
-                &[
-                    "target_path",
-                    "current_path",
-                    "full_path",
-                    "url",
-                    "referrer",
-                    "tab_url",
-                    "start_time",
-                    "end_time",
-                ],
-            ),
-            (
-                "downloads_url_chains",
-                "Download URL",
-                &["url", "chain_index", "id"],
-            ),
-            (
-                "moz_bookmarks",
-                "Bookmark",
-                &["title", "dateAdded", "lastModified"],
-            ),
-            (
-                "cookies",
-                "Cookie metadata",
-                &[
-                    "host_key",
-                    "name",
-                    "path",
-                    "creation_utc",
-                    "last_access_utc",
-                ],
-            ),
-            (
-                "moz_cookies",
-                "Cookie metadata",
-                &["host", "name", "path", "creationTime", "lastAccessed"],
-            ),
-            (
-                "moz_formhistory",
-                "Form field",
-                &["fieldname", "firstUsed", "lastUsed"],
-            ),
-            ("favicons", "Site icon", &["url"]),
-            ("autofill", "Autofill field", &["name"]),
-        ];
-        for &(table, kind, allowed) in sources {
-            let available = browser::columns(db, table)?;
-            let names = allowed
-                .iter()
-                .copied()
-                .filter(|s| has(&available, s))
-                .collect::<Vec<_>>();
-            if names.is_empty() {
-                continue;
+        recognized = true;
+        let projection = names
+            .iter()
+            .map(|s| format!("substr(CAST([{s}] AS TEXT),1,4097)"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut stmt = db.prepare(&format!(
+            "SELECT {projection} FROM [{table}] NOT INDEXED LIMIT {}",
+            PER_TABLE + 1
+        ))?;
+        let mut rows = stmt.query([])?;
+        let mut n = 0;
+        while let Some(fields) = rows.next()? {
+            if n == PER_TABLE {
+                view.truncated = true;
+                break;
             }
-            recognized = true;
-            let projection = names
-                .iter()
-                .map(|s| format!("substr(CAST([{s}] AS TEXT),1,4097)"))
-                .collect::<Vec<_>>()
-                .join(",");
-            let mut stmt = db.prepare(&format!(
-                "SELECT {projection} FROM [{table}] NOT INDEXED LIMIT {}",
-                PER_TABLE + 1
-            ))?;
-            let mut rows = stmt.query([])?;
-            let mut n = 0;
-            while let Some(fields) = rows.next()? {
-                if n == PER_TABLE {
-                    view.truncated = true;
-                    break;
-                }
-                let mut row = Record::new(format!("{table}-{n}"), kind, kind);
-                let mut titled = false;
-                for (col, &name) in names.iter().enumerate() {
-                    let Some(value) = fields.get::<_, Option<String>>(col)? else {
-                        continue;
-                    };
-                    if value.trim().is_empty() {
-                        continue;
-                    }
-                    row.field(name, &value);
-                    let clock = if table.starts_with("moz_") {
-                        Clock::Firefox
-                    } else {
-                        Clock::Chromium
-                    };
-                    let label = match name {
-                        "last_visit_time" | "last_visit_date" => "Last visit",
-                        "creation_utc" | "creationTime" => "Cookie created",
-                        "last_access_utc" | "lastAccessed" => "Last cookie access",
-                        "firstUsed" => "First use",
-                        "lastUsed" => "Last use",
-                        "dateAdded" => "Bookmark added",
-                        "lastModified" => "Bookmark modified",
-                        "start_time" => "Download started",
-                        "end_time" => "Download ended",
-                        _ => {
-                            if !titled {
-                                row.title = bound(&value, 512);
-                                titled = true;
-                            }
-                            continue;
-                        }
-                    };
-                    row.time(label, clock.date(&value));
-                }
-                n += 1;
-                if row.fields.is_empty() {
+            let mut row = Record::new(format!("{table}-{n}"), kind, kind);
+            let mut titled = false;
+            for (col, &name) in names.iter().enumerate() {
+                let Some(value) = fields.get::<_, Option<String>>(col)? else {
+                    continue;
+                };
+                if value.trim().is_empty() {
                     continue;
                 }
-                row.field("Source table", table);
-                if !view.push(row) {
-                    return Ok(Some(view));
-                }
+                row.field(name, &value);
+                let clock = if table.starts_with("moz_") {
+                    Clock::Firefox
+                } else {
+                    Clock::Chromium
+                };
+                let label = match name {
+                    "last_visit_time" | "last_visit_date" => "Last visit",
+                    "creation_utc" | "creationTime" => "Cookie created",
+                    "last_access_utc" | "lastAccessed" => "Last cookie access",
+                    "firstUsed" => "First use",
+                    "lastUsed" => "Last use",
+                    "dateAdded" => "Bookmark added",
+                    "lastModified" => "Bookmark modified",
+                    "start_time" => "Download started",
+                    "end_time" => "Download ended",
+                    _ => {
+                        if !titled {
+                            row.title = bound(&value, 512);
+                            titled = true;
+                        }
+                        continue;
+                    }
+                };
+                row.time(label, clock.date(&value));
+            }
+            n += 1;
+            if row.fields.is_empty() {
+                continue;
+            }
+            row.field("Source table", table);
+            if !view.push(row) {
+                return Ok(Some(view));
             }
         }
-        Ok(recognized.then_some(view))
-    })
+    }
+    if recognized {
+        Ok(Some(view))
+    } else {
+        super::sqlite::rows(db)
+    }
 }

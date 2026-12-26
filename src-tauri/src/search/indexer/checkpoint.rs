@@ -74,11 +74,17 @@ impl Checkpoint {
             return None;
         }
         let mut statement = self.db.prepare_cached("SELECT coverage,body,artifact FROM completed
-          WHERE doc=?1 AND size=?2 AND modified=?3 AND length(CAST(body AS BLOB))<=262144 AND length(CAST(artifact AS BLOB))<=262144").ok()?;
+          WHERE doc=?1 AND size=?2 AND modified=?3 AND length(CAST(body AS BLOB))<=?4 AND length(CAST(artifact AS BLOB))<=262144").ok()?;
         let (status, content, artifact) = statement
-            .query_row(params![entry.doc_id, entry.size, entry.modified], |row| {
-                Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
-            })
+            .query_row(
+                params![
+                    entry.doc_id,
+                    entry.size,
+                    entry.modified,
+                    super::MAX_STREAM_TEXT_BYTES
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
+            )
             .ok()?;
         let coverage = *STATES.iter().find(|s| **s == status)?;
         if !reusable(coverage) {
@@ -295,7 +301,7 @@ mod tests {
             data_addr: None,
         };
         let text = || IndexedText {
-            content: "saved".into(),
+            content: "saved".repeat(80_000),
             artifact: "".into(),
             coverage: "extracted",
         };
@@ -315,7 +321,8 @@ mod tests {
         {
             let _resume = Session::start(&index, &state, Some(reordered));
             let recovered = state.checkpoint_extract(&entry, || panic!("unnecessary extraction"));
-            assert_eq!(recovered.content, "saved");
+            // Streaming output can exceed the original 256 KiB checkpoint limit.
+            assert_eq!(recovered.content, "saved".repeat(80_000));
             entry.size += 1;
             assert!(state
                 .checkpoint

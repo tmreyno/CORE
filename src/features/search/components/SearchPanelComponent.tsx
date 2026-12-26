@@ -36,15 +36,28 @@ import { logger } from "@/utils/logger";
 const log = logger.scope("SearchPanel");
 
 export function SearchPanel(props: SearchPanelProps) {
+  // Save As and copied projects can keep the same ID. A new examiner session
+  // also owns a fresh set of pending requests, recent queries and selections.
+  const owner = () => JSON.stringify([props.projectKey, props.projectPath, props.sessionId]);
+  // The loader ends the outgoing session before rebinding the database and
+  // publishing a new session. Never issue queries during that gap.
+  return <Show keyed when={(!props.projectKey || props.sessionId !== null) && owner()}>{key =>
+    <SessionSearchPanel {...props} isOwner={() => owner() === key} />
+  }</Show>;
+}
+
+function SessionSearchPanel(props: SearchPanelProps & { isOwner: () => boolean }) {
   let resultsRef: HTMLDivElement | undefined;
   let inputRef: HTMLInputElement | undefined;
   const projectId = untrack(() => props.projectKey);
   let disposed = false;
   onCleanup(() => { disposed = true; });
-  const currentProject = () => !disposed && props.projectKey === projectId;
+  const currentProject = () => !disposed && props.isOwner();
   const saved = untrack(() => props.resumeSearch?.saved);
   const search = useSearch({
-    storageKey: projectId ? "core-search-" + projectId : undefined,
+    // Legacy ID-only keys cannot distinguish two copies or examiners. Desktop
+    // projects restore explicit saves from the manifest and keep recents local.
+    legacySavedKey: projectId && !props.projectPath && props.sessionId === undefined ? "core-search-" + projectId : undefined,
     saved: saved ? (projectId && saved.projectId === projectId ? saved.items : []) : undefined,
     onSavedChange: () => { if (projectId && currentProject()) props.onSearchChange?.("saved"); },
   });
@@ -106,6 +119,7 @@ export function SearchPanel(props: SearchPanelProps) {
 
   // Project records use the project database independently of evidence indexing.
   const usesEvidence = () => search.filters().source !== "records";
+  const blocked = () => usesEvidence() && props.searchIndex?.queryBlocked?.();
   const waitingForIndex = () => usesEvidence() && (props.searchIndex?.opening() || props.searchIndex?.indexing());
 
   // Perform search when debounced query changes
@@ -117,7 +131,7 @@ export function SearchPanel(props: SearchPanelProps) {
   const [exporting, setExporting] = createSignal(false);
   const [exportMessage, setExportMessage] = createSignal("");
   const pages = useRecognizedPages(() =>
-    props.isOpen && props.searchIndex?.indexReady() && usesEvidence() && !waitingForIndex() &&
+    props.isOpen && props.searchIndex?.indexReady() && usesEvidence() && !blocked() && !waitingForIndex() &&
     !missingScope() && search.query() === search.debouncedQuery()
       ? { query: search.debouncedQuery(), filters: search.filters(), sources: props.sources ?? [], revision: retry() }
       : undefined);
@@ -153,7 +167,9 @@ export function SearchPanel(props: SearchPanelProps) {
     let path: string | null = null;
     const record = (message: string, outcome: {status: "completed"; sha256: string} | {status: "failed"; error: string}) => {
       if (!current()) return;
-      setExportMessage(message);
+      // The written export still belongs in this session's activity after a
+      // query change, but its receipt does not describe the newly shown page.
+      if (page() === target) setExportMessage(message);
       if (!projectId) return;
       try {
         props.onExportActivity?.("export", "search_export", message, containerPath, {
@@ -162,18 +178,19 @@ export function SearchPanel(props: SearchPanelProps) {
           ...outcome,
         });
       } catch (err) {
-        setExportMessage(message + " The project activity could not be recorded. " + String(err));
+        if (page() === target) setExportMessage(message + " The project activity could not be recorded. " + String(err));
       }
     };
     setExporting(true);
     setExportMessage("");
     try {
       path = await save({ defaultPath: "evidence-search.jsonl", filters: [{ name: "JSON Lines", extensions: ["jsonl"] }] });
-      if (!path || !current()) return;
+      if (!path || !current() || !props.isOpen || page() !== target) return;
       const receipt = await exportSearchResults(options, snapshot, path);
       if (receipt.path !== path || receipt.totalHits !== target.totalHits || !/^[a-f0-9]{64}$/.test(receipt.sha256))
         throw new Error("Export receipt does not match the displayed search.");
-      record(`Saved ${receipt.totalHits} indexed matches for “${options.query}” to ${receipt.path} · SHA-256 ${receipt.sha256}`,
+      const matches = receipt.totalHits === 1 ? "match" : "matches";
+      record(`Saved ${receipt.totalHits} indexed ${matches} for “${options.query}” to ${receipt.path} · SHA-256 ${receipt.sha256}`,
         { status: "completed", sha256: receipt.sha256 });
     } catch (err) {
       record(`Search export failed. ${String(err)}`, { status: "failed", error: String(err) });
@@ -208,7 +225,8 @@ export function SearchPanel(props: SearchPanelProps) {
     }
     const current = position();
     const key = JSON.stringify([scope, current.cursor]);
-    if (waiting) cached = "";
+    const unavailable = blocked();
+    if (waiting || unavailable) cached = "";
     if (!props.isOpen) return;
     if (cached === key && search.query() === q) return;
     cached = "";
@@ -218,7 +236,8 @@ export function SearchPanel(props: SearchPanelProps) {
     setCoverageWarning("");
     setExportMessage("");
     setPage(undefined);
-    if (missingScope() || waiting || !q.trim() || search.query() !== q) {
+    if (missingScope() || waiting || unavailable || !q.trim() || search.query() !== q) {
+      setQueryFailed(!!unavailable && !!q.trim());
       search.setIsSearching(false);
       search.setResults([]);
       return;
@@ -232,9 +251,10 @@ export function SearchPanel(props: SearchPanelProps) {
       let evidence: EvidencePage | undefined;
       const results = await props.onSearch(q, search.filters(), message => warnings.push(message), {
         cursor: current.cursor,
+        isCurrent: () => currentProject() && id === request,
         report: value => { evidence = value; },
       });
-      if (id !== request) return;
+      if (!currentProject() || id !== request) return;
       setPage(evidence);
       if (restarted) warnings.push("Saved results changed. Search restarted on the first page.");
       restarted=false;
@@ -247,11 +267,11 @@ export function SearchPanel(props: SearchPanelProps) {
       scroll = saved && (!saved.resultId || index >= 0) ? saved.scroll : 0;
       setSelectedIndex(Math.max(0,index));
       queueMicrotask(() => {
-        if (id === request && resultsRef) resultsRef.scrollTop = scroll;
+        if (currentProject() && id === request && resultsRef) resultsRef.scrollTop = scroll;
       });
       search.addToHistory(q);
     } catch (e) {
-      if (id !== request) return;
+      if (!currentProject() || id !== request) return;
       if (current.cursor && resume && /cursor|index or filters changed/i.test(String(e))) {
         resume=undefined;
         previous.length=0;
@@ -264,7 +284,7 @@ export function SearchPanel(props: SearchPanelProps) {
       setCoverageWarning(String(e));
       search.setResults([]);
     } finally {
-      if (id === request) search.setIsSearching(false);
+      if (currentProject() && id === request) search.setIsSearching(false);
     }
   });
 

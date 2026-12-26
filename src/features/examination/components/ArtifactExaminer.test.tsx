@@ -45,9 +45,9 @@ async function open(query="",initialId?:string,view=data){
   await vi.waitFor(()=>expect(host.textContent).toContain(view.format));
   return {bookmark,timeline};
 }
-it("routes known browser stores but leaves generic databases in the database viewer",()=>{
-  for(const name of ["History","places.sqlite","History.db","X.PF","WINDOWS.LNK","test.EVTX","x.customDestinations-ms","x.automaticDestinations-ms"]) expect(isArtifactName(name)).toBe(true);
-  for(const name of ["project.db","other.sqlite","trace.pf.txt","History-journal"]) expect(isArtifactName(name)).toBe(false);
+it("offers artifact records for browser stores, SQLite candidates and Windows artifacts",()=>{
+  for(const name of ["project.db","other.sqlite","messages.SQLITE3","History","places.sqlite","History.db","X.PF","WINDOWS.LNK","test.EVTX","x.customDestinations-ms","x.automaticDestinations-ms"]) expect(isArtifactName(name)).toBe(true);
+  for(const name of ["trace.pf.txt","History-journal"]) expect(isArtifactName(name)).toBe(false);
 });
 it("orders exact instants, leaves undated rows last and honors the chosen clock",()=>{
   expect(visibleRecords([untimed,one,two],"","newest","")).toEqual([two,one,untimed]);

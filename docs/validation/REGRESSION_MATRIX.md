@@ -45,6 +45,24 @@ prove that a caller sent the right value or that a native library succeeded.
 | Editions and platforms | [CI workflow](../../.github/workflows/tests.yml), reduced Cargo builds | Run the packaged app on macOS, Windows and Linux. Check keyboard and native menus, file dialogs and updater configuration |
 | Performance | [Benchmark script](../../scripts/run-hash-benchmarks.sh) | Compare the same data, storage and algorithm on the same host. Record peak memory and elapsed time |
 
+## Case isolation and large files
+
+Run these checks when changing session ownership, indexing, menu dispatch
+or viewer loading. The native isolation suite starts child processes. Keep
+those helpers behind their parent tests so they receive temporary projects.
+
+```sh
+cargo test --locked -p core-ffx --lib commands::project_db::isolation_tests -- --test-threads=1
+node_modules/.bin/vitest run caseIsolation useSearchIsolation SearchIsolation useMenuActionsRuntime rangePreview PageExaminer custodyWorkflow
+```
+
+For a desktop pass, open separate disposable cases in two windows. Verify
+the focused window receives menu actions. Start a search, switch cases,
+then confirm delayed hits and progress stay with the original case. Check
+that opening a second copy of an active project is refused. Reopen it after
+closing the owner. In a narrow viewer, switch between a scanned page and
+recognized text, then confirm the page and highlighted term are preserved.
+
 ## Testing a local macOS bundle
 
 The [native startup check](../../tests/end-to-end/native-macos.py) opens

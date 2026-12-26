@@ -132,13 +132,15 @@ export async function extractEvidenceFromContainers(
 /**
  * Extract report-ready evidence, hashes, and normalized artifacts from .ffxdb.
  */
-export async function extractReportEvidenceFromProjectDb(): Promise<ProjectDbReportEvidence> {
+export async function extractReportEvidenceFromProjectDb(
+  reportScope?: import("@/features/projects/api/useProjectDbSync").ReportProjectScope,
+): Promise<ProjectDbReportEvidence> {
   if (!isTauri) {
     return emptyProjectDbReportEvidence();
   }
 
   return invoke<ProjectDbReportEvidence>(
-    "extract_report_evidence_from_project_db",
+    "extract_report_evidence_from_project_db", { reportScope },
   );
 }
 

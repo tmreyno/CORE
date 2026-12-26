@@ -1,6 +1,9 @@
 //! A separate, bounded review pass over the original source. The text index
 //! intentionally remains file-level. Stable IDs come from NIDs or MIME offsets.
-use super::{normalize, BODY, HTML, MAX_FOLDERS, MAX_MESSAGES, MAX_TEXT, SUBJECT};
+use super::{
+    normalize, Output, RangeReader, BODY, HTML, MAX_FOLDERS, MAX_MESSAGES, MAX_STREAM_TEXT_BYTES,
+    MAX_TEXT, SUBJECT,
+};
 use serde::Serialize;
 
 pub(super) const MAX_ATTACHMENTS: usize = 32;
@@ -210,29 +213,70 @@ impl MailExamination {
     }
 }
 
-// Use the same "From " boundaries as full-text indexing. Byte offsets remain
-// unique even for duplicate messages or absent Message-ID headers.
-pub(super) fn mime(data: &[u8], mbox: bool, out: &mut MailExamination) {
+// Decode one bounded MIME message at a time. Skip the remainder of an
+// oversized message, but continue looking for later mbox envelope lines.
+// Fixed-size line fragments prevent unbounded allocations on binary data.
+const MAX_MIME: usize = 10 * 1024 * 1024;
+pub(super) fn mime(
+    mut reader: RangeReader,
+    mbox: bool,
+    out: &mut Output<'_>,
+) -> Result<(), &'static str> {
+    use std::io::{BufRead, BufReader, Read};
+    let len = reader.len;
+    if !mbox {
+        let data = reader
+            .range(0, len.min(MAX_MIME as u64) as usize)
+            .ok_or("failed")?;
+        return mime_entry(&data, 0, len > MAX_MIME as u64, out)
+            .then_some(())
+            .ok_or("failed");
+    }
+    let mut reader = BufReader::with_capacity(64 * 1024, reader);
+    let mut fragment = Vec::new();
+    let mut message = Vec::new();
+    let mut continued = false;
+    let mut envelope = false;
+    let mut offset = 0u64;
     let mut start = 0;
-    let mut offset = 0;
-    if mbox {
-        for line in data.split_inclusive(|&b| b == b'\n') {
-            if line.starts_with(b"From ") {
-                if start < offset {
-                    mime_entry(&data[start..offset], start, out);
-                }
-                start = offset + line.len();
-                if out.full() || out.skipped >= MAX_MESSAGES {
-                    out.truncated = true;
-                    return;
+    let mut records = 0;
+    let mut parsed = false;
+    while offset < len {
+        fragment.clear();
+        // read_until can span a cache boundary, so "From " need not fit
+        // in one evidence read. Only a line's first fragment can be a marker.
+        let n = reader
+            .by_ref()
+            .take(64 * 1024)
+            .read_until(b'\n', &mut fragment)
+            .map_err(|_| "failed")?;
+        if n == 0 {
+            return Err("failed");
+        }
+        if !continued {
+            envelope = fragment.starts_with(b"From ");
+            if envelope && !message.is_empty() {
+                parsed |= mime_entry(&message, start, offset - start > MAX_MIME as u64, out);
+                message.clear();
+                records += 1;
+                if out.full() || records >= MAX_MESSAGES {
+                    out.truncate();
+                    break;
                 }
             }
-            offset += line.len();
+        }
+        offset += n as u64;
+        continued = !fragment.ends_with(b"\n");
+        if envelope {
+            start = offset;
+        } else {
+            message.extend_from_slice(&fragment[..n.min(MAX_MIME - message.len())]);
         }
     }
-    if start < data.len() {
-        mime_entry(&data[start..], start, out);
+    if !message.is_empty() {
+        parsed |= mime_entry(&message, start, offset - start > MAX_MIME as u64, out);
     }
+    parsed.then_some(()).ok_or("failed")
 }
 
 fn addresses<'a>(value: Option<&'a mail_parser::Address<'a>>) -> String {
@@ -262,11 +306,11 @@ fn addresses<'a>(value: Option<&'a mail_parser::Address<'a>>) -> String {
     text
 }
 
-fn mime_entry(data: &[u8], offset: usize, out: &mut MailExamination) {
+fn mime_entry(data: &[u8], offset: u64, clipped: bool, out: &mut Output<'_>) -> bool {
     use mail_parser::MimeHeaders;
     let Some(m) = mail_parser::MessageParser::default().parse(data) else {
-        out.skipped += 1;
-        return;
+        out.skipped();
+        return false;
     };
     let mut message = Message {
         id: format!("mime-{offset:x}"),
@@ -276,7 +320,8 @@ fn mime_entry(data: &[u8], offset: usize, out: &mut MailExamination) {
         cc: addresses(m.cc()),
         bcc: addresses(m.bcc()),
         sent: m.date().map(|d| d.to_rfc3339()),
-        incomplete_attachments: m.attachment_count() > MAX_ATTACHMENTS,
+        truncated: clipped,
+        incomplete_attachments: clipped || m.attachment_count() > MAX_ATTACHMENTS,
         ..Default::default()
     };
     for i in 0..m.text_body_count().max(1) {
@@ -284,13 +329,50 @@ fn mime_entry(data: &[u8], offset: usize, out: &mut MailExamination) {
             if !message.body.is_empty() {
                 message.body.push('\n');
             }
-            message.body.push_str(&body);
+            let limit = body.len().min(MAX_TEXT - message.body.len());
+            message.truncated |= limit < body.len();
+            message
+                .body
+                .push_str(&body[..body.floor_char_boundary(limit)]);
             if message.body.len() >= MAX_TEXT {
                 break;
             }
         }
     }
-    for part in m.attachments().take(MAX_ATTACHMENTS) {
+    if clipped {
+        out.truncate();
+    }
+    let view = match out {
+        Output::View(view) => view,
+        Output::Index(text) => {
+            for field in [
+                &message.subject,
+                &message.sender,
+                &message.to,
+                &message.cc,
+                &message.bcc,
+                &message.body,
+            ] {
+                let room = MAX_STREAM_TEXT_BYTES - text.len();
+                if room == 0 {
+                    break;
+                }
+                let limit = field.len().min(room).min(MAX_TEXT);
+                if limit > 0 {
+                    text.push_str(&field[..field.floor_char_boundary(limit)]);
+                    if text.len() < MAX_STREAM_TEXT_BYTES {
+                        text.push('\n');
+                    }
+                }
+            }
+            return true;
+        }
+    };
+    // A clipped MIME part has no reliable length or attachment preview.
+    for part in m
+        .attachments()
+        .take(if clipped { 0 } else { MAX_ATTACHMENTS })
+    {
         let mut att = Attachment {
             name: part.attachment_name().unwrap_or_default().into(),
             mime: part
@@ -303,5 +385,6 @@ fn mime_entry(data: &[u8], offset: usize, out: &mut MailExamination) {
         att.set_preview(part.contents());
         message.attachments.push(att);
     }
-    out.push(message);
+    view.push(message);
+    true
 }

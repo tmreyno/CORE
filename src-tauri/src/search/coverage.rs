@@ -65,6 +65,7 @@ pub fn summary(index: &SearchIndex) -> Result<Value, String> {
         "total":accounted, "counts":counts, "limited":limited,
         "inventoryRecorded":mode.is_some(), "status":status,
         "sourceLimitBytes":super::indexer::MAX_CONTENT_SOURCE_BYTES,
+        "streamTextLimitBytes":super::indexer::MAX_STREAM_TEXT_BYTES,
         "textLimitBytes":super::indexer::MAX_CONTENT_SIZE
     }))
 }

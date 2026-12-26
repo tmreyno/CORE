@@ -46,12 +46,67 @@ pub(super) fn extract(bytes: &[u8], ext: &str) -> (String, &'static str) {
 }
 
 #[cfg(all(target_os = "macos", core_macos_ocr))]
+mod provider;
+
+pub(super) const MAX_PDF_BYTES: u64 = 1024 * 1024 * 1024;
+
+#[cfg(all(target_os = "macos", core_macos_ocr))]
+pub(super) fn sample_pdf(
+    source: std::sync::Arc<dyn crate::common::EvidenceByteSource>,
+    size: u64,
+) -> Result<(String, &'static str), String> {
+    if size > MAX_PDF_BYTES {
+        return Ok((String::new(), "oversized"));
+    }
+    let pdf = match vision::Pdf::open(source, size) {
+        Ok(pdf) => pdf,
+        Err(e) if e == "encrypted" || e == "failed" => {
+            return Ok((
+                String::new(),
+                if e == "encrypted" {
+                    "encrypted"
+                } else {
+                    "failed"
+                },
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    let mut text = String::new();
+    let mut status = "ocr_empty";
+    for page in 1..=pdf.count.min(3) {
+        let (part, result) = pdf.page(page)?;
+        if !part.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&part);
+        } else if result != "ocr_empty" {
+            status = result;
+        }
+    }
+    if !text.is_empty() {
+        status = "ocr";
+    }
+    Ok((text, status))
+}
+
+#[cfg(all(target_os = "macos", core_macos_ocr))]
 mod vision {
+    use super::provider::{self, Provider};
+    use crate::common::EvidenceByteSource;
     use std::ffi::c_void;
+    use std::sync::Arc;
     use std::sync::Mutex;
 
     unsafe extern "C" {
-        fn core_vision_open_pdf(data: *const u8, length: usize, pages: *mut i32) -> *mut c_void;
+        fn core_vision_open_provider(
+            info: *mut c_void,
+            length: i64,
+            pages: *mut i32,
+            read: unsafe extern "C" fn(*mut c_void, *mut c_void, i64, usize) -> usize,
+            release: unsafe extern "C" fn(*mut c_void),
+        ) -> *mut c_void;
         fn CGPDFDocumentRelease(document: *mut c_void);
         fn core_vision_page(document: *mut c_void, page: i32, out: *mut u8, capacity: usize)
             -> i32;
@@ -70,31 +125,42 @@ mod vision {
 
     pub(super) struct Pdf {
         document: std::ptr::NonNull<c_void>,
+        provider: Arc<Provider>,
         pub count: u32,
     }
 
     impl Pdf {
-        pub fn open(bytes: &[u8]) -> Result<Self, String> {
+        pub fn open(source: Arc<dyn EvidenceByteSource>, size: u64) -> Result<Self, String> {
+            let provider = Provider::new(source, size);
+            let info = Arc::into_raw(provider.clone()).cast_mut().cast();
             let mut count = 0;
-            // SAFETY: Core Graphics owns a copy of the input on success.
-            let ptr = unsafe { core_vision_open_pdf(bytes.as_ptr(), bytes.len(), &mut count) };
-            let document = std::ptr::NonNull::new(ptr).ok_or_else(|| {
-                if count == -3 {
-                    "Encrypted PDFs cannot be recognized"
-                } else {
-                    "Unable to read the PDF page list"
-                }
-                .to_string()
-            })?;
-            Ok(Self {
+            // SAFETY: the bridge takes one owned Arc and releases it on both
+            // failure and final release. Count is only written during open.
+            let ptr = unsafe {
+                core_vision_open_provider(
+                    info,
+                    size as i64,
+                    &mut count,
+                    provider::read,
+                    provider::release,
+                )
+            };
+            let Some(document) = std::ptr::NonNull::new(ptr) else {
+                provider.check()?;
+                return Err(if count == -3 { "encrypted" } else { "failed" }.into());
+            };
+            let result = Self {
                 document,
+                provider,
                 count: count as u32,
-            })
+            };
+            result.provider.check()?;
+            Ok(result)
         }
 
-        pub fn page(&self, page: u32) -> (String, &'static str) {
+        pub fn page(&self, page: u32) -> Result<(String, &'static str), String> {
             if page == 0 || page > self.count {
-                return (String::new(), "ocr_failed");
+                return Ok((String::new(), "ocr_failed"));
             }
             let _gate = GATE.lock().unwrap_or_else(|e| e.into_inner());
             let mut output = vec![0; 64 * 1024];
@@ -108,7 +174,8 @@ mod vision {
                     output.len(),
                 )
             };
-            decode(output, result)
+            self.provider.check()?;
+            Ok(decode(output, result))
         }
     }
 

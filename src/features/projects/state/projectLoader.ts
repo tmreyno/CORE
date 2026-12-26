@@ -392,6 +392,11 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
   } = params;
 
   let loadedProjectName: string | null = null;
+  const previousProject = projectManager.project?.();
+  const newlyLoadedName = () => {
+    const current = projectManager.project?.();
+    return current && current !== previousProject ? current.name : null;
+  };
 
   try {
     // Save current scanDir so we can restore it if the user cancels.
@@ -423,16 +428,9 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
         );
       }
       if (result.error && result.error !== "Open cancelled") {
-        const currentProject = projectManager.project?.();
-        if (currentProject) {
-          log.warn(
-            "Project manager has loaded state despite load warning:",
-            result.error,
-          );
-          toast.warning(
-            "Project Loaded With Warnings",
-            `Opened: ${currentProject.name}. Some post-load setup could not be completed: ${result.error}`,
-          );
+        const loadedName = newlyLoadedName();
+        if (loadedName) {
+          toast.warning("Project Loaded With Warnings", `Opened: ${loadedName}. ${result.error}`);
           return;
         }
         toast.error("Load Failed", result.error);
@@ -505,6 +503,7 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
     const cache = project.evidence_cache;
     if (cache?.valid && !cache.discovered_files.length && project.locations?.evidence_file_count === 0) {
       // An explicitly empty saved selection must not become an implicit directory import.
+      fileManager.restoreDiscoveredFiles([]);
       log.debug("Restoring project without evidence");
     } else if (cache && cache.valid && cache.discovered_files.length > 0) {
       log.debug("Using cached evidence state");
@@ -804,8 +803,7 @@ export async function handleLoadProject(params: HandleLoadProjectParams) {
 
     toast.success("Project Loaded", `Opened: ${project.name}`);
   } catch (err) {
-    const currentProjectName = projectManager.project?.()?.name ?? null;
-    const warningProjectName = loadedProjectName ?? currentProjectName;
+    const warningProjectName = loadedProjectName ?? newlyLoadedName();
 
     if (warningProjectName) {
       const detail = err instanceof Error ? err.message : String(err);

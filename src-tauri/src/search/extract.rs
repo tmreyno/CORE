@@ -459,13 +459,17 @@ fn rtf_body(bytes: &[u8]) -> Option<String> {
 // Bound the aggregate expanded XML even when the ZIP declares false lengths.
 // Read only document parts, in memory. Do not unpack arbitrary archive paths.
 fn office(bytes: &[u8], ext: &str) -> Outcome {
-    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+    office_reader(Cursor::new(bytes), ext, SOURCE_LIMIT)
+}
+
+pub(super) fn office_reader(input: impl Read + std::io::Seek, ext: &str, budget: usize) -> Outcome {
+    let Ok(mut archive) = zip::ZipArchive::new(input) else {
         return no_text("failed");
     };
     if archive.len() > 4096 {
         return no_text("partial");
     }
-    let mut remaining = SOURCE_LIMIT;
+    let mut remaining = budget;
     let mut text = String::new();
     let mut main = false;
     for i in 0..archive.len() {
@@ -496,21 +500,25 @@ fn office(bytes: &[u8], ext: &str) -> Outcome {
         if file.size() > remaining as u64 {
             return (text, "partial");
         }
-        let mut data = Vec::new();
-        if file
-            .take(remaining as u64 + 1)
-            .read_to_end(&mut data)
-            .is_err()
-        {
+        // Read selected package parts directly from the decompressor. Check
+        // actual decoded length and CRC, including a falsely short ZIP size.
+        let expected = file.size();
+        let mut part = file.take(expected + 1);
+        let Ok(parsed_all) = xml_text(std::io::BufReader::new(&mut part), &mut text) else {
+            return no_text("failed");
+        };
+        // Reaching the text cap leaves unread XML. The ZIP reader only
+        // validates the member's CRC at EOF, so drain the bounded remainder.
+        if !parsed_all && std::io::copy(&mut part, &mut std::io::sink()).is_err() {
             return no_text("failed");
         }
-        if data.len() > remaining {
+        if part.limit() != 1 {
+            return no_text("failed");
+        }
+        if !parsed_all {
             return (text, "partial");
         }
-        remaining -= data.len();
-        if xml_text(&data, &mut text).is_err() {
-            return no_text("failed");
-        }
+        remaining -= expected as usize;
         text.push('\n');
     }
     if ext == "zip" {
@@ -524,14 +532,19 @@ fn office(bytes: &[u8], ext: &str) -> Outcome {
     }
 }
 
-fn xml_text(bytes: &[u8], text: &mut String) -> Result<(), ()> {
+fn xml_text(bytes: impl std::io::BufRead, text: &mut String) -> Result<bool, ()> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_reader(bytes);
     let mut depth = 0;
     let mut root = false;
     let mut capture = false;
+    let mut buffer = Vec::new();
     loop {
-        match reader.read_event().map_err(|_| ())? {
+        if text.len() >= super::indexer::MAX_STREAM_TEXT_BYTES {
+            return Ok(false);
+        }
+        buffer.clear();
+        match reader.read_event_into(&mut buffer).map_err(|_| ())? {
             Event::Start(e) => {
                 depth += 1;
                 root = true;
@@ -546,7 +559,13 @@ fn xml_text(bytes: &[u8], text: &mut String) -> Result<(), ()> {
             }
             Event::Text(t) if capture => text.push_str(&t.unescape().map_err(|_| ())?),
             Event::CData(t) if capture => text.push_str(&t.decode().map_err(|_| ())?),
-            Event::Eof => return if root && depth == 0 { Ok(()) } else { Err(()) },
+            Event::Eof => {
+                return if root && depth == 0 {
+                    Ok(true)
+                } else {
+                    Err(())
+                }
+            }
             _ => (),
         }
     }
@@ -701,6 +720,20 @@ mod tests {
                 assert_eq!(extract(&bytes, suffix, "other"), (text.clone(), "legacy"));
             }
         }
+    }
+
+    #[test]
+    fn office_checks_member_crc_after_reaching_text_limit() {
+        let prefix = "a".repeat(super::super::indexer::MAX_STREAM_TEXT_BYTES);
+        let xml = format!("<root><t>{prefix}</t><t>{}</t></root>", "b".repeat(65536));
+        let mut bytes = zipped("word/document.xml", xml.as_bytes());
+        assert_eq!(office(&bytes, "docx"), (prefix, "partial"));
+
+        // Change only the CRC in the central directory. The XML prefix
+        // remains readable, but the member fails validation at EOF.
+        let header = bytes.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        bytes[header + 16] ^= 1;
+        assert_eq!(office(&bytes, "docx"), no_text("failed"));
     }
 
     #[test]

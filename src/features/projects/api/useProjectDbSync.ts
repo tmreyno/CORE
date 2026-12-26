@@ -310,7 +310,15 @@ function syncInsertVerification(v: DbProjectVerification): void {
 // Report sync
 // =============================================================================
 
-function syncInsertReport(report: ProjectReportRecord): void {
+/** The project and examiner session that opened the report wizard. */
+export interface ReportProjectScope {
+  projectId: string;
+  projectPath: string;
+  sessionId: string;
+  user: string;
+}
+
+function syncInsertReport(report: ProjectReportRecord, reportScope?: ReportProjectScope) {
   const dbReport: DbReportRecord = {
     id: report.id,
     title: report.title,
@@ -325,6 +333,9 @@ function syncInsertReport(report: ProjectReportRecord): void {
       ? JSON.stringify({ projectOnly: true })
       : report.config ? JSON.stringify(report.config) : undefined,
   };
+  // Wizard exports must confirm history before marking an output issued.
+  // Legacy import still uses the background write-through path.
+  if (reportScope) return asyncInvoke<void>("project_db_insert_report", { report: dbReport, reportScope });
   syncInvoke("project_db_insert_report", { report: dbReport });
 }
 

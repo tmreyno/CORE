@@ -7,9 +7,9 @@ use std::time::UNIX_EPOCH;
 // Native recognition changes which sources can produce text, even for the
 // same app revision. A copied index must not masquerade as a local OCR pass.
 pub(super) const INVENTORY_VERSION: &str = if cfg!(all(target_os = "macos", core_macos_ocr)) {
-    "core-image-index-v7-vision"
+    "core-image-index-v8-vision"
 } else {
-    "core-image-index-v7"
+    "core-image-index-v8"
 };
 
 fn header(payload: Option<&str>) -> Option<(&str, bool)> {
@@ -29,7 +29,9 @@ pub(super) fn saved_mode(payload: Option<&str>) -> Option<bool> {
     let (version, content) = header(payload)?;
     matches!(
         version,
-        "core-image-index-v7-vision"
+        "core-image-index-v8-vision"
+            | "core-image-index-v8"
+            | "core-image-index-v7-vision"
             | "core-image-index-v7"
             | "core-image-index-v6"
             | "core-image-index-v2"
@@ -238,6 +240,7 @@ mod tests {
             ("e01", "core-image-index-v4"),
             ("AD1", "core-image-index-v5"),
             ("E01", "core-image-index-v6"),
+            ("E01", "core-image-index-v7-vision"),
         ] {
             let part = dir.path().join(format!("source.{ext}"));
             std::fs::write(&part, b"original").unwrap();

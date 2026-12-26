@@ -680,6 +680,56 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_report_writers_publish_one_intact_file_without_clobbering() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("report.json");
+        let payloads = ["case-A", "case-B-with-a-longer-identifier"].map(|case| {
+            let mut report = ForensicReport::default();
+            report.case_info.case_number = case.into();
+            serde_json::to_vec_pretty(&report).unwrap()
+        });
+        let results = thread::scope(|scope| {
+            let (ready, staged) = mpsc::channel();
+            let workers = payloads.each_ref().map(|bytes| {
+                let (release, wait) = mpsc::channel();
+                let ready = ready.clone();
+                let dest = &dest;
+                let handle = scope.spawn(move || {
+                    publish(dest, |stage| {
+                        fs::write(stage, bytes)?;
+                        ready.send(stage.to_owned()).unwrap();
+                        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                        Ok(())
+                    })
+                });
+                (release, handle)
+            });
+            // Both writers passed the initial existence check and rendered
+            // separate files. Neither may publish until both are ready.
+            let first = staged.recv_timeout(Duration::from_secs(10)).unwrap();
+            let second = staged.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_ne!(first, second);
+            assert!(!dest.try_exists().unwrap());
+            for (release, _) in &workers {
+                release.send(()).unwrap();
+            }
+            workers.map(|(_, handle)| handle.join().unwrap())
+        });
+        let (winner, loser) = match &results {
+            [Ok(()), Err(ReportError::Io(err))] => (0, err),
+            [Err(ReportError::Io(err)), Ok(())] => (1, err),
+            other => panic!("Expected one exclusive publication, got {other:?}"),
+        };
+        assert_eq!(loser.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&dest).unwrap(), payloads[winner]);
+        assert!(publish(&dest, |_| panic!("existing output must be rejected")).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), payloads[winner]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn package_csv_round_trips_formula_like_and_multiline_text() {
         let r = ForensicReport {
             notes: Some(" =2+2,\r\n\"two\"".into()),

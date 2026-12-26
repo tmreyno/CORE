@@ -26,6 +26,9 @@ Paths below are relative to [src-tauri/src](../../src-tauri/src).
 | Define a project model or merge projects | `project/` |
 | Load, save or migrate .cffx JSON | `storage/project_file/` |
 | Open, switch, copy or close a case database | `storage/sessions/` and `commands/project_db/mod.rs` |
+| Queue a window operation or reserve a project | `storage/sessions/ownership.rs` and `storage/sessions/save_as.rs` |
+| Trace a verified NTFS export receipt | `commands/vfs/export_audit.rs` |
+| Read large evidence sources for search | `search/range_reader.rs`, `search/documents.rs`, `search/forensic/stream.rs` and `search/ocr/provider.rs` |
 | Work with .ffxdb schema, migrations or SQL | `storage/project_db/` |
 | Change the global database or project backups | `storage/database.rs` or `storage/project_recovery.rs` |
 | Work on a review feature | `search/`, `report/`, `processed/`, `dedup/` or `viewer/` |
@@ -61,7 +64,14 @@ handle. For `export_files`, the command passes a callback that emits
 `copy-progress` only to the invoking window. VFS and disk exports share a
 cancellation registry. Keep receiver, payload keys and event names stable.
 
-The project database map is keyed by window label. Save As holds the same lock
+The project database map is keyed by window label. Queued database work
+captures the database instance with `ProjectOwner` so a late result cannot
+write to another case opened under the same label. `OpeningWindow` tracks
+pending opens and a file lock coordinates access between processes.
+[Isolation tests](../../src-tauri/src/commands/project_db/isolation_tests.rs)
+exercise aliases, delayed operations, competing processes and crash recovery.
+
+Save As holds the same lock
 as writers while copying the source database, so the snapshot includes committed
 WAL records. A failed destination save must leave the original case open.
 See the [case model](../CASE_DATA_MODEL.md).

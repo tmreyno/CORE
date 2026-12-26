@@ -18,7 +18,7 @@ export function useReviewTabs({ services, workspace, reviewChanged }: {
   reviewChanged: () => void;
 }) {
   const { entryContentViewMode, setEntryContentViewMode } = workspace.views;
-  const { caseIdentity, restoredWorkspace, setOverview, setReportsVisible, setViewerMetadata } = workspace;
+  const { workspaceOwner, restoredWorkspace, setOverview, setReportsVisible, setViewerMetadata } = workspace;
   const { fileManager, t0 } = services;
 
   // ===========================================================================
@@ -29,7 +29,7 @@ export function useReviewTabs({ services, workspace, reviewChanged }: {
   const [cursor, setCursor] = createSignal(-1);
   const textPositions = new TextPositions(()=>reviewChanged());
   const reviewModes = new Map<string, ReturnType<typeof entryContentViewMode>>();
-  createEffect(on(caseIdentity, () => {
+  createEffect(on(workspaceOwner, () => {
     setTrail([]); setCursor(-1); reviewModes.clear(); textPositions.clear();
     const saved = restoredWorkspace();
     saved?.positions.forEach(([key,pos])=>textPositions.set(key,pos));

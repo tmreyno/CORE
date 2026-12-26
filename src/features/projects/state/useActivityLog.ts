@@ -28,11 +28,19 @@ export function createActivityLogger(
 ): ActivityLogger {
   // Batch pending log entries to reduce state updates
   let pendingEntries: ActivityLogEntry[] = [];
+  let pendingOwner: string | undefined;
+  const owner = (project: FFXProject) => JSON.stringify([
+    project.project_id, signals.projectPath(), signals.currentSessionId(), signals.currentUser()
+  ]);
 
   const flushPendingEntries = () => {
     const proj = signals.project();
     log.debug(`flushPendingEntries called, pendingEntries=${pendingEntries.length}, hasProject=${!!proj}, loading=${signals.loading()}`);
-    if (!proj || pendingEntries.length === 0) return;
+    if (pendingEntries.length === 0) return;
+    if (!proj || pendingOwner !== owner(proj)) {
+      pendingEntries = [];
+      return;
+    }
 
     if (signals.loading()) {
       log.debug("Skipping flush during project load");
@@ -77,6 +85,9 @@ export function createActivityLogger(
     dbSync.insertActivity(entry);
 
     // Add to pending batch for in-memory project state
+    const key = owner(proj);
+    if (pendingOwner !== key) pendingEntries = [];
+    pendingOwner = key;
     pendingEntries.unshift(entry);
     
     // Schedule flush

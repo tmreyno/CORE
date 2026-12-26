@@ -5,12 +5,9 @@
 use super::{
     append_message, decode,
     examination::{filetime, Attachment, MAX_ATTACHMENTS, PREVIEW_BYTES},
-    Message, Output, HTML, MAX_FOLDERS, MAX_MESSAGES, MAX_STORE,
+    Message, Output, RangeReader, HTML, MAX_FOLDERS, MAX_MESSAGES, MAX_TEXT,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    io::Read,
-};
+use std::{collections::HashSet, io::Read};
 
 const PAGE: usize = 4096;
 const NBT: u8 = 0x81;
@@ -39,65 +36,125 @@ fn crc(data: &[u8]) -> u32 {
     !hash.finalize()
 }
 
-// BREF pairs contain both a BID and an absolute file offset.
-fn walk(
-    data: &[u8],
+// A BREF contains both a BID and an absolute 64-bit offset.
+type BRef = (u64, u64);
+fn reference(row: &[u8], offset: usize) -> Option<BRef> {
+    Some((qword(row, offset)?, qword(row, offset + 8)?))
+}
+
+fn page(
+    reader: &mut RangeReader,
     kind: u8,
-    root: usize,
-    mut visit: impl FnMut(&[u8]) -> Option<()>,
+    (bid, offset): BRef,
+    expected: Option<u8>,
+) -> Option<(Vec<u8>, u8)> {
+    if offset % PAGE as u64 != 0 {
+        return None;
+    }
+    let mut data = reader.range(offset, PAGE)?;
+    if data[4072..4074] != [kind, kind]
+        || qword(&data, 4080)? != bid
+        || crc(&data[..4072]) != dword(&data, 4076)?
+    {
+        return None;
+    }
+    let count = word(&data, 4056)? as usize;
+    let width = data[4060] as usize;
+    let level = data[4061];
+    let expected_width = if level == 0 && kind == NBT { 32 } else { 24 };
+    if level > 8
+        || expected.is_some_and(|d| level != d)
+        || width != expected_width
+        || count > word(&data, 4058)? as usize
+        || count * width > 4056
+    {
+        return None;
+    }
+    data.truncate(count * width);
+    Some((data, level))
+}
+
+fn walk_nodes(
+    reader: &mut RangeReader,
+    root: BRef,
+    mut visit: impl FnMut(&[u8]) -> Option<bool>,
 ) -> Option<()> {
-    let mut pending = vec![(qword(data, root)?, qword(data, root + 8)?, None)];
+    let mut pending = vec![(root, None)];
     let mut seen = HashSet::new();
-    while let Some((bid, offset, expected)) = pending.pop() {
-        if seen.len() >= 1024 || !seen.insert(offset) || offset % PAGE as u64 != 0 {
+    while let Some((pointer, expected)) = pending.pop() {
+        if seen.len() >= 4096 || !seen.insert(pointer.1) {
             return None;
         }
-        let page = data.get(usize::try_from(offset).ok()?..)?.get(..PAGE)?;
-        if page[4072..4074] != [kind, kind]
-            || qword(page, 4080)? != bid
-            || crc(&page[..4072]) != dword(page, 4076)?
-        {
-            return None;
-        }
-        let count = word(page, 4056)? as usize;
-        let width = page[4060] as usize;
-        let level = page[4061];
-        let expected_width = if level == 0 && kind == NBT { 32 } else { 24 };
-        if level > 8
-            || expected.is_some_and(|d| level != d)
-            || width != expected_width
-            || count > word(page, 4058)? as usize
-            || count * width > 4056
-        {
-            return None;
-        }
-        for row in page[..count * width].chunks_exact(width) {
-            if level > 0 {
-                pending.push((qword(row, 8)?, qword(row, 16)?, Some(level - 1)));
-            } else {
-                visit(row)?;
+        let (data, level) = page(reader, NBT, pointer, expected)?;
+        if level > 0 {
+            for row in data.chunks_exact(24).rev() {
+                pending.push((reference(row, 8)?, Some(level - 1)));
+            }
+        } else {
+            for row in data.chunks_exact(32) {
+                if !visit(row)? {
+                    return Some(());
+                }
             }
         }
     }
     Some(())
 }
 
-struct Blocks<'a> {
-    data: &'a [u8],
-    rows: HashMap<u64, (usize, usize, usize)>,
+struct Blocks {
+    reader: RangeReader,
+    root: BRef,
     remaining: usize,
 }
-impl Blocks<'_> {
+impl Blocks {
+    // Resolve only live block IDs. A large store's block tree can contain
+    // millions of unrelated attachments. Never collect that tree in memory.
+    fn lookup(&mut self, bid: u64) -> Option<(u64, usize, usize)> {
+        let key = bid & !1;
+        let mut pointer = self.root;
+        let mut expected = None;
+        loop {
+            let (data, level) = page(&mut self.reader, BBT, pointer, expected)?;
+            let mut selected = None;
+            let mut previous = None;
+            for row in data.chunks_exact(24) {
+                let lower = qword(row, 0)? & !1;
+                if previous.is_some_and(|last| lower <= last) {
+                    return None;
+                }
+                previous = Some(lower);
+                if lower <= key {
+                    selected = Some(row);
+                }
+            }
+            let row = selected?;
+            if level == 0 {
+                if qword(row, 0)? & !1 != key {
+                    return None;
+                }
+                return Some((
+                    qword(row, 8)?,
+                    word(row, 16)? as usize,
+                    word(row, 18)? as usize,
+                ));
+            }
+            pointer = reference(row, 8)?;
+            expected = Some(level - 1);
+        }
+    }
     fn read(&mut self, bid: u64) -> Option<Vec<u8>> {
-        let &(offset, stored, expanded) = self.rows.get(&(bid & !1))?;
-        self.remaining = self.remaining.checked_sub(expanded)?;
+        let (offset, stored, expanded) = self.lookup(bid)?;
+        if expanded > self.remaining {
+            self.reader.state.limited.set(true);
+            return None;
+        }
+        self.remaining -= expanded;
         if offset % 512 != 0 || stored == 0 || stored > expanded {
             return None;
         }
         let block = self
-            .data
-            .get(offset..)?
-            .get(..(stored + 24).div_ceil(512) * 512)?;
+            .reader
+            .range(offset, (stored + 24).div_ceil(512) * 512)?;
         let trailer = &block[block.len() - 24..];
         let bytes = &block[..stored];
         if word(trailer, 0)? as usize != stored
@@ -116,6 +173,65 @@ impl Blocks<'_> {
             .read_to_end(&mut output)
             .ok()?;
         (output.len() == expanded).then_some(output)
+    }
+
+    // A large external property (often HTML) can span a data tree. Stream
+    // XBLOCK/XXBLOCK children in order, validating every block we use. The
+    // declared total never determines allocation size.
+    fn property(&mut self, bid: u64) -> Option<(Vec<u8>, bool)> {
+        let data = self.read(bid)?;
+        if bid & 2 == 0 {
+            return Some((data, false));
+        }
+        let level = *data.get(1)?;
+        let mut bytes = Vec::new();
+        let mut remaining = 512;
+        let clipped = self.append_tree(&data, level, &mut bytes, &mut remaining)?;
+        Some((bytes, clipped))
+    }
+
+    fn append_tree(
+        &mut self,
+        data: &[u8],
+        level: u8,
+        bytes: &mut Vec<u8>,
+        remaining: &mut usize,
+    ) -> Option<bool> {
+        if !matches!(level, 1 | 2) || data.get(..2)? != [1, level] {
+            return None;
+        }
+        let count = word(data, 2)? as usize;
+        let expected = dword(data, 4)? as usize;
+        let start = bytes.len();
+        if count == 0 || expected == 0 || data.len() != 8 + count * 8 {
+            return None;
+        }
+        for child in data[8..].chunks_exact(8) {
+            let bid = qword(child, 0)?;
+            if (bid & 2 != 0) != (level == 2) {
+                return None;
+            }
+            if bytes.len() == MAX_TEXT || *remaining == 0 {
+                return (bytes.len() - start < expected).then_some(true);
+            }
+            *remaining -= 1;
+            let part = self.read(bid)?;
+            if level == 2 {
+                if self.append_tree(&part, 1, bytes, remaining)? {
+                    return (bytes.len() - start < expected).then_some(true);
+                }
+            } else {
+                if part.len() > expected.checked_sub(bytes.len() - start)? {
+                    return None;
+                }
+                let n = part.len().min(MAX_TEXT - bytes.len());
+                bytes.extend_from_slice(&part[..n]);
+                if n < part.len() {
+                    return Some(true);
+                }
+            }
+        }
+        (bytes.len() - start == expected).then_some(false)
     }
 }
 
@@ -139,6 +255,10 @@ fn heap(bytes: &[u8], hid: u32) -> Option<&[u8]> {
 }
 
 fn subnode(bytes: &[u8], key: u32) -> Option<u64> {
+    subnode_id(bytes, key).filter(|bid| bid & 2 == 0)
+}
+
+fn subnode_id(bytes: &[u8], key: u32) -> Option<u64> {
     if bytes.get(..2)? != [2, 0] {
         return None;
     }
@@ -149,8 +269,7 @@ fn subnode(bytes: &[u8], key: u32) -> Option<u64> {
         .0
         .iter()
         .find(|&row| dword(row, 0) == Some(key))?;
-    let bid = qword(row, 8)?;
-    (bid & 2 == 0).then_some(bid)
+    qword(row, 8)
 }
 
 struct Node {
@@ -208,7 +327,7 @@ impl<'a> Properties<'a> {
     }
 }
 
-fn attachment(blocks: &mut Blocks<'_>, row: &[u8]) -> Option<Attachment> {
+fn attachment(blocks: &mut Blocks, row: &[u8]) -> Option<Attachment> {
     let bid = qword(row, 8)?;
     if bid & 2 != 0 {
         return None;
@@ -239,7 +358,7 @@ fn attachment(blocks: &mut Blocks<'_>, row: &[u8]) -> Option<Attachment> {
             .and_then(|n| blocks.read(n))
         {
             if let Some(id) = subnode(&directory, key) {
-                if let Some(&(_, _, size)) = blocks.rows.get(&(id & !1)) {
+                if let Some((_, _, size)) = blocks.lookup(id) {
                     if size <= PREVIEW_BYTES {
                         if let Some(bytes) = blocks.read(id) {
                             att.size = Some(bytes.len() as u64);
@@ -321,13 +440,14 @@ fn recipients(data: &[u8], record: &mut Message) -> Option<()> {
     Some(())
 }
 
-fn message(blocks: &mut Blocks<'_>, node: &Node, out: &mut Output<'_>) -> Option<()> {
+fn message(blocks: &mut Blocks, node: &Node, out: &mut Output<'_>) -> Option<()> {
     if node.bid & 2 != 0 {
         return None;
     }
     let data = blocks.read(node.bid)?;
     let props = Properties::read(&data)?;
     let mut subs = None;
+    let mut incomplete = false;
     let field = |id| {
         let (kind, key) = props.entry(id)?;
         if kind == 0x102 && id != HTML {
@@ -342,13 +462,22 @@ fn message(blocks: &mut Blocks<'_>, node: &Node, out: &mut Output<'_>) -> Option
         if subs.is_none() {
             subs = blocks.read(node.sub);
         }
-        let body = subnode(subs.as_deref()?, key)?;
-        decode(kind, &blocks.read(body)?)
+        let Some((bytes, clipped)) = subs
+            .as_deref()
+            .and_then(|s| subnode_id(s, key))
+            .and_then(|bid| blocks.property(bid))
+        else {
+            incomplete = true;
+            return None;
+        };
+        incomplete |= clipped;
+        decode(kind, &bytes)
     };
     match out {
         Output::Index(text) => append_message(text, field),
         Output::View(view) => {
             let mut record = Message::mapi(node.id, Some(node.parent), field);
+            record.truncated = incomplete;
             record.sent = props.time(0x0039);
             record.received = props.time(0x0e06);
             if subs.is_none() && node.sub & 2 != 0 {
@@ -395,14 +524,18 @@ fn message(blocks: &mut Blocks<'_>, node: &Node, out: &mut Output<'_>) -> Option
     Some(())
 }
 
-pub(super) fn extract(data: &[u8], out: &mut Output<'_>) -> Option<()> {
+pub(super) fn extract(mut reader: RangeReader, data: &[u8], out: &mut Output<'_>) -> Option<()> {
     if *data.get(512)? != 0x80 || crc(data.get(8..524)?) != dword(data, 524)? {
         return None;
     }
-    let data = data.get(..usize::try_from(qword(data, 184)?).ok()?)?;
+    let logical_len = qword(data, 184)?;
+    if logical_len > reader.len || logical_len < 528 {
+        return None;
+    }
+    reader.len = logical_len;
     let mut nodes = Vec::new();
     let mut folders = Vec::new();
-    walk(data, NBT, 216, |row| {
+    walk_nodes(&mut reader, reference(data, 216)?, |row| {
         let node = Node {
             id: dword(row, 0)?,
             bid: qword(row, 8)?,
@@ -412,7 +545,10 @@ pub(super) fn extract(data: &[u8], out: &mut Output<'_>) -> Option<()> {
         match node.id & 31 {
             // NID_TYPE_NORMAL_MESSAGE excludes hidden folder-associated items.
             4 if nodes.len() < MAX_MESSAGES => nodes.push(node),
-            4 => out.truncate(),
+            4 => {
+                out.truncate();
+                return Some(false);
+            }
             2 if matches!(out, Output::View(_)) => {
                 if folders.len() < MAX_FOLDERS {
                     folders.push(node);
@@ -422,25 +558,16 @@ pub(super) fn extract(data: &[u8], out: &mut Output<'_>) -> Option<()> {
             }
             _ => (),
         }
-        Some(())
+        Some(true)
     })?;
     if nodes.is_empty() && folders.is_empty() {
         return Some(());
     }
     let mut blocks = Blocks {
-        data,
-        rows: HashMap::new(),
-        remaining: MAX_STORE as usize,
+        reader,
+        root: reference(data, 232)?,
+        remaining: 64 * 1024 * 1024,
     };
-    walk(data, BBT, 232, |row| {
-        let bid = qword(row, 0)? & !1;
-        let entry = (
-            usize::try_from(qword(row, 8)?).ok()?,
-            word(row, 16)? as usize,
-            word(row, 18)? as usize,
-        );
-        blocks.rows.insert(bid, entry).is_none().then_some(())
-    })?;
     if let Output::View(view) = out {
         for folder in folders {
             let name = blocks

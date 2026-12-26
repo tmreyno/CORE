@@ -4,17 +4,15 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-use super::with_project_db;
+use super::ProjectOwner;
 use crate::project_db::{DbEvidenceFile, DbNormalizedArtifact};
 
 pub(super) fn save(
-    window_label: &str,
+    owner: &ProjectOwner,
     evidence_file: Option<&DbEvidenceFile>,
     records: &[DbNormalizedArtifact],
 ) -> Result<(), String> {
-    with_project_db(window_label, |db| {
-        persist_records(db, evidence_file, records)
-    })
+    owner.with(|db| persist_records(db, evidence_file, records))
 }
 
 pub(super) fn persist_records(

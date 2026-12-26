@@ -1,3 +1,4 @@
+import type { ReportProjectScope } from "@/features/projects/api/useProjectDbSync";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
 export function batchHash<T>({ algorithm, files }: { algorithm: string; files: unknown[] }) {
@@ -92,8 +93,14 @@ export function projectDbGetAllCollectedItems<T>() {
   return invoke<T>("project_db_get_all_collected_items");
 }
 
-export function projectDbGetCocItems<T>({ caseNumber }: { caseNumber: string | null | undefined }) {
-  return invoke<T>("project_db_get_coc_items", { caseNumber });
+export function projectDbGetCocItems<T>(args: {
+  caseNumber: string | null | undefined;
+  reportScope?: ReportProjectScope;
+}) {
+  const { caseNumber, reportScope } = args;
+  return "reportScope" in args
+    ? invoke<T>("project_db_get_coc_items", { caseNumber, reportScope })
+    : invoke<T>("project_db_get_coc_items", { caseNumber });
 }
 
 export function projectDbGetCollectedItems<T>({ collectionId }: { collectionId: string }) {

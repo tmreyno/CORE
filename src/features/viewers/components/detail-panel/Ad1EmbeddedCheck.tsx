@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import * as native from "@/features/viewers/api/native";
 
 interface EmbeddedCheck {
@@ -38,7 +38,8 @@ export function Ad1EmbeddedCheck(props: { path: string; busy: boolean }) {
         {checking() ? "Checking embedded files…" : result() ? "Recheck embedded files" : "Verify embedded files"}
       </button>
       <p class="text-xs text-txt-secondary">
-        Compare each file with its stored MD5 and SHA-1 values. The acquisition log covers a separate check.
+        Check whole files with stored MD5 or SHA-1 values, including blocks
+        skipped during indexing. Acquisition verification is separate.
       </p>
       <div role="status" class="break-words">
         <Show when={error()}>
@@ -49,7 +50,16 @@ export function Ad1EmbeddedCheck(props: { path: string; busy: boolean }) {
             <>
               <Show when={check().unreadable}>
                 <p class="text-warning">Verification incomplete. Unreadable files — {check().unreadable}</p>
-                <p class="text-xs text-warning">{check().readErrors.join(" · ")}</p>
+                <details class="mt-1 text-xs" open={check().unreadable <= 5}>
+                  <summary class="cursor-pointer text-accent">
+                    Read errors · {check().readErrors.length} of {check().unreadable} files
+                  </summary>
+                  <ul class="mt-1 max-h-44 overflow-y-auto space-y-1 select-text">
+                    <For each={check().readErrors}>{reason =>
+                      <li class="border-t border-border py-1 break-all">{reason}</li>
+                    }</For>
+                  </ul>
+                </details>
               </Show>
               <p classList={{ "text-warning": !!check().unreadable || !!check().mismatched || !!check().noDigest || !check().matched }}>
                 {check().matched} matched · {check().mismatched} mismatched · {check().noDigest} without a stored digest

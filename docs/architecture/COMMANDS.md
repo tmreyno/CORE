@@ -7,9 +7,10 @@ node --test tests/contracts/check-commands.test.mjs
 node scripts/validation/check-commands.mjs
 ```
 
-The [inventory](../../tests/contracts/commands.json) records the interface at commit
-`43f07e21`, the application revision integrated after the original
-[module migration](../validation/BASELINE.md). Search for the command string to see its
+The [inventory](../../tests/contracts/commands.json) records the development
+snapshot based on `43f07e21`. The [regression record](../validation/DEVELOPMENT.md)
+describes how the original and reorganized layouts were compared.
+Search for the command string to see its
 registered handlers, Rust declarations and unique top-level keys passed at literal
 TypeScript call sites. The file intentionally omits module paths so a move does
 not require changing the baseline.
@@ -26,6 +27,16 @@ For example, `search_query` belongs to `run_full`. Its Rust function takes a
 window plus search options. The frontend passes `{ options }` because Tauri
 supplies the window. Search for `search_query` under `src/` and `src-tauri/src/`
 to locate the current caller, registration and implementation.
+
+## Requests that depend on the active project
+
+- Tauri supplies the invoking window to native handlers for menu state,
+  audit log reads and merging. The frontend does not send a window label.
+- Indexing commands accept `progressId`. New jobs can target the same
+  source as a cancelled job, so match progress events to their job.
+- The report wizard passes `reportScope` through the reporting and custody
+  APIs. Preserve the calls that omit this key when the caller has no scope.
+  Test both argument shapes when changing a shared wrapper.
 
 ## Existing exceptions
 

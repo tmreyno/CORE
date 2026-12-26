@@ -12,7 +12,8 @@
  */
 
 import { onMount, onCleanup } from "solid-js";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { logger } from "@/utils/logger";
 import { isAcquireEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
@@ -126,6 +127,7 @@ export interface UseMenuActionsDeps {
  */
 export function useMenuActions(deps: UseMenuActionsDeps): void {
   let unlisten: UnlistenFn | undefined;
+  let disposed = false;
 
   onMount(async () => {
     if (!isTauri) {
@@ -133,7 +135,8 @@ export function useMenuActions(deps: UseMenuActionsDeps): void {
       return;
     }
 
-    unlisten = await listen<string>("menu-action", (event) => {
+    const remove = await getCurrentWebviewWindow().listen<string>("menu-action", (event) => {
+      if (disposed) return;
       const action = event.payload;
       log.debug(`Menu action received: ${action}`);
 
@@ -307,10 +310,17 @@ export function useMenuActions(deps: UseMenuActionsDeps): void {
       }
     });
 
+    // A window can close while Tauri is still registering its listener.
+    if (disposed) {
+      remove();
+      return;
+    }
+    unlisten = remove;
     log.info("Menu action listener registered");
   });
 
   onCleanup(() => {
+    disposed = true;
     unlisten?.();
   });
 }
