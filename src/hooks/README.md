@@ -1,5 +1,7 @@
 # CORE-FFX Hooks
 
+See the [current source map](../../docs/architecture/FRONTEND.md) for feature locations and ownership.
+
 Custom SolidJS hooks that manage state and bridge to Tauri commands.
 
 ## Hooks

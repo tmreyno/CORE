@@ -379,9 +379,9 @@ FTS5 uses SQLite's built-in tokenizer. Queries use `MATCH` syntax and return ran
 |------|---------|
 | `src-tauri/src/project/mod.rs` | `FFXProject` struct (.cffx format) |
 | `src-tauri/src/project/types.rs` | `ProjectUser`, `ProjectSession`, `ActivityLogEntry`, `ProjectLocations` |
-| `src-tauri/src/project_db/schema_tables.rs` | Complete v10 CREATE TABLE statements |
-| `src-tauri/src/project_db/schema_migrations.rs` | Incremental migration logic (v1 → v10) |
-| `src-tauri/src/project_db/types.rs` | All DB record types (`DbCocItem`, `DbBookmark`, etc.) |
+| `src-tauri/src/storage/project_db/schema_tables.rs` | Complete v10 CREATE TABLE statements |
+| `src-tauri/src/storage/project_db/schema_migrations.rs` | Incremental migration logic (v1 → v10) |
+| `src-tauri/src/storage/project_db/types.rs` | All DB record types (`DbCocItem`, `DbBookmark`, etc.) |
 | `src-tauri/src/commands/project_db/` | 119 Tauri commands (modular directory) |
 
 ### Frontend (TypeScript)
@@ -390,9 +390,9 @@ FTS5 uses SQLite's built-in tokenizer. Queries use `MATCH` syntax and return ran
 |------|---------|
 | `src/types/project.ts` | `FFXProject` TypeScript interface |
 | `src/types/projectDb.ts` | All DB record TypeScript interfaces |
-| `src/hooks/project/useProjectDbSync.ts` | Write-through sync to .ffxdb |
-| `src/hooks/project/useProjectDbRead.ts` | Seed .ffxdb from .cffx on load |
-| `src/hooks/project/useProject.ts` | Project CRUD operations |
+| `src/features/projects/api/useProjectDbSync.ts` | Write-through sync to .ffxdb |
+| `src/features/projects/api/useProjectDbRead.ts` | Seed .ffxdb from .cffx on load |
+| `src/features/projects/state/index.ts` | Project CRUD operations |
 
 ---
 

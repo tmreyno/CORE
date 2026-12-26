@@ -79,7 +79,7 @@ Standalone Acquire build ownership has moved to the CORE-ACQ repo. Do not build 
 
 These files exist ONLY for the Acquire edition:
 
-**Components (`src/components/acquire/`):**
+**Components (`src/features/acquisition/components/`):**
 - `AcquireCollectionSummary.tsx`
 - `AcquireCollectionView.tsx`
 - `AcquireDashboard.tsx`
@@ -93,7 +93,7 @@ These files exist ONLY for the Acquire edition:
 - `SystemInfoPanel.tsx`
 - `acquire.css`
 
-**Hooks (`src/hooks/acquire/`):**
+**Hooks (`src/features/acquisition/hooks/`):**
 - `types.ts`
 - `useAcquisitionRunner.ts`
 - `useAcquisitionSession.ts`
@@ -137,7 +137,7 @@ These API files invoke commands available in `run_acquire()`:
 | `lzmaApi.ts` | Calls `compress_to_lzma*`, `decompress_lzma*` — utility, may not be registered in acquire |
 | `index.ts` | Barrel export only |
 
-### Shared Export Hooks (`src/hooks/export/`)
+### Shared Export Hooks (`src/features/export/hooks/`)
 
 These hooks are used by BOTH editions (they manage acquisition workflows):
 
@@ -213,8 +213,8 @@ The CORE repo now validates only the full CORE-FFX build. Standalone Acquire bui
 - [x] Cargo feature flags cleanly separate acquire vs review commands
 - [x] `run_acquire()` has explicit, minimal command set
 - [x] Edition detection works at build time (Vite) and runtime
-- [x] Acquire components are in dedicated `src/components/acquire/` directory
-- [x] Acquire hooks are in dedicated `src/hooks/acquire/` directory
+- [x] Acquire components are in dedicated `src/features/acquisition/components/` directory
+- [x] Acquire hooks are in dedicated `src/features/acquisition/hooks/` directory
 - [x] Standalone Acquire build and release ownership moved to CORE-ACQ
 - [x] Import boundary lint prevents new cross-boundary imports (`scripts/lint-acquire-boundary.sh`)
 - [ ] Cross-boundary UI imports resolved (Toast, CollapsibleGroup, etc.)

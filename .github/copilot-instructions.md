@@ -19,19 +19,19 @@ Frontend observability wrappers live in `src/utils/logger.ts`, `src/utils/teleme
 ## Architecture Overview
 
 ```text
-src/                    # Frontend: SolidJS + TypeScript (Vite)
-src-tauri/src/          # Backend: Rust + Tauri v2
-  ├── lib.rs            # Tauri command registration + macOS keep-alive (.build().run())
-  ├── menu.rs           # Native menu bar + multi-window (File, Edit, View, Tools, Window, Help)
+src/app/                # Solid window setup, layout, menus and lifecycle
+src/features/           # Workflow UI, state, API and tests
+src/shared/             # Common UI and hooks
+src/infrastructure/     # Platform and Tauri bridge
+src-tauri/src/          # Rust and Tauri v2
+  ├── lib.rs            # Public exports and edition selection
+  ├── app/              # Native bootstrap, menus and per-edition handlers
   ├── commands/         # Tauri commands organized by feature
-  ├── containers/       # Unified container abstraction layer (re-exports from ffx-containers)
-  ├── viewer/           # File viewers (hex, document, universal)
-  │   └── document/     # Content viewers (PDF, email, plist, binary, etc.)
-  ├── ad1/, ewf/, ufed/ # Re-export shims → crates/ffx-ad1, ffx-ewf, ffx-ufed
-  ├── archive/, raw/    # Re-export shims → crates/ffx-archive, ffx-raw
-  ├── common/           # Re-export shim → crates/ffx-common
-  ├── l01_writer/       # Pure-Rust L01 logical evidence writer
-  └── aff4/             # Re-export shim → crates/ffx-aff4
+  ├── services/         # Hashing, acquisition and verified copy
+  ├── storage/          # Case files, databases, sessions and recovery
+  ├── adapters/         # Container and format integrations
+  ├── infrastructure/   # Paths, common helpers and logging
+  └── viewer/           # File viewers including gated document support
 crates/                 # Extracted workspace crates (standalone, testable)
   ├── ffx-ad1/          # AD1 forensic container parser
   ├── ffx-aff4/         # AFF4 forensic container (pure Rust)
@@ -96,24 +96,12 @@ npm run tauri build
 
 Standalone CORE-Acquisition builds now belong in the CORE-ACQ repo. Do not build or release the Acquire app from CORE.
 
-### Architecture: `lib.rs` Dispatch
+### Desktop dispatch
 
-```rust
-pub fn run() {
-    #[cfg(feature = "flavor-review")]
-    run_full();           // All commands (viewers, search, reports, etc.)
-
-    #[cfg(not(feature = "flavor-review"))]
-    run_acquire();        // Shared + acquire commands only
-}
-
-// Always compiled — can be called directly by any edition
-pub fn run_acquire() { ... }
-
-// Only compiled with flavor-review feature
-#[cfg(feature = "flavor-review")]
-fn run_full() { ... }
-```
+`src-tauri/src/lib.rs` creates the application context. With `flavor-review`
+it calls `app::run_full(context)`. Otherwise it calls `run_acquire(context)`.
+See [the backend map](../docs/architecture/BACKEND.md) and
+[command contracts](../docs/architecture/COMMANDS.md) before changing either list.
 
 `run_acquire()` is always compiled (unconditionally `pub`) so it's available regardless of which features are enabled. `run_full()` is only compiled when `flavor-review` is active because it references cfg-gated modules (search, dedup, viewer::document, report, processed, etc.).
 
@@ -181,7 +169,7 @@ Offsets from base: `2xs = base-4`, `compact = base-3`, `xs = base-2`, `sm = base
 
 At default (14), the minimum readable text size (`text-xs`) is 12px. Micro tokens (`text-2xs`, `text-compact`) go below 12px at default but are only used for decorative elements (hex bytes, badge counts, section headers).
 
-**Key files:** `src/hooks/usePreferenceEffects.ts` (sets CSS vars), `src/App.css` (defaults + `!important` overrides), `src/components/settings/AppearanceTab.tsx` (slider UI), `src/components/preferences.ts` (`fontSize` field, default 14).
+**Key files:** `src/features/settings/hooks/usePreferenceEffects.ts` (sets CSS vars), `src/App.css` (defaults + `!important` overrides), `src/features/settings/components/settings/AppearanceTab.tsx` (slider UI), `src/features/settings/components/preferences.ts` (`fontSize` field, default 14).
 
 **Do NOT:**
 - Remove the `!important` overrides in App.css — they are the mechanism that makes the font size preference actually work
@@ -413,7 +401,7 @@ Use CSS component classes from `index.css` for consistency. **Prefer these over 
 
 ## Icon System
 
-All icons use **Heroicons Outline** (`HiOutline*`) from `solid-icons/hi`, centralized through `src/components/icons/index.tsx`. No `HiSolid*` or `HiMini*` variants are used anywhere.
+All icons use **Heroicons Outline** (`HiOutline*`) from `solid-icons/hi`, centralized through `src/shared/components/icons/index.tsx`. No `HiSolid*` or `HiMini*` variants are used anywhere.
 
 ### Import Rule
 
@@ -487,11 +475,11 @@ Getting Started, Evidence Containers, File Viewers, Hash Verification, Search & 
 
 | File | Purpose |
 |------|----------||
-| `src/components/HelpPanel.tsx` | Main help panel component (15 sections, sidebar nav, search) |
-| `src/hooks/useCenterPaneTabs.ts` | `openHelpTab()` method |
-| `src/hooks/useMenuActions.ts` | `onUserGuide` handler |
-| `src/hooks/useCommandPalette.tsx` | "User Guide" command palette action |
-| `src-tauri/src/menu.rs` | "User Guide" menu item in Help submenu |
+| `src/features/onboarding/components/HelpPanel.tsx` | Main help panel component (15 sections, sidebar nav, search) |
+| `src/features/workspace/hooks/useCenterPaneTabs.ts` | `openHelpTab()` method |
+| `src/app/hooks/useMenuActions.ts` | `onUserGuide` handler |
+| `src/features/workspace/hooks/useCommandPalette.tsx` | "User Guide" command palette action |
+| `src-tauri/src/app/menu.rs` | "User Guide" menu item in Help submenu |
 
 ### Do NOT
 
@@ -593,15 +581,15 @@ A `createEffect` in App.tsx watches `workspaceMode.enabledModules()`. When the a
 
 | File | Purpose |
 |------|---------|
-| `src/components/preferences.ts` | `FeatureModule` type, `FEATURE_MODULES`, `WorkspaceModePreset`, `WORKSPACE_PRESETS`, `getWorkspacePreset()` |
-| `src/hooks/useWorkspaceMode.ts` | Hook: `activeMode`, `enabledModules`, `isModuleEnabled`, `setMode`, `toggleModule`, `getFirstEnabledTab`, `TAB_MODULE_MAP`, `ACTION_MODULE_MAP` |
-| `src/components/settings/WorkspaceModeTab.tsx` | Settings tab — preset grid + per-module toggle list |
-| `src/components/toolbar/WorkspaceModeSelector.tsx` | Toolbar dropdown for quick mode switching |
-| `src/components/layout/sidebar/Sidebar.tsx` | Wraps navigation buttons in `<Show when={mod(...)}>` |
-| `src/components/layout/sidebar/types.ts` | `SidebarProps.isModuleEnabled` optional prop |
-| `src/components/Toolbar.tsx` | Wraps hash section in `<Show when={mod("forensicExplorer")}>` |
-| `src/components/QuickActionsBar.tsx` | Filters actions via `ACTION_MODULE_MAP` + `isModuleEnabled` |
-| `src/App.tsx` | Wires `useWorkspaceMode` to Sidebar, Toolbar, QuickActionsBar; auto-tab-switch effect |
+| `src/features/settings/components/preferences.ts` | `FeatureModule` type, `FEATURE_MODULES`, `WorkspaceModePreset`, `WORKSPACE_PRESETS`, `getWorkspacePreset()` |
+| `src/features/workspace/hooks/useWorkspaceMode.ts` | Hook: `activeMode`, `enabledModules`, `isModuleEnabled`, `setMode`, `toggleModule`, `getFirstEnabledTab`, `TAB_MODULE_MAP`, `ACTION_MODULE_MAP` |
+| `src/features/settings/components/settings/WorkspaceModeTab.tsx` | Settings tab — preset grid + per-module toggle list |
+| `src/features/workspace/components/toolbar/WorkspaceModeSelector.tsx` | Toolbar dropdown for quick mode switching |
+| `src/features/workspace/components/layout/sidebar/Sidebar.tsx` | Wraps navigation buttons in `<Show when={mod(...)}>` |
+| `src/features/workspace/components/layout/sidebar/types.ts` | `SidebarProps.isModuleEnabled` optional prop |
+| `src/features/workspace/components/Toolbar.tsx` | Wraps hash section in `<Show when={mod("forensicExplorer")}>` |
+| `src/features/workspace/components/QuickActionsBar.tsx` | Filters actions via `ACTION_MODULE_MAP` + `isModuleEnabled` |
+| `src/app/AppShell.tsx` | Wires `useWorkspaceMode` to Sidebar, Toolbar, QuickActionsBar; auto-tab-switch effect |
 
 ### Do NOT
 
@@ -641,16 +629,16 @@ EvidenceCollectionListPanel.tsx      # Browse/list all collections (center-pane 
 
 | File | Purpose |
 |------|---------|
-| `src/components/EvidenceCollectionPanel.tsx` | Tab-based form (schema-driven, no WizardContext) |
-| `src/components/EvidenceCollectionListPanel.tsx` | Browse/list all evidence collections; user-facing package import/export entry point |
-| `src/components/report/wizard/cocExport.ts` | Save-dialog helper for PDF/XLSX/CSV/HTML export plus canonical JSON package import/export |
-| `src/components/LinkedDataTree.tsx` | Reusable tree: `LinkedDataNode` type + `LinkedDataTree` component |
-| `src/components/LinkedDataPanel.tsx` | Right-panel wrapper with Linked Data & Summary tabs |
+| `src/features/collections/components/EvidenceCollectionPanel.tsx` | Tab-based form (schema-driven, no WizardContext) |
+| `src/features/collections/components/EvidenceCollectionListPanel.tsx` | Browse/list all evidence collections; user-facing package import/export entry point |
+| `src/features/chain-of-custody/cocExport.ts` | Save-dialog helper for PDF/XLSX/CSV/HTML export plus canonical JSON package import/export |
+| `src/features/collections/components/LinkedDataTree.tsx` | Reusable tree: `LinkedDataNode` type + `LinkedDataTree` component |
+| `src/features/collections/components/LinkedDataPanel.tsx` | Right-panel wrapper with Linked Data & Summary tabs |
 | `src/templates/forms/evidence_collection.json` | JSON schema template (v1.3.0 — 3 sections, reordered forensic workflow, `evidence_container` field, conditional `show_when` device fields, policy-backed `packaging_type` select) |
-| `src/components/report/wizard/cocDbSync.ts` | DB persistence (shared with COC). **Awaitable** — uses direct `invoke()`, NOT fire-and-forget `dbSync` |
-| `src/components/report/types.ts` | `EvidenceCollectionData`, `CollectedItem` types |
-| `src/components/evidence-collection/evidenceAutoFill.ts` | Maps container metadata (E01/AD1/UFED/L01) to ~30 form fields; includes L01 source metadata enrichment, stored intake hashes, examiner names, acquisition duration, AD1 filesystem/OS info |
-| `src/components/evidence-collection/formDataConversion.ts` | Bidirectional `EvidenceCollectionData` ↔ `FormData` conversion (all ~30 fields + photo_refs, including additive `packaging_type` / `packaging_detail`) |
+| `src/features/chain-of-custody/index.ts` | DB persistence (shared with COC). **Awaitable** — uses direct `invoke()`, NOT fire-and-forget `dbSync` |
+| `src/features/reporting/components/report/types.ts` | `EvidenceCollectionData`, `CollectedItem` types |
+| `src/features/collections/components/evidence-collection/evidenceAutoFill.ts` | Maps container metadata (E01/AD1/UFED/L01) to ~30 form fields; includes L01 source metadata enrichment, stored intake hashes, examiner names, acquisition duration, AD1 filesystem/OS info |
+| `src/features/collections/components/evidence-collection/formDataConversion.ts` | Bidirectional `EvidenceCollectionData` ↔ `FormData` conversion (all ~30 fields + photo_refs, including additive `packaging_type` / `packaging_detail`) |
 | `src-tauri/src/report/commands.rs` | Backend evidence collection report/export commands for PDF/XLSX/CSV/HTML and legacy form-driven JSON export |
 | `src-tauri/src/commands/project_db/collections.rs` | Canonical `.ffxdb`-driven package import/export via `project_db_export_evidence_collection_package` and `project_db_import_evidence_collection_package` |
 
@@ -678,7 +666,7 @@ EvidenceCollectionListPanel.tsx      # Browse/list all collections (center-pane 
 - Desktop evidence-collection forms use the shared `packaging_types` option registry and must preserve both the normalized packaging fields and the legacy `packaging` string when editing or saving collections.
 - `EvidenceCollectionSummaryPanel.tsx` must prefer normalized packaging label/detail display and export output when `packagingType` / `packagingDetail` are present, while still falling back to legacy `packaging` for older rows.
 - Do NOT reimplement package import as a frontend loop over form-only persistence when `project_db_import_evidence_collection_package` already exists — the backend command owns transactional remapping and FK-safe link preservation.
-- Do NOT widen package import/export types without also updating `src-tauri/src/project_db/types.rs`, `schema_tables.rs`, `schema_migrations.rs`, the SQL mappers in `collections.rs` / `forensic.rs`, and the package round-trip tests together — otherwise desktop `.ffxdb` saves will silently drop the new fields.
+- Do NOT widen package import/export types without also updating `src-tauri/src/storage/project_db/types.rs`, `schema_tables.rs`, `schema_migrations.rs`, the SQL mappers in `collections.rs` / `forensic.rs`, and the package round-trip tests together — otherwise desktop `.ffxdb` saves will silently drop the new fields.
 
 ### Linked Data Tree — Right Panel
 
@@ -1144,13 +1132,13 @@ const ctx = examinerProfileToContext(profile);      // Convert to autoFillContex
 
 The examiner profile is stored in the `.ffxdb` `ui_state` table (key: `"examiner_profile"`, value: JSON) — no schema migration required. It auto-fills examiner fields in all schema-driven forms via the `autoFillContext` mechanism in `useFormTemplate`.
 
-**Key file:** `src/hooks/project/useExaminerProfile.ts`
+**Key file:** `src/features/projects/state/useExaminerProfile.ts`
 
 ### User Profiles (App-Level Preferences)
 
 User profiles are stored in **localStorage** (not per-project `.ffxdb`) because they represent the examiner/user identity, not project-specific data. They live alongside other `AppPreferences` in the `ffx-preferences` key.
 
-**Key types (`src/components/preferences.ts`):**
+**Key types (`src/features/settings/components/preferences.ts`):**
 
 ```tsx
 interface UserProfile {
@@ -1184,8 +1172,8 @@ interface UserProfile {
 
 | Component | Location | Purpose |
 |-----------|----------|---------|
-| `UserProfilesSettings` | `src/components/settings/UserProfilesTab.tsx` | Full CRUD tab in SettingsPanel (10th tab, "Users & Profiles") |
-| `UserConfirmModal` | `src/components/project/UserConfirmModal.tsx` | Profile confirmation on project open/create |
+| `UserProfilesSettings` | `src/features/settings/components/settings/UserProfilesTab.tsx` | Full CRUD tab in SettingsPanel (10th tab, "Users & Profiles") |
+| `UserConfirmModal` | `src/features/projects/components/project/UserConfirmModal.tsx` | Profile confirmation on project open/create |
 
 **Entry points:**
 - **Settings**: SettingsPanel → "Users & Profiles" tab (between Reports and Keyboard Shortcuts)
@@ -1239,7 +1227,7 @@ globalLoading.setLoading(false);
 
 The `LoadingOverlay` component shows a small toast-style indicator in a fixed position (bottom-right by default) with a spinner + message for loading state, or an error message that auto-dismisses after 5 seconds. In App.tsx, `globalLoading` wraps: `handleLoadProject`, `handleSaveProject`, `handleSaveProjectAs`, `handleProjectSetupComplete`, and `handleScanEvidence`.
 
-**Key files:** `src/hooks/useLoadingState.ts`, `src/components/ui/LoadingOverlay.tsx`
+**Key files:** `src/shared/hooks/useLoadingState.ts`, `src/shared/components/ui/LoadingOverlay.tsx`
 
 ### useProgressTracker (EMA-Smoothed Speed + ETA)
 
@@ -1264,7 +1252,7 @@ Uses **Exponential Moving Average** (α = 0.3) to smooth instantaneous speed sam
 
 **Key type:** `SmoothedStats { speedBps, etaMs, elapsedMs, speedFormatted, etaFormatted, elapsedFormatted }`
 
-**Key file:** `src/hooks/useProgressTracker.ts`
+**Key file:** `src/shared/hooks/useProgressTracker.ts`
 
 **Do NOT:**
 - Re-implement raw ETA calculation (bytesRemaining / instantSpeed) in acquisition views — use `createProgressTracker()` for stable ETA
@@ -1302,7 +1290,7 @@ Extracted from App.tsx to keep the root component focused on composition. Handle
 
 The `isCompact()` signal is derived from `windowWidth() < 900` and is passed to layout components for responsive behavior.
 
-**Key file:** `src/hooks/useAppLifecycle.ts`
+**Key file:** `src/app/hooks/useAppLifecycle.ts`
 
 **Do NOT:**
 - Add a second `menu-action` listener in `useAppLifecycle` or elsewhere in App.tsx — `useMenuActions` is the single frontend bridge for native menu events
@@ -1326,7 +1314,7 @@ if (!status.hasFullDiskAccess) {
 
 The FDA check runs as a deferred startup check (after 500ms). If the app lacks FDA, a non-blocking advisory toast is shown. The check is only performed on macOS.
 
-**Key files:** `src/api/fda.ts`, `src-tauri/src/commands/system.rs` (`check_full_disk_access`, `open_full_disk_access_settings`)
+**Key files:** `src/infrastructure/tauri/fda.ts`, `src-tauri/src/commands/system.rs` (`check_full_disk_access`, `open_full_disk_access_settings`)
 
 **Do NOT:**
 - Make the FDA advisory blocking — it's informational, not a hard requirement
@@ -1359,7 +1347,7 @@ A non-empty `.ffxdb-wal` during active use is still normal. Long-lived readers, 
 - Remove the checkpoint from `project_db_close` — external volumes need WAL flushed before eject
 - Remove the periodic passive checkpoint from `useAppLifecycle()` — long-lived sessions should not rely only on save/close to fold WAL frames
 - Make the save-time checkpoint blocking (`await`) — it's fire-and-forget to avoid slowing saves
-- Remove `project_db_wal_checkpoint` from `lib.rs` registration — it's called by the frontend
+- Remove `project_db_wal_checkpoint` from the relevant `app/full.rs` and `app/acquire.rs` registrations — it's called by the frontend
 - Remove `wal_autocheckpoint` or `journal_size_limit` from `ProjectDatabase::open()` — they are the active-use guardrails that keep WAL growth bounded when readers are not pinning frames
 - Treat a non-empty `.ffxdb-wal` during active use as a bug by itself — check for pinned readers or another open process before assuming the checkpoint path is broken
 
@@ -1399,12 +1387,12 @@ Window "main-17199…"  → (no entry — no project open in this window)
 | File | Purpose |
 |------|---------|
 | `src-tauri/src/commands/project_db/mod.rs` | `PROJECT_DBS` storage, `with_project_db(label, f)` helper, lifecycle commands |
-| `src-tauri/src/menu.rs` | `new_window` command creates windows with `main-{timestamp}` labels; `create_new_window_from_app()` for dock reopen |
-| `src-tauri/src/lib.rs` | `on_window_event(Destroyed)` → `cleanup_window_project_db()` safety net; `.build().run()` for macOS keep-alive |
+| `src-tauri/src/app/menu.rs` | `new_window` command creates windows with `main-{timestamp}` labels; `create_new_window_from_app()` for dock reopen |
+| `src-tauri/src/app/bootstrap.rs` | `on_window_event(Destroyed)` → `cleanup_window_project_db()` safety net; `.build().run()` for macOS keep-alive |
 
 **Window lifecycle cleanup:**
 - Frontend close: `clearProject({ onProgress })` flushes activity, awaits `dbSync.flushPendingWrites()`, checkpoints WAL, then `invoke("project_db_close")` (normal path)
-- Backend safety net: `on_window_event(WindowEvent::Destroyed)` → `cleanup_window_project_db(label)` in `lib.rs` — checkpoints WAL and removes the DB entry if the frontend didn't close it (force-quit, crash)
+- Backend safety net: `on_window_event(WindowEvent::Destroyed)` → `cleanup_window_project_db(label)` in `app/bootstrap.rs` — checkpoints WAL and removes the DB entry if the frontend didn't close it (force-quit, crash)
 
 ### Project Close Workflow
 
@@ -1418,16 +1406,16 @@ Project teardown is an explicit async workflow coordinated by `useProjectIO.clea
 5. Call `project_db_close` and clear project/UI state
 
 **UI/entry points:**
-- `App.tsx` owns `closeCurrentProject(reason)` and renders `src/components/project/ProjectCloseModal.tsx`
+- `App.tsx` owns `closeCurrentProject(reason)` and renders `src/features/projects/components/project/ProjectCloseModal.tsx`
 - File menu and command palette both expose **Close Project** and route to the same workflow
 - Project switching (`loadProject`) and replacement (`createProject`) reuse the same close path instead of tearing down state ad hoc
 
 **Key files:**
-- `src/hooks/project/useProjectIO.ts` — ordered `clearProject()` workflow
-- `src/hooks/project/useProjectDbSync.ts` — pending invoke tracking + `flushPendingWrites()`
-- `src/hooks/project/useActivityLog.ts` — `flushActivity()` before close
-- `src/components/project/ProjectCloseModal.tsx` — step-by-step modal UI
-- `src/App.tsx` — close orchestration + modal state
+- `src/features/projects/state/useProjectIO.ts` — ordered `clearProject()` workflow
+- `src/features/projects/api/useProjectDbSync.ts` — pending invoke tracking + `flushPendingWrites()`
+- `src/features/projects/state/useActivityLog.ts` — `flushActivity()` before close
+- `src/features/projects/components/project/ProjectCloseModal.tsx` — step-by-step modal UI
+- `src/app/AppShell.tsx` — close orchestration + modal state
 
 **Do NOT:**
 - Change `PROJECT_DBS` back to a global singleton (`OnceLock<Mutex<Option<…>>>`) — multiple windows need independent databases
@@ -1496,13 +1484,13 @@ pub async fn verify_container(
 }
 ```
 
-**Registration:** All commands must be registered in `lib.rs` → `tauri::generate_handler![]`
+**Registration:** Add commands to `tauri::generate_handler![]` in `app/full.rs` and, for shared and acquisition commands, in `app/acquire.rs`. Run `npm run check:contracts`.
 
 ---
 
 ## Native Menu Bar (`menu.rs`)
 
-The native menu bar is built in `src-tauri/src/menu.rs` and registered via `.menu(|app| menu::build_menu(app))` in `lib.rs`. Event handling is wired via `.on_menu_event(|app, event| menu::handle_menu_event(app, event))`.
+The native menu bar is built in `src-tauri/src/app/menu.rs` and registered via `.menu(|app| menu::build_menu(app))` in `app/mod.rs`. Event handling is wired via `.on_menu_event(|app, event| menu::handle_menu_event(app, event))`.
 
 **Submenus (6 on macOS, 5 on Windows/Linux):**
 
@@ -1520,9 +1508,9 @@ The native menu bar is built in `src-tauri/src/menu.rs` and registered via `.men
 
 **Project-dependent items:** `set_project_menu_state` Tauri command enables/disables ~28 menu items based on whether a project is loaded. It is invoked from the actual project transition points in `useProjectIO.ts` (`createProject`, `loadProject`, `clearProject`) rather than from a reactive App.tsx effect.
 
-**Multi-window:** `new_window` command creates additional windows with `WebviewWindowBuilder`. `get_window_labels` lists open windows. `create_new_window_from_app()` is a public function used by the `lib.rs` Reopen handler to create windows from `&AppHandle` (unlike `new_window` which takes `tauri::Window`).
+**Multi-window:** `new_window` command creates additional windows with `WebviewWindowBuilder`. `get_window_labels` lists open windows. `create_new_window_from_app()` is a public function used by the `app/bootstrap.rs` Reopen handler to create windows from `&AppHandle` (unlike `new_window` which takes `tauri::Window`).
 
-**macOS keep-alive:** `lib.rs` uses `.build().run()` (not `.run()`) to install a `RunEvent` handler:
+**macOS keep-alive:** `app/bootstrap.rs` uses `.build().run()` (not `.run()`) to install a `RunEvent` handler:
 - `ExitRequested` → `api.prevent_exit()` keeps the app running when all windows are closed (standard macOS behavior)
 - `Reopen` (macOS only, `#[cfg(target_os = "macos")]`) → creates a fresh window via `menu::create_new_window_from_app()` when the dock icon is clicked with no visible windows
 - The `_app_handle` parameter is prefixed with underscore because it's only used in the macOS-specific `Reopen` arm — without this, Linux/Windows builds fail with unused-variable warnings under `-D warnings`
@@ -1531,13 +1519,13 @@ The native menu bar is built in `src-tauri/src/menu.rs` and registered via `.men
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/src/menu.rs` | `build_menu()`, `handle_menu_event()`, `set_project_menu_state`, `new_window`, `get_window_labels`, `create_new_window_from_app()` |
-| `src-tauri/src/lib.rs` | `.menu()` + `.on_menu_event()` + `.build().run()` (macOS keep-alive: `ExitRequested` + `Reopen`) |
-| `src/hooks/useMenuActions.ts` | Frontend listener — `UseMenuActionsDeps` interface (30+ handlers) |
-| `src/App.tsx` | Wires `useMenuActions` with concrete handlers, syncs project menu state |
+| `src-tauri/src/app/menu.rs` | `build_menu()`, `handle_menu_event()`, `set_project_menu_state`, `new_window`, `get_window_labels`, `create_new_window_from_app()` |
+| `src-tauri/src/app/{mod,bootstrap}.rs` | `.menu()` + `.on_menu_event()` + `.build().run()` (macOS keep-alive: `ExitRequested` + `Reopen`) |
+| `src/app/hooks/useMenuActions.ts` | Frontend listener — `UseMenuActionsDeps` interface (30+ handlers) |
+| `src/app/AppShell.tsx` | Wires `useMenuActions` with concrete handlers, syncs project menu state |
 
 **Do NOT:**
-- Build menus inline in `lib.rs` `.setup()` — the menu is built by `menu::build_menu()` via `.menu()`. Any `app.set_menu()` call in `.setup()` will **override** the real menu.
+- Build menus inline in `app/bootstrap.rs` `.setup()` — the menu is built by `menu::build_menu()` via `.menu()`. Any `app.set_menu()` call in `.setup()` will **override** the real menu.
 - Add menu items without a matching entry in `handle_menu_event()` — unmatched IDs are silently ignored
 - Add handlers to `useMenuActions` without adding the action string to the `switch` block
 - Forget to add project-dependent item IDs to `PROJECT_DEPENDENT_IDS` in `menu.rs`
@@ -1556,7 +1544,7 @@ Help → "Check for Updates…"
   → menu.rs emits "check-updates" event
   → useMenuActions dispatches onCheckForUpdates
   → App.tsx sets showUpdateModal(true)
-  → src/components/UpdateModal.tsx (lazy-loaded wrapper)
+  → src/shared/components/UpdateModal.tsx (lazy-loaded wrapper)
     └── @core-suite/components/updater UpdateModal
         └── useUpdater() from core-shared updater package
             ├── check() from @tauri-apps/plugin-updater → hits latest.json endpoint
@@ -1568,14 +1556,14 @@ Help → "Check for Updates…"
 
 | File | Purpose |
 |------|---------|
-| `src/components/UpdateModal.tsx` | Thin CORE-FFX wrapper that passes updater config into the shared modal |
+| `src/shared/components/UpdateModal.tsx` | Thin CORE-FFX wrapper that passes updater config into the shared modal |
 | `../core-shared/packages/components/src/updater/UpdateModal.tsx` | Shared modal UI: checking → available → downloading → ready states |
 | `../core-shared/packages/components/src/updater/useUpdater.ts` | Shared updater lifecycle hook (check, download, relaunch, auth headers) |
-| `src/components/help/sections/About.tsx` | About panel version info; uses a timeout-guarded updater check so stalled requests degrade to `unable to check` |
+| `src/features/onboarding/components/help/sections/About.tsx` | About panel version info; uses a timeout-guarded updater check so stalled requests degrade to `unable to check` |
 | `src-tauri/tauri.conf.json` | `plugins.updater` config: endpoint URL + Ed25519 public key (CORE-FFX) |
 | `src-tauri/capabilities/default.json` | `updater:default` + `process:default` permissions |
-| `src-tauri/src/lib.rs` | Plugin registration: `tauri_plugin_updater`, `tauri_plugin_process` |
-| `src-tauri/src/menu.rs` | "Check for Updates…" menu item (`check-updates` ID) |
+| `src-tauri/src/app/mod.rs` | Plugin registration: `tauri_plugin_updater`, `tauri_plugin_process` |
+| `src-tauri/src/app/menu.rs` | "Check for Updates…" menu item (`check-updates` ID) |
 | `.github/workflows/release.yml` | Signs artifacts + generates `latest.json` manifest for CORE-FFX |
 
 ### Configuration
@@ -1615,7 +1603,7 @@ While the repo is private, GitHub returns 404 for unauthenticated release asset 
 1. **Secret:** `GH_UPDATE_TOKEN` — PAT with `contents:read` on the CORE repo (GitHub disallows `GITHUB_` prefix for secrets)
 2. **Build-time injection:** Release workflow sets `VITE_GITHUB_UPDATE_TOKEN=${{ secrets.GH_UPDATE_TOKEN }}` on all 3 platform build steps
 3. **Vite define:** `vite.config.ts` exposes it as `__GITHUB_UPDATE_TOKEN__`
-4. **Runtime:** `src/components/UpdateModal.tsx` passes `authToken` into the shared updater config, and `useUpdater()` in `../core-shared/packages/components/src/updater/useUpdater.ts` builds `{ Authorization: "token <PAT>" }` headers and passes them to BOTH `check({ headers })` AND `downloadAndInstall(onEvent, { headers })`. The same headers MUST be passed to both calls — `check()` uses them for the manifest fetch, and `downloadAndInstall()` uses them for the binary download. Without headers on the download, GitHub returns 404/HTML for private repo assets and the signature verification fails against garbage data.
+4. **Runtime:** `src/shared/components/UpdateModal.tsx` passes `authToken` into the shared updater config, and `useUpdater()` in `../core-shared/packages/components/src/updater/useUpdater.ts` builds `{ Authorization: "token <PAT>" }` headers and passes them to BOTH `check({ headers })` AND `downloadAndInstall(onEvent, { headers })`. The same headers MUST be passed to both calls — `check()` uses them for the manifest fetch, and `downloadAndInstall()` uses them for the binary download. Without headers on the download, GitHub returns 404/HTML for private repo assets and the signature verification fails against garbage data.
 5. **Graceful fallback:** If the token is empty (repo made public, secret not set), the updater works without auth
 6. **Release workflow handling:** Optional release secrets such as `GH_UPDATE_TOKEN`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and `APPLE_API_*` must only be masked or exported when they are non-empty. The workflow must treat whitespace-only placeholders as blank, and it must only export `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_CONTENT`, and `APPLE_API_KEY_PATH` when the full App Store Connect credential set is present.
 
@@ -1634,7 +1622,7 @@ The shared updater modal does not auto-check while hidden. It starts a timeout-g
 - Move the "Download release artifacts" step before "Checkout code for changelog" in `publish-release` — the checkout wipes the working directory and destroys downloaded artifacts
 - Use v1-compatible patterns (`*.nsis.zip`, `*.AppImage.tar.gz`) in download or manifest steps — Tauri v2 produces `*-setup.exe` and `*.AppImage` directly
 - Change `createUpdaterArtifacts` from `true` to `"v1Compatible"` without updating the manifest generation globs in `release.yml`
-- Inline the updater implementation back into `src/components/UpdateModal.tsx` — keep CORE-FFX as a thin config wrapper over the shared updater package
+- Inline the updater implementation back into `src/shared/components/UpdateModal.tsx` — keep CORE-FFX as a thin config wrapper over the shared updater package
 - Remove the `{ headers }` option from `downloadAndInstall()` in `../core-shared/packages/components/src/updater/useUpdater.ts` — without auth headers on the binary download, private repo updates fail with "signature verification failed"
 - Pass auth headers to `check()` only — BOTH `check()` and `downloadAndInstall()` need them for private repos
 - Re-enable hidden-modal auto-checks or remove the updater timeout guard — a stalled private-repo/auth request can otherwise pin the modal spinner until the app restarts
@@ -1703,7 +1691,7 @@ CORE-FFX includes a **Tantivy-powered full-text search engine** that indexes fil
 
 ```text
 Frontend (SearchFilters.tsx / useAppActions.ts)
-  → src/api/search.ts (typed invoke wrappers + event listeners)
+  → src/features/search/api/search.ts (typed invoke wrappers + event listeners)
   → src-tauri/src/commands/search.rs (8 Tauri commands)
   → src-tauri/src/search/ (core engine)
       ├── mod.rs      — Schema (12 fields), SearchIndex lifecycle, global registry
@@ -1783,11 +1771,11 @@ interface SearchOptions {
 
 ### Frontend Integration
 
-- **`src/api/search.ts`**: 8 typed invoke wrappers + `listenIndexProgress` event listener
-- **`src/hooks/useSearchIndex.ts`**: Auto-opens index on project load, auto-indexes all containers, cleans up on project close
-- **`src/hooks/useAppActions.ts`**: 2-tier search — Tantivy query first, falls back to in-memory filename filter
-- **`src/components/search/SearchFilters.tsx`**: "Search contents" toggle (maps to `searchContent` option)
-- **`src/components/search/SearchResultItem.tsx`**: Renders content snippets with `<mark>` highlighting, content match badge
+- **`src/features/search/api/search.ts`**: 8 typed invoke wrappers + `listenIndexProgress` event listener
+- **`src/features/search/hooks/useSearchIndex.ts`**: Auto-opens index on project load, auto-indexes all containers, cleans up on project close
+- **`src/app/hooks/useAppActions.ts`**: 2-tier search — Tantivy query first, falls back to in-memory filename filter
+- **`src/features/search/components/SearchFilters.tsx`**: "Search contents" toggle (maps to `searchContent` option)
+- **`src/features/search/components/SearchResultItem.tsx`**: Renders content snippets with `<mark>` highlighting, content match badge
 
 ### Key Files
 
@@ -1797,9 +1785,9 @@ interface SearchOptions {
 | `src-tauri/src/search/indexer.rs` | Container crawlers, content extractors, `index_container()`, `rebuild_index()` |
 | `src-tauri/src/search/query.rs` | `search()`, `SearchOptions`, `SearchResults`, `SearchHit`, BM25 + filters |
 | `src-tauri/src/commands/search.rs` | 8 Tauri commands: open/close/delete/stats/index/query |
-| `src/api/search.ts` | Frontend API wrappers + types |
-| `src/hooks/useSearchIndex.ts` | Auto-index lifecycle hook |
-| `src/hooks/useAppActions.ts` | Search handler (Tantivy → fallback) |
+| `src/features/search/api/search.ts` | Frontend API wrappers + types |
+| `src/features/search/hooks/useSearchIndex.ts` | Auto-index lifecycle hook |
+| `src/app/hooks/useAppActions.ts` | Search handler (Tantivy → fallback) |
 
 ### Do NOT
 
@@ -1919,14 +1907,14 @@ Examiners are **deduplicated by name** (case-insensitive). The wizard auto-sugge
 | `src-tauri/src/project/merge_types.rs` | `MergeExclusions` struct, `ProjectMergeSummary`, all merge-related Rust types |
 | `src-tauri/src/project/merge_db.rs` | Database merge: `merge_databases()` with `INSERT OR IGNORE`, WAL handling, `table_category()` mapping (30 tables → 11 categories), category + item-level exclusion filters |
 | `src-tauri/src/commands/project_merge.rs` | Tauri command wrappers: `project_merge_analyze`, `project_merge_execute` (with `exclusions: Option<MergeExclusions>`) |
-| `src/api/projectMerge.ts` | Frontend types + invoke wrappers: `ProjectMergeSummary`, `MergeExaminerInfo`, `MergeExclusions`, `MergeDataCategory`, `MergeCategoryInfo`, `MERGE_CATEGORIES` (11 categories) |
-| `src/components/merge/MergeProjectsWizard.tsx` | Main wizard: dual-mode (standard merge vs. merge-into-open), reconciliation state, category + item selection state |
-| `src/components/merge/DataCategorySelector.tsx` | 2-column checkbox grid for toggling 11 data categories, with icons and item counts |
-| `src/components/merge/SelectStep.tsx` | Step 1: file picker with pinned current project support |
-| `src/components/merge/CollectionReconciliation.tsx` | Conflict detection (`detectConflicts`), reconciliation UI (radio + checkboxes) |
-| `src/components/merge/types.ts` | `MergeProjectsWizardProps` (with `currentProjectPath`), `CollectionConflict`, `ReconciliationChoices`, re-exports `MergeExclusions`, `MergeDataCategory` |
-| `src/components/merge/ProjectSummaryCard.tsx` | Expandable per-project detail sections with per-item inclusion checkboxes and Include All / Exclude All toggles |
-| `src/components/layout/AppSecondaryModals.tsx` | Passes `currentProjectPath` from `projectManager.projectPath()` to wizard |
+| `src/features/projects/api/projectMerge.ts` | Frontend types + invoke wrappers: `ProjectMergeSummary`, `MergeExaminerInfo`, `MergeExclusions`, `MergeDataCategory`, `MergeCategoryInfo`, `MERGE_CATEGORIES` (11 categories) |
+| `src/features/projects/components/merge/MergeProjectsWizard.tsx` | Main wizard: dual-mode (standard merge vs. merge-into-open), reconciliation state, category + item selection state |
+| `src/features/projects/components/merge/DataCategorySelector.tsx` | 2-column checkbox grid for toggling 11 data categories, with icons and item counts |
+| `src/features/projects/components/merge/SelectStep.tsx` | Step 1: file picker with pinned current project support |
+| `src/features/projects/components/merge/CollectionReconciliation.tsx` | Conflict detection (`detectConflicts`), reconciliation UI (radio + checkboxes) |
+| `src/features/projects/components/merge/types.ts` | `MergeProjectsWizardProps` (with `currentProjectPath`), `CollectionConflict`, `ReconciliationChoices`, re-exports `MergeExclusions`, `MergeDataCategory` |
+| `src/features/projects/components/merge/ProjectSummaryCard.tsx` | Expandable per-project detail sections with per-item inclusion checkboxes and Include All / Exclude All toggles |
+| `src/features/workspace/components/layout/AppSecondaryModals.tsx` | Passes `currentProjectPath` from `projectManager.projectPath()` to wizard |
 
 ### Key Types
 
@@ -2031,7 +2019,7 @@ All query errors are logged via `warn!()` (not silently swallowed).
 2. Add `pub mod myformat;` to `viewer/document/mod.rs`
 3. Extend `UniversalFormat` enum in `universal.rs` with new variant
 4. Add Tauri commands to `viewer/document/commands.rs`
-5. Register commands in `lib.rs`
+5. Register commands in `app/full.rs` and, if shared, `app/acquire.rs`
 
 **Existing viewer patterns:**
 - `viewer/document/exif.rs` - EXIF metadata extraction
@@ -2049,34 +2037,34 @@ Keep TypeScript and Rust types synchronized:
 
 | Frontend | Backend |
 |----------|---------|
-| `src/types/container.ts` | `src-tauri/src/containers/types.rs`, `src-tauri/src/formats.rs` |
-| `src/types/containerInfo.ts` | `src-tauri/src/containers/types.rs` |
-| `src/types/lazy-loading.ts` | `src-tauri/src/commands/lazy_loading.rs`, `src-tauri/src/common/lazy_loading.rs` |
+| `src/types/container.ts` | `src-tauri/src/adapters/containers/types.rs`, `src-tauri/src/formats.rs` |
+| `src/types/containerInfo.ts` | `src-tauri/src/adapters/containers/types.rs` |
+| `src/types/lazy-loading.ts` | `src-tauri/src/commands/lazy_loading.rs`, `src-tauri/src/infrastructure/common/lazy_loading.rs` |
 | `src/types/viewer.ts` | `src-tauri/src/viewer/document/types.rs` |
 | `src/types/project.ts` | `src-tauri/src/project.rs` |
-| `src/types/database.ts` | `src-tauri/src/database.rs` |
-| `src/types/projectDb.ts` | `src-tauri/src/project_db/types.rs`, `src-tauri/src/commands/project_db/` (modular directory) |
+| `src/types/database.ts` | `src-tauri/src/storage/database.rs` |
+| `src/types/projectDb.ts` | `src-tauri/src/storage/project_db/types.rs`, `src-tauri/src/commands/project_db/` (modular directory) |
 | `src/types/processed.ts` | `src-tauri/src/processed/types.rs` |
-| `src/report/types.ts` | `src-tauri/src/report/types/` (modular: `mod.rs`, `case.rs`, `findings.rs`, `records.rs`, `evidence_collection.rs`) |
-| `src/types/hash.ts` | `src-tauri/src/containers/types.rs` (StoredHash) |
-| `src-tauri/src/archive/types.rs` | `src/types.ts` (ArchiveFormat, etc.) |
-| `src/components/OfficeViewer.tsx` (inline types) | `src-tauri/src/viewer/document/office.rs` (OfficeDocumentInfo, OfficeMetadata, etc.) |
-| `src/api/ewfExport.ts` (EwfExportOptions) | `src-tauri/src/commands/ewf_export.rs` |
-| `src/api/l01Export.ts` (L01ExportOptions, L01ExportProgress, L01ExportResult) | `src-tauri/src/commands/l01_export.rs`, `src-tauri/src/l01_writer/types.rs` |
-| `src/api/drives.ts` (DriveInfo, MountResult) | `src-tauri/src/commands/system.rs` |
-| `src/api/device.ts` (PrivilegeInfo, PhysicalDisk, DeviceReadProgress) | `src-tauri/src/commands/device.rs` |
-| `src/components/report/types.ts` (wrapper over `@core-suite/types/forensic-report`; COCItem: status, locked_at, locked_by) | `src-tauri/src/project_db/types.rs` (DbCocItem) |
-| `src/api/projectMerge.ts` (MergeExclusions, ProjectMergeSummary, MergeDataCategory) | `src-tauri/src/project/merge_types.rs` |
-| `src/api/search.ts` (SearchOptions, SearchHit, SearchResults, IndexProgress, IndexStats) | `src-tauri/src/search/query.rs`, `src-tauri/src/search/indexer.rs`, `src-tauri/src/search/mod.rs` |
-| `src/api/dedup.ts` (DedupOptions, DedupResults, DuplicateGroup, DuplicateFile, DuplicateMatchType, DedupStats) | `src-tauri/src/dedup/types.rs`, `src-tauri/src/dedup/mod.rs` |
-| `src/api/portable.ts` (PortableConfig, PortableStatus) | `src-tauri/src/commands/portable.rs` |
-| `src/api/triage.ts` (TriageCategory, TriageProfile, TriageOptions, TriageProgress, SecretFinding, TriageResult) | `src-tauri/src/commands/triage.rs` |
-| `src/api/companion.ts` (CompanionFileInput, CompanionFile) | `src-tauri/src/commands/companion.rs` |
-| `src/api/aff4Export.ts` (Aff4ExportOptions, Aff4ExportProgress) | `src-tauri/src/commands/aff4_export.rs` |
-| `src/api/rawExport.ts` (RawExportOptions, RawExportProgress, RawExportResult) | `src-tauri/src/commands/raw_export.rs` |
-| `src/api/exportHistory.ts` (ExportRecord) | `src-tauri/src/project_db/types.rs` (DbExportRecord) |
-| `src/api/segmentHash.ts` (SegmentHashProgress, SegmentHashResult) | `src-tauri/src/commands/segment_verify.rs` |
-| `src/api/fda.ts` (FullDiskAccessStatus) | `src-tauri/src/commands/system.rs` (`check_full_disk_access`, `open_full_disk_access_settings`) |
+| `src/features/reporting/api/types.ts` | `src-tauri/src/report/types/` (modular: `mod.rs`, `case.rs`, `findings.rs`, `records.rs`, `evidence_collection.rs`) |
+| `src/types/hash.ts` | `src-tauri/src/adapters/containers/types.rs` (StoredHash) |
+| `src-tauri/src/adapters/archive/types.rs` | `src/types.ts` (ArchiveFormat, etc.) |
+| `src/features/viewers/components/OfficeViewer.tsx` (inline types) | `src-tauri/src/viewer/document/office.rs` (OfficeDocumentInfo, OfficeMetadata, etc.) |
+| `src/features/export/api/ewfExport.ts` (EwfExportOptions) | `src-tauri/src/commands/ewf_export.rs` |
+| `src/features/export/api/l01Export.ts` (L01ExportOptions, L01ExportProgress, L01ExportResult) | `src-tauri/src/commands/l01_export.rs`, `src-tauri/src/adapters/l01_writer/types.rs` |
+| `src/features/acquisition/api/drives.ts` (DriveInfo, MountResult) | `src-tauri/src/commands/system.rs` |
+| `src/features/acquisition/api/device.ts` (PrivilegeInfo, PhysicalDisk, DeviceReadProgress) | `src-tauri/src/commands/device.rs` |
+| `src/features/reporting/components/report/types.ts` (wrapper over `@core-suite/types/forensic-report`; COCItem: status, locked_at, locked_by) | `src-tauri/src/storage/project_db/types.rs` (DbCocItem) |
+| `src/features/projects/api/projectMerge.ts` (MergeExclusions, ProjectMergeSummary, MergeDataCategory) | `src-tauri/src/project/merge_types.rs` |
+| `src/features/search/api/search.ts` (SearchOptions, SearchHit, SearchResults, IndexProgress, IndexStats) | `src-tauri/src/search/query.rs`, `src-tauri/src/search/indexer.rs`, `src-tauri/src/search/mod.rs` |
+| `src/features/deduplication/api/dedup.ts` (DedupOptions, DedupResults, DuplicateGroup, DuplicateFile, DuplicateMatchType, DedupStats) | `src-tauri/src/dedup/types.rs`, `src-tauri/src/dedup/mod.rs` |
+| `src/infrastructure/tauri/portable.ts` (PortableConfig, PortableStatus) | `src-tauri/src/commands/portable.rs` |
+| `src/features/triage/api/triage.ts` (TriageCategory, TriageProfile, TriageOptions, TriageProgress, SecretFinding, TriageResult) | `src-tauri/src/commands/triage.rs` |
+| `src/features/export/api/companion.ts` (CompanionFileInput, CompanionFile) | `src-tauri/src/commands/companion.rs` |
+| `src/features/export/api/aff4Export.ts` (Aff4ExportOptions, Aff4ExportProgress) | `src-tauri/src/commands/aff4_export.rs` |
+| `src/features/export/api/rawExport.ts` (RawExportOptions, RawExportProgress, RawExportResult) | `src-tauri/src/commands/raw_export.rs` |
+| `src/features/export/api/exportHistory.ts` (ExportRecord) | `src-tauri/src/storage/project_db/types.rs` (DbExportRecord) |
+| `src/features/hashing/api/segmentHash.ts` (SegmentHashProgress, SegmentHashResult) | `src-tauri/src/commands/segment_verify.rs` |
+| `src/infrastructure/tauri/fda.ts` (FullDiskAccessStatus) | `src-tauri/src/commands/system.rs` (`check_full_disk_access`, `open_full_disk_access_settings`) |
 
 ---
 
@@ -2093,7 +2081,7 @@ The report subsystem (`src-tauri/src/report/`) has two separate flows:
 
 **Section coverage invariant:** When data is present, the standard HTML/Markdown/PDF/DOCX renderers should all cover the same major sections: Case Information, Executive Summary, Scope, Methodology, Evidence, Evidence Collection, Chain of Custody, Findings, Timeline, Hash Verification, Tools, Conclusions, Additional Notes, Appendices, and Approvals/Signatures. Layouts can differ, but section coverage should stay aligned.
 
-**Canonical TypeScript contract:** `src/components/report/types.ts` is a compatibility wrapper over `@core-suite/types/forensic-report`. Add new canonical report fields in the shared package first so CORE-FFX and CORE-ACQ stay aligned.
+**Canonical TypeScript contract:** `src/features/reporting/components/report/types.ts` is a compatibility wrapper over `@core-suite/types/forensic-report`. Add new canonical report fields in the shared package first so CORE-FFX and CORE-ACQ stay aligned.
 
 **Standard package export:** The report wizard export step can save a portable `.forensic-report.json` package containing a `ForensicReportPackage` (`schema_version`, `source`, `report`, optional overrides). This package is the handoff format for CORE-RPT customization. Keep the wizard-side package writer aligned with the shared `@core-suite/types/forensic-report` contract rather than introducing a second local package schema. Shared schema/version constants and standard `.forensic-report.json` filename builders belong in that shared package layer, not in CORE-FFX-local helpers.
 
@@ -2127,18 +2115,18 @@ CORE-FFX has **two separate EWF implementations**. Do NOT confuse them.
 | Module | Location | Purpose | Dependencies |
 |--------|----------|---------|--------------|
 | **libewf-ffi** | `libewf-ffi/` (workspace crate) | EWF image **creation** (write) and **reading** via C FFI to libewf 20251220 | libewf C library (`/opt/homebrew/Cellar/libewf/20251220/`) |
-| **Pure-Rust EWF parser** | `src-tauri/src/ewf/` | E01/Ex01/L01 **read-only parsing** for container browsing, verify, VFS | No external dependencies (pure Rust) |
+| **Pure-Rust EWF parser** | `src-tauri/src/adapters/ewf/` | E01/Ex01/L01 **read-only parsing** for container browsing, verify, VFS | No external dependencies (pure Rust) |
 
 ### When to Use Which
 
 - **Creating EWF images** (export/acquisition) → `libewf-ffi::EwfWriter` via `commands/ewf_export.rs`
 - **Reading EWF metadata for export/analysis** → `libewf-ffi::EwfReader` (wraps C library, full format support)
-- **Browsing E01 containers in the tree** → `src-tauri/src/ewf/` (pure-Rust parser, `EwfHandle`, `EwfVfs`)
+- **Browsing E01 containers in the tree** → `src-tauri/src/adapters/ewf/` (pure-Rust parser, `EwfHandle`, `EwfVfs`)
 - **Verifying E01 hash integrity** → `commands/ewf.rs` → `ewf::operations` (pure-Rust)
 
 ### L01 Reader — Ltree Parser
 
-The pure-Rust L01 reader (`src-tauri/src/ewf/l01_reader.rs`) parses ltree sections from L01 logical evidence containers. It supports **two ltree format versions** with auto-detection:
+The pure-Rust L01 reader (`src-tauri/src/adapters/ewf/l01_reader.rs`) parses ltree sections from L01 logical evidence containers. It supports **two ltree format versions** with auto-detection:
 
 | Version | Format | Hierarchy | Producers |
 |---------|--------|-----------|----------|
@@ -2161,19 +2149,19 @@ The pure-Rust L01 reader (`src-tauri/src/ewf/l01_reader.rs`) parses ltree sectio
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/src/ewf/l01_reader.rs` | L01 ltree parser (V2 tab-depth + V3 columnar, multi-segment, `L01Entry`/`L01FileTree`/`L01RecordSummary`/`L01SourceInfo`) |
+| `src-tauri/src/adapters/ewf/l01_reader.rs` | L01 ltree parser (V2 tab-depth + V3 columnar, multi-segment, `L01Entry`/`L01FileTree`/`L01RecordSummary`/`L01SourceInfo`) |
 | `libewf-ffi/src/reader.rs` | `EwfReader` — safe FFI wrapper for reading EWF images |
 | `libewf-ffi/src/writer.rs` | `EwfWriter` — safe FFI wrapper for creating EWF images |
 | `libewf-ffi/src/ffi.rs` | Raw FFI bindings to libewf C functions |
 | `libewf-ffi/src/error.rs` | `EwfError` type |
-| `src-tauri/src/ewf/handle.rs` | `EwfHandle` — pure-Rust EWF file reader |
-| `src-tauri/src/ewf/parser.rs` | EWF section parsing (headers, volumes, tables) |
-| `src-tauri/src/ewf/vfs.rs` | `EwfVfs` — virtual filesystem for E01/L01 content |
-| `src-tauri/src/ewf/operations.rs` | Info, verify, extract, hash operations |
-| `src-tauri/src/ewf/types.rs` | `EwfInfo`, `StoredImageHash`, `VerifyResult`, etc. |
+| `src-tauri/src/adapters/ewf/handle.rs` | `EwfHandle` — pure-Rust EWF file reader |
+| `src-tauri/src/adapters/ewf/parser.rs` | EWF section parsing (headers, volumes, tables) |
+| `src-tauri/src/adapters/ewf/vfs.rs` | `EwfVfs` — virtual filesystem for E01/L01 content |
+| `src-tauri/src/adapters/ewf/operations.rs` | Info, verify, extract, hash operations |
+| `src-tauri/src/adapters/ewf/types.rs` | `EwfInfo`, `StoredImageHash`, `VerifyResult`, etc. |
 | `src-tauri/src/commands/ewf_export.rs` | Tauri commands for EWF image creation |
 | `src-tauri/src/commands/ewf.rs` | Tauri commands for E01 verification |
-| `src/api/ewfExport.ts` | Frontend API for EWF export |
+| `src/features/export/api/ewfExport.ts` | Frontend API for EWF export |
 
 ### Do NOT
 
@@ -2185,7 +2173,7 @@ The pure-Rust L01 reader (`src-tauri/src/ewf/l01_reader.rs`) parses ltree sectio
 - Compute EWF viewer metadata section bounds in `ewf/parser/metadata.rs` with raw `section.file_offset + ...` arithmetic — use checked offset math so malformed section headers are skipped safely instead of overflowing region construction
 - Compute L01 entry read offsets in `commands/container.rs` with raw `entry.data_offset + offset` arithmetic — use checked addition after the zero-length guard so malformed logical-entry offsets cannot overflow chunk reads
 - Compute file byte read lengths in `commands/analysis.rs` with raw `(file_size - offset) as usize` arithmetic — use checked subtraction and bounded `u64 -> usize` conversion so large files cannot truncate the remaining-byte calculation before buffer allocation.
-- Compute raw VFS physical read lengths or seek positions in `crates/ffx-raw/src/vfs.rs` or `src-tauri/src/raw/vfs.rs` with raw `(total_size - offset) as usize` arithmetic or saturating seek math — use checked subtraction, bounded `u64 -> usize` conversion, and checked seek-position helpers so large raw images cannot truncate the remaining-byte calculation or silently saturate invalid seek offsets before physical-read buffer allocation.
+- Compute raw VFS physical read lengths or seek positions in `crates/ffx-raw/src/vfs.rs` or `src-tauri/src/adapters/raw/vfs.rs` with raw `(total_size - offset) as usize` arithmetic or saturating seek math — use checked subtraction, bounded `u64 -> usize` conversion, and checked seek-position helpers so large raw images cannot truncate the remaining-byte calculation or silently saturate invalid seek offsets before physical-read buffer allocation.
 - Compute shared binary reader buffer sizes in `crates/ffx-common/src/binary.rs` with direct `vec![0; length]` allocation from untrusted lengths — use checked exact-buffer reservation so malformed string or byte lengths fail cleanly instead of attempting impossible allocations.
 - Compute portable free-space bytes in `src-tauri/src/commands/portable.rs` with raw `f_bavail * f_frsize` multiplication — use checked multiplication so malformed filesystem metadata degrades safely instead of wrapping the reported byte count.
 - Gate `checked_available_bytes()` in `src-tauri/src/commands/portable.rs` behind `#[cfg(unix)]` only — keep the checked-multiplication helper available for `#[cfg(test)]` builds too (for example `#[cfg(any(unix, test))]`) so Windows clippy/test builds still compile even though the `statvfs` caller is Unix-only.
@@ -2200,15 +2188,15 @@ Custom pure-Rust implementation for creating L01 logical evidence containers (EW
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/src/l01_writer/mod.rs` | `L01Writer` — main writer struct, `add_file()`, `add_directory()`, `add_source_directory()`, `write()` |
-| `src-tauri/src/l01_writer/types.rs` | `L01WriterConfig`, `L01CaseInfo`, `CompressionLevel`, `L01HashAlgorithm`, `LefFileEntry`, `LefSource`, `L01WriteResult` |
-| `src-tauri/src/l01_writer/chunks.rs` | zlib chunk compression (32 KB chunks) |
-| `src-tauri/src/l01_writer/sections.rs` | EWF v1 section writers (header, header2, volume, sectors, table, table2, ltypes, ltree, data, hash, digest, done, next) |
-| `src-tauri/src/l01_writer/segment.rs` | Multi-segment file support |
-| `src-tauri/src/l01_writer/ltree.rs` | UTF-16LE ltree text builder (5 categories: file, perm, sub, src, entry) |
+| `src-tauri/src/adapters/l01_writer/mod.rs` | `L01Writer` — main writer struct, `add_file()`, `add_directory()`, `add_source_directory()`, `write()` |
+| `src-tauri/src/adapters/l01_writer/types.rs` | `L01WriterConfig`, `L01CaseInfo`, `CompressionLevel`, `L01HashAlgorithm`, `LefFileEntry`, `LefSource`, `L01WriteResult` |
+| `src-tauri/src/adapters/l01_writer/chunks.rs` | zlib chunk compression (32 KB chunks) |
+| `src-tauri/src/adapters/l01_writer/sections.rs` | EWF v1 section writers (header, header2, volume, sectors, table, table2, ltypes, ltree, data, hash, digest, done, next) |
+| `src-tauri/src/adapters/l01_writer/segment.rs` | Multi-segment file support |
+| `src-tauri/src/adapters/l01_writer/ltree.rs` | UTF-16LE ltree text builder (5 categories: file, perm, sub, src, entry) |
 | `src-tauri/src/commands/l01_export.rs` | Tauri commands: `l01_create_image`, `l01_estimate_size`, `l01_cancel_export` |
-| `src/api/l01Export.ts` | Frontend API: `createL01Image()`, `cancelL01Export()`, `estimateL01Size()`, `buildL01ExportOptions()` |
-| `src/components/export/CreateMode.tsx` | L01 UI section (image name, compression, hash, segment size, case metadata) |
+| `src/features/export/api/l01Export.ts` | Frontend API: `createL01Image()`, `cancelL01Export()`, `estimateL01Size()`, `buildL01ExportOptions()` |
+| `src/features/export/components/export/CreateMode.tsx` | L01 UI section (image name, compression, hash, segment size, case metadata) |
 
 ### L01 Capabilities
 
@@ -2309,7 +2297,7 @@ cd /Users/terryreynolds/GitHub/CORE-1/src-tauri && cargo check
 
 ---
 
-## Filesystem Drivers (`src-tauri/src/common/filesystem/`)
+## Filesystem Drivers (`src-tauri/src/infrastructure/common/filesystem/`)
 
 Read-only filesystem drivers for parsing partitions inside forensic images. All implement the `FilesystemDriver` trait from `traits.rs`.
 
@@ -2328,23 +2316,23 @@ Read-only filesystem drivers for parsing partitions inside forensic images. All 
 **Adding a new filesystem driver**: Create a module implementing `FilesystemDriver` (methods: `info()`, `getattr()`, `readdir()`, `read()`), add the match arm in `mount_filesystem()`, and add detection logic to `detect_filesystem_type()`.
 
 **Do NOT:**
-- Compute the APFS read clamp in `crates/ffx-common/src/filesystem/apfs_driver.rs` or `src-tauri/src/common/filesystem/apfs_driver.rs` with raw `offset + size as u64` arithmetic — use checked or saturating clamping first so oversized chunk requests cannot overflow before the file-boundary guard runs.
-- Compute APFS B-tree TOC/key/value offsets or reserve TOC vectors in `crates/ffx-common/src/filesystem/apfs_driver.rs` or `src-tauri/src/common/filesystem/apfs_driver.rs` with raw `toc_offset + ...`, `key_area_offset + ...`, `key_area_offset + kvloc.key_offset`, `block_size - val_offset - val_len`, or direct `Vec::with_capacity(nkeys)` reservation — use checked addition/subtraction plus fallible TOC reservation so malformed catalog, object-tree, or extent-node metadata cannot overflow, underflow, or request oversized upfront allocations before buffer slicing.
-- Compute APFS extent read lengths, logical extent ends, physical read offsets, or destination copy ranges in `crates/ffx-common/src/filesystem/apfs_driver.rs` or `src-tauri/src/common/filesystem/apfs_driver.rs` with raw `(read_end - offset) as usize`, raw `extent_logical_offset + extent_length`, raw `self.offset + extent_phys_block * block_size + read_start_in_extent`, raw `total_to_read - dest_offset`, or unchecked `bytes_filled += copy_len` arithmetic — use checked range-length helpers, checked extent-end and physical-offset assembly, and checked destination bookkeeping so malformed APFS extent metadata cannot underflow or wrap file reads.
+- Compute the APFS read clamp in `crates/ffx-common/src/filesystem/apfs_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/apfs_driver.rs` with raw `offset + size as u64` arithmetic — use checked or saturating clamping first so oversized chunk requests cannot overflow before the file-boundary guard runs.
+- Compute APFS B-tree TOC/key/value offsets or reserve TOC vectors in `crates/ffx-common/src/filesystem/apfs_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/apfs_driver.rs` with raw `toc_offset + ...`, `key_area_offset + ...`, `key_area_offset + kvloc.key_offset`, `block_size - val_offset - val_len`, or direct `Vec::with_capacity(nkeys)` reservation — use checked addition/subtraction plus fallible TOC reservation so malformed catalog, object-tree, or extent-node metadata cannot overflow, underflow, or request oversized upfront allocations before buffer slicing.
+- Compute APFS extent read lengths, logical extent ends, physical read offsets, or destination copy ranges in `crates/ffx-common/src/filesystem/apfs_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/apfs_driver.rs` with raw `(read_end - offset) as usize`, raw `extent_logical_offset + extent_length`, raw `self.offset + extent_phys_block * block_size + read_start_in_extent`, raw `total_to_read - dest_offset`, or unchecked `bytes_filled += copy_len` arithmetic — use checked range-length helpers, checked extent-end and physical-offset assembly, and checked destination bookkeeping so malformed APFS extent metadata cannot underflow or wrap file reads.
 - Compute the exFAT read slice end in `exfat_driver.rs` with raw `start + size` arithmetic — use checked or saturating slicing so oversized chunk requests degrade safely instead of overflowing before the bounds check runs.
-- Compute exFAT cluster offsets, FAT entry offsets, parsed file sizes, contiguous cluster numbers, or result capacities in `crates/ffx-common/src/filesystem/exfat_driver.rs` or `src-tauri/src/common/filesystem/exfat_driver.rs` with raw reserved-cluster subtraction, unchecked absolute-offset addition, lossy `entry.size as usize`, unchecked `entry.start_cluster + i as u32`, or direct metadata-driven `Vec` capacity allocation — use checked arithmetic and fallible reservation so malformed cluster metadata fails cleanly instead of underflowing, wrapping, or attempting impossible allocations.
+- Compute exFAT cluster offsets, FAT entry offsets, parsed file sizes, contiguous cluster numbers, or result capacities in `crates/ffx-common/src/filesystem/exfat_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/exfat_driver.rs` with raw reserved-cluster subtraction, unchecked absolute-offset addition, lossy `entry.size as usize`, unchecked `entry.start_cluster + i as u32`, or direct metadata-driven `Vec` capacity allocation — use checked arithmetic and fallible reservation so malformed cluster metadata fails cleanly instead of underflowing, wrapping, or attempting impossible allocations.
 - Compute HFS+ catalog record or key offsets in the shared or app-side `hfsplus_driver.rs` copies with raw `record_start + key_size` / `data_offset + ...` arithmetic or a 6-byte key-header minimum — use checked offset math and require the full 8-byte catalog-key header before reading `name_length`.
-- Allocate HFS+ record-offset or node-name buffers in `crates/ffx-common/src/filesystem/hfsplus_driver.rs` or `src-tauri/src/common/filesystem/hfsplus_driver.rs` with direct `Vec::with_capacity` calls from catalog record or name counts — use checked/clamped reservation so malformed catalog metadata cannot trigger oversized upfront allocations.
-- Compute HFS+ catalog-header or fork-read offsets in `crates/ffx-common/src/filesystem/hfsplus_driver.rs` or `src-tauri/src/common/filesystem/hfsplus_driver.rs` with raw `offset + start_block * block_size`, raw `(logical_size - offset) as usize`, raw `extent_logical_start + extent_size`, raw `self.offset + ... + extent_offset`, or raw `extent_size - extent_offset` arithmetic — use checked offset math and bounded read-length helpers so malformed HFS+ extents cannot wrap or underflow during catalog-header reads or file-fork reads.
-- Parse ext directory entries in `crates/ffx-common/src/filesystem/ext_driver.rs` or `src-tauri/src/common/filesystem/ext_driver.rs` with raw `offset + 8 + name_len`, advance `offset` without first validating `rec_len`, or allow names to extend past the current record — use checked record bounds so malformed ext directory metadata cannot read past an entry or step outside the buffer.
-- Build ext block-group descriptor tables in `crates/ffx-common/src/filesystem/ext_driver.rs` or `src-tauri/src/common/filesystem/ext_driver.rs` with unchecked `num_groups * desc_size`, raw `offset + block_size` arithmetic, direct `vec![0; inode_size as usize]` / descriptor-table buffer allocation, direct `Vec::with_capacity(num_groups)` reservation, or by ignoring the byte count returned from `read_at` — validate the table size against the device, reject undersized inode records, use checked descriptor offsets plus fallible inode/descriptor reservation, and parse only the bytes that were actually read so malformed ext metadata cannot overflow allocations or treat the zero-filled tail of the buffer as real descriptors.
-- Compute ext inode-read lengths or data-block offsets in `crates/ffx-common/src/filesystem/ext_driver.rs` or `src-tauri/src/common/filesystem/ext_driver.rs` with raw `file_size - offset`, raw `self.offset + block_num * block_size + offset_in_block`, or unchecked `current_offset += bytes_to_read` arithmetic — use checked subtraction, checked block-offset assembly, and checked rolling offsets so malformed ext inode metadata cannot underflow, wrap, or truncate the remaining-byte calculation before reading file data blocks.
-- Compute NTFS read offsets in `crates/ffx-common/src/filesystem/ntfs_driver.rs` or `src-tauri/src/common/filesystem/ntfs_driver.rs` with raw `self.offset + self.position` arithmetic, raw available-byte subtraction like `file_size - offset` or `self.size - self.position`, cast the remaining byte count directly to `usize`, or accept truncated NTFS boot sectors from `read_at` — clamp read lengths with checked subtraction and checked conversion, reject short boot-sector reads before parsing BPB fields, and validate seek/read offsets so malformed NTFS metadata cannot overflow absolute offsets or silently saturate invalid seeks.
-- Compute NTFS total filesystem size in `crates/ffx-common/src/filesystem/ntfs_driver.rs` or `src-tauri/src/common/filesystem/ntfs_driver.rs` with raw `total_sectors * bytes_per_sector` arithmetic — use checked multiplication so malformed boot-sector metadata fails cleanly instead of wrapping the reported NTFS size.
+- Allocate HFS+ record-offset or node-name buffers in `crates/ffx-common/src/filesystem/hfsplus_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/hfsplus_driver.rs` with direct `Vec::with_capacity` calls from catalog record or name counts — use checked/clamped reservation so malformed catalog metadata cannot trigger oversized upfront allocations.
+- Compute HFS+ catalog-header or fork-read offsets in `crates/ffx-common/src/filesystem/hfsplus_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/hfsplus_driver.rs` with raw `offset + start_block * block_size`, raw `(logical_size - offset) as usize`, raw `extent_logical_start + extent_size`, raw `self.offset + ... + extent_offset`, or raw `extent_size - extent_offset` arithmetic — use checked offset math and bounded read-length helpers so malformed HFS+ extents cannot wrap or underflow during catalog-header reads or file-fork reads.
+- Parse ext directory entries in `crates/ffx-common/src/filesystem/ext_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/ext_driver.rs` with raw `offset + 8 + name_len`, advance `offset` without first validating `rec_len`, or allow names to extend past the current record — use checked record bounds so malformed ext directory metadata cannot read past an entry or step outside the buffer.
+- Build ext block-group descriptor tables in `crates/ffx-common/src/filesystem/ext_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/ext_driver.rs` with unchecked `num_groups * desc_size`, raw `offset + block_size` arithmetic, direct `vec![0; inode_size as usize]` / descriptor-table buffer allocation, direct `Vec::with_capacity(num_groups)` reservation, or by ignoring the byte count returned from `read_at` — validate the table size against the device, reject undersized inode records, use checked descriptor offsets plus fallible inode/descriptor reservation, and parse only the bytes that were actually read so malformed ext metadata cannot overflow allocations or treat the zero-filled tail of the buffer as real descriptors.
+- Compute ext inode-read lengths or data-block offsets in `crates/ffx-common/src/filesystem/ext_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/ext_driver.rs` with raw `file_size - offset`, raw `self.offset + block_num * block_size + offset_in_block`, or unchecked `current_offset += bytes_to_read` arithmetic — use checked subtraction, checked block-offset assembly, and checked rolling offsets so malformed ext inode metadata cannot underflow, wrap, or truncate the remaining-byte calculation before reading file data blocks.
+- Compute NTFS read offsets in `crates/ffx-common/src/filesystem/ntfs_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/ntfs_driver.rs` with raw `self.offset + self.position` arithmetic, raw available-byte subtraction like `file_size - offset` or `self.size - self.position`, cast the remaining byte count directly to `usize`, or accept truncated NTFS boot sectors from `read_at` — clamp read lengths with checked subtraction and checked conversion, reject short boot-sector reads before parsing BPB fields, and validate seek/read offsets so malformed NTFS metadata cannot overflow absolute offsets or silently saturate invalid seeks.
+- Compute NTFS total filesystem size in `crates/ffx-common/src/filesystem/ntfs_driver.rs` or `src-tauri/src/infrastructure/common/filesystem/ntfs_driver.rs` with raw `total_sectors * bytes_per_sector` arithmetic — use checked multiplication so malformed boot-sector metadata fails cleanly instead of wrapping the reported NTFS size.
 - Compute DMG memory block read slices in the shared or app-side `dmg_driver.rs` copies with lossy `u64 -> usize` casts or raw `offset + to_read` / `position + to_read` arithmetic — use checked conversion and bounded slice ends so oversized offsets degrade to EOF safely.
 - Compute GPT entry-array sizes, entry offsets, or byte ranges in the shared or app-side `partition.rs` copies with raw multiplication/subtraction (`num_entries * entry_size`, `i * entry_size`, `end_lba - start_lba + 1`) or unchecked LBA-to-byte conversion — use checked arithmetic so malformed headers cannot overflow allocations, entry slices, or partition sizes.
-- Parse FAT boot sectors in `crates/ffx-common/src/filesystem/fat.rs` or `src-tauri/src/common/filesystem/fat.rs` without checking how many bytes `read_at` actually returned — use the real byte count for BPB, signature, and label parsing so short reads fail cleanly instead of reading the zero-filled tail of the fixed 512-byte buffer.
-- Compute FAT file read lengths, wrapper read offsets, or wrapper seek positions in `crates/ffx-common/src/filesystem/fat.rs` or `src-tauri/src/common/filesystem/fat.rs` with raw `(file_size - offset) as usize` arithmetic, unchecked `self.offset + self.position` addition, or saturating `SeekFrom::Current` / `SeekFrom::End` math — use checked subtraction, bounded `u64 -> usize` conversion, checked absolute-offset math, and checked seek-position helpers so large FAT files cannot truncate the remaining-byte calculation before allocation, overflow the underlying block-device read offset, or silently saturate invalid relative seeks.
+- Parse FAT boot sectors in `crates/ffx-common/src/filesystem/fat.rs` or `src-tauri/src/infrastructure/common/filesystem/fat.rs` without checking how many bytes `read_at` actually returned — use the real byte count for BPB, signature, and label parsing so short reads fail cleanly instead of reading the zero-filled tail of the fixed 512-byte buffer.
+- Compute FAT file read lengths, wrapper read offsets, or wrapper seek positions in `crates/ffx-common/src/filesystem/fat.rs` or `src-tauri/src/infrastructure/common/filesystem/fat.rs` with raw `(file_size - offset) as usize` arithmetic, unchecked `self.offset + self.position` addition, or saturating `SeekFrom::Current` / `SeekFrom::End` math — use checked subtraction, bounded `u64 -> usize` conversion, checked absolute-offset math, and checked seek-position helpers so large FAT files cannot truncate the remaining-byte calculation before allocation, overflow the underlying block-device read offset, or silently saturate invalid relative seeks.
 - Compute AFF4 bevy chunk ranges in `crates/ffx-aff4/src/reader.rs` with raw `entry.offset as usize..entry.offset as usize + entry.length as usize` slicing, divide by unchecked `chunk_size` / `chunks_per_segment` values, or add map ranges in `crates/ffx-aff4/src/map.rs` with unchecked `mapped_offset + length` / `target_offset + delta` arithmetic — validate the stream layout first and use checked AFF4 range bounds so malformed metadata returns `InvalidContainer`, `InvalidBevyIndex`, or `None` instead of panicking or wrapping.
 - Parse AFF4 Turtle string literals in `crates/ffx-aff4/src/rdf.rs` without assuming a closing quote or a complete escape sequence — track the closing quote first and only inspect typed-literal suffix text after it exists so malformed RDF strings cannot step past the token end or slice suffix text from an unterminated literal.
 - Compute archive file read slice ends in `crates/ffx-archive/src/vfs.rs` with raw `start + size` arithmetic — use checked or saturating slicing so oversized chunk requests degrade safely instead of overflowing before the bounds check runs.
@@ -2373,7 +2361,7 @@ Parsers for forensic tool output databases, enabling CORE-FFX to read case data 
 | Autopsy | `autopsy.rs` | .aut files + autopsy.db | `AutopsyCaseInfo`, `AutopsyDataSource`, `AutopsyArtifactCategory`, `AutopsyTag` |
 | Detection | `detection.rs` | Auto-detect tool type | `ProcessedDbType` enum |
 
-**Adding a new parser**: Create module in `processed/`, add `pub mod` to `mod.rs`, add Tauri commands to `commands.rs`, register in `lib.rs`, and add detection logic to `detection.rs`.
+**Adding a new parser**: Create module in `processed/`, add `pub mod` to `mod.rs`, add Tauri commands to `commands.rs`, register in `app/full.rs`, and add detection logic to `detection.rs`.
 
 ---
 
@@ -2702,7 +2690,7 @@ The toolbar's `ProjectLocationSelector` is a `<select>` driven by `scanDir` (the
 
 5. **Older projects: derive locations in step 1b.** When loading a `.cffx` without a `locations` field, `handleLoadProject` must derive locations from `cached_databases`, `loaded_paths`, and `case_documents_cache` and call `updateLocations()` so the toolbar dropdown is populated.
 
-Key files: `src/hooks/project/projectSetup.ts` (handleProjectSetupComplete — folder creation + project setup), `src/hooks/project/projectHelpers.ts` (handleLoadProject), `src/App.tsx` (Toolbar props, session restore), `src/components/toolbar/toolbarHelpers.ts` (buildProjectLocations).
+Key files: `src/features/projects/state/projectSetup.ts` (handleProjectSetupComplete — folder creation + project setup), `src/features/projects/state/projectHelpers.ts` (handleLoadProject), `src/app/AppShell.tsx` (Toolbar props, session restore), `src/features/workspace/components/toolbar/toolbarHelpers.ts` (buildProjectLocations).
 
 ### UI Layout Invariants (Title Bar, Toolbar, Quick Actions, StatusBar)
 
@@ -2714,7 +2702,7 @@ The application shell has a strict layout hierarchy. **Do NOT re-add removed ele
 - ✅ Quick Actions toggle button (⚡ `HiOutlineBolt` icon) — toggles `showQuickActions` signal, positioned `ml-auto`
 - ❌ Do NOT add app name (`brand-name`), tagline (`brand-tag`), status indicator (`header-status`/`status-dot`), or `ProfileSelector` back to the title bar
 
-**Toolbar (`src/components/Toolbar.tsx`):**
+**Toolbar (`src/features/workspace/components/Toolbar.tsx`):**
 - ✅ Save dropdown (Save, Save As, Auto-save toggle)
 - ✅ `ProjectLocationSelector` (evidence path, processed DB, case docs dropdown)
 - ✅ Scan button
@@ -2726,35 +2714,35 @@ The application shell has a strict layout hierarchy. **Do NOT re-add removed ele
 - The `recursiveScan` signal in `useFileManager.ts` defaults to `true` and there is **no UI toggle** for it. Directory scanning is always recursive.
 - The signal and its setter still exist in `useFileManager` for API compatibility, but no component sets it to `false`.
 
-**Quick Actions Bar (`src/components/QuickActionsBar.tsx`):**
+**Quick Actions Bar (`src/features/workspace/components/QuickActionsBar.tsx`):**
 - Hidden by default — controlled by `showQuickActions` signal (default `false`) in App.tsx
 - Toggled via the ⚡ button in the title bar
 - Wrapped in `<Show when={showQuickActions()}>` in App.tsx
 - ❌ Do NOT make it visible by default or remove the `<Show>` wrapper
 
-**StatusBar (`src/components/StatusBar.tsx`):**
+**StatusBar (`src/features/workspace/components/StatusBar.tsx`):**
 - Shows evidence counts (discovered, selected, total size), system stats, progress items, and auto-save status
 - ✅ Also shows project stats: activity events (`HiOutlineClipboardDocumentList`), bookmarks (`HiOutlineBookmark`), notes (`HiOutlineDocumentText`) — conditionally rendered when any count > 0
 - `StatusBarProps` includes: `activityCount`, `bookmarkCount`, `noteCount` (all optional numbers)
 - Passed from App.tsx: `activityCount={projectManager.project()?.activity_log?.length ?? 0}`, `bookmarkCount={projectManager.bookmarkCount()}`, `noteCount={projectManager.noteCount()}`
 
 **Profile Selector:**
-- Lives in the **project setup wizard** (`src/components/wizard/ConfigureLocationsStep.tsx`), NOT in the title bar or toolbar
+- Lives in the **project setup wizard** (`src/features/projects/components/wizard/ConfigureLocationsStep.tsx`), NOT in the title bar or toolbar
 - Rendered in a "Workspace Profile" section after the "Project Name" field
 - `ConfigureLocationsStep` accepts optional `onProfileChange?: (profileId: string) => void` prop
 - `ProfileSelector` internally uses `useWorkspaceProfiles` hook — no state threading needed
 
 **User Confirm Modal:**
-- `UserConfirmModal` (`src/components/project/UserConfirmModal.tsx`) shows on project open/create when `confirmUserOnProjectOpen` is true and user profiles exist
+- `UserConfirmModal` (`src/features/projects/components/project/UserConfirmModal.tsx`) shows on project open/create when `confirmUserOnProjectOpen` is true and user profiles exist
 - Triggered by `createEffect` in App.tsx watching `projectManager.hasProject()` transition false→true
 - Allows selecting active profile, shows profile details, and applies profile to preferences on confirm
 - "Skip" closes without applying; "Open Settings" navigates to SettingsPanel
 
-**Key files:** `src/App.tsx` (shell layout, signals), `src/components/Toolbar.tsx` (toolbar content), `src/components/StatusBar.tsx` (status bar), `src/components/QuickActionsBar.tsx` (quick actions), `src/components/wizard/ConfigureLocationsStep.tsx` (profile selector), `src/components/project/UserConfirmModal.tsx` (profile confirmation modal), `src/hooks/useFileManager.ts` (recursive scan signal), `src/hooks/useMenuActions.ts` (native menu bridge), `src-tauri/src/menu.rs` (native menu bar).
+**Key files:** `src/app/AppShell.tsx` (shell layout, signals), `src/features/workspace/components/Toolbar.tsx` (toolbar content), `src/features/workspace/components/StatusBar.tsx` (status bar), `src/features/workspace/components/QuickActionsBar.tsx` (quick actions), `src/features/projects/components/wizard/ConfigureLocationsStep.tsx` (profile selector), `src/features/projects/components/project/UserConfirmModal.tsx` (profile confirmation modal), `src/features/evidence/hooks/useFileManager.ts` (recursive scan signal), `src/app/hooks/useMenuActions.ts` (native menu bridge), `src-tauri/src/app/menu.rs` (native menu bar).
 
 ### Right Panel UI Standard
 
-The right panel (`src/components/layout/RightPanel.tsx`) renders metadata, activity, linked data, and tree views. **All right-panel sub-components MUST follow the shared primitives** defined in `src/components/viewerMetadata/shared.tsx` to ensure visual consistency.
+The right panel (`src/features/workspace/components/layout/RightPanel.tsx`) renders metadata, activity, linked data, and tree views. **All right-panel sub-components MUST follow the shared primitives** defined in `src/features/viewers/components/viewerMetadata/shared.tsx` to ensure visual consistency.
 
 **Shared Primitives (import from `viewerMetadata/shared`):**
 
@@ -2795,7 +2783,7 @@ The right panel (`src/components/layout/RightPanel.tsx`) renders metadata, activ
 
 **Collapse Icons:** Always use `ChevronDownIcon`/`ChevronRightIcon` from `../icons` (plain SVG), sized `w-3 h-3`. Do NOT use `HiOutlineChevronDown`/`HiOutlineChevronRight` heroicons in collapsible headers — those are for non-collapsible interactive elements.
 
-**Exception:** `MetadataPanel` (hex metadata, `src/components/metadata/`) is exempt from these rules because it uses a unique 3-column grid layout (key / value / offset) with region-click navigation. It may maintain its own styling.
+**Exception:** `MetadataPanel` (hex metadata, `src/features/viewers/components/metadata/`) is exempt from these rules because it uses a unique 3-column grid layout (key / value / offset) with region-click navigation. It may maintain its own styling.
 
 **Components using shared primitives:**
 - `viewerMetadata/*Section.tsx` (10 files) — all use `CollapsibleGroup` + `MetadataRow` ✅
@@ -2805,10 +2793,10 @@ The right panel (`src/components/layout/RightPanel.tsx`) renders metadata, activ
 - `activity-panel/SimpleActivityPanelComponent.tsx` — follows header/root pattern ✅
 
 **Key files:**
-- `src/components/viewerMetadata/shared.tsx` — all shared primitives (source of truth)
-- `src/components/viewerMetadata/index.tsx` — barrel re-export
-- `src/components/layout/RightPanel.tsx` — main switcher (6 view modes)
-- `src/components/ViewerMetadataPanel.tsx` — tabbed viewer metadata
+- `src/features/viewers/components/viewerMetadata/shared.tsx` — all shared primitives (source of truth)
+- `src/features/viewers/components/viewerMetadata/index.tsx` — barrel re-export
+- `src/features/workspace/components/layout/RightPanel.tsx` — main switcher (6 view modes)
+- `src/features/viewers/components/ViewerMetadataPanel.tsx` — tabbed viewer metadata
 
 **Do NOT:**
 - Define local `DetailSection`, `DetailRow`, `FieldRow`, or `SummaryRow` components in right-panel files — use the shared primitives
@@ -2847,7 +2835,7 @@ The case documents tree (left panel, "casedocs" tab) uses a **compact single-lin
 
 The `useEntryNavigation` hook still exports `handleCaseDocViewHex`/`handleCaseDocViewText` for programmatic use, but they are not wired into the tree UI.
 
-Key files: `src/components/casedocs/DocumentItem.tsx`, `src/components/CaseDocumentsPanel.tsx`, `src/components/layout/LeftPanelContent.tsx`, `src/components/layout/CollapsiblePanelContent.tsx`, `src/types/viewerMetadata.ts` (FileInfoMetadata), `src/components/ViewerMetadataPanel.tsx` (FileInfoTab), `src/hooks/project/projectHelpers.ts` (createDocumentEntry).
+Key files: `src/features/documents/components/casedocs/DocumentItem.tsx`, `src/features/documents/components/CaseDocumentsPanel.tsx`, `src/features/workspace/components/layout/LeftPanelContent.tsx`, `src/features/workspace/components/layout/CollapsiblePanelContent.tsx`, `src/types/viewerMetadata.ts` (FileInfoMetadata), `src/features/viewers/components/ViewerMetadataPanel.tsx` (FileInfoTab), `src/features/projects/state/projectHelpers.ts` (createDocumentEntry).
 
 ---
 
@@ -2912,25 +2900,25 @@ When text is selected inside a document viewer and the user right-clicks:
 
 | File | Purpose |
 |------|---------|
-| `src/hooks/useTextSelectionMenu.ts` | Text selection context menu hook (bookmark/note/search from selected text) |
-| `src/hooks/useAppActions.ts` | File-level context menu items (Bookmark + Add Note) in `getFileContextMenuItems()` |
-| `src/hooks/project/useBookmarks.ts` | Bookmark CRUD + signal management |
-| `src/hooks/project/useNotes.ts` | Note CRUD + signal management |
-| `src/components/container-viewer/ContainerEntryViewer.tsx` | Wraps all sub-viewers with `onContextMenu` for text selection |
-| `src/components/container-viewer/types.ts` | `onBookmarkSelection`, `onNoteFromSelection`, `onSearchSelection` callback props |
-| `src/components/search/types.ts` | `initialQuery` and `onInitialQueryConsumed` on `SearchPanelProps` |
-| `src/components/search/SearchPanelComponent.tsx` | Consumes `initialQuery` via `createEffect` |
-| `src/components/bookmarks/BookmarksPanel.tsx` | Bookmark list with search/filter/edit/remove |
-| `src/components/notes/NotesPanel.tsx` | Notes list with search/filter + create/edit/remove |
-| `src/components/notes/NoteItem.tsx` | Individual note display row |
-| `src/components/notes/NoteEditDialog.tsx` | Create/edit modal for notes |
-| `src/components/notes/helpers.ts` | Icon/label/formatting utilities |
-| `src/components/notes/types.ts` | Type definitions + NOTE_PRIORITIES |
-| `src/components/layout/LeftPanelContent.tsx` | Sub-tabbed view (bookmarkNotesTab signal) |
-| `src/components/layout/sidebar/Sidebar.tsx` | Combined badge count + "Bookmarks & Notes" title |
-| `src/components/layout/AppModals.tsx` | Passes `searchInitialQuery` / `onSearchInitialQueryConsumed` to SearchPanel |
-| `src/components/help/sections/BookmarksNotes.tsx` | Help documentation |
-| `src/components/help/sections/Tutorial.tsx` | Tutorial Step 7: Bookmark & Annotate Findings |
+| `src/shared/hooks/useTextSelectionMenu.ts` | Text selection context menu hook (bookmark/note/search from selected text) |
+| `src/app/hooks/useAppActions.ts` | File-level context menu items (Bookmark + Add Note) in `getFileContextMenuItems()` |
+| `src/features/projects/state/useBookmarks.ts` | Bookmark CRUD + signal management |
+| `src/features/projects/state/useNotes.ts` | Note CRUD + signal management |
+| `src/features/viewers/components/container-viewer/ContainerEntryViewer.tsx` | Wraps all sub-viewers with `onContextMenu` for text selection |
+| `src/features/viewers/components/container-viewer/types.ts` | `onBookmarkSelection`, `onNoteFromSelection`, `onSearchSelection` callback props |
+| `src/features/search/types.ts` | `initialQuery` and `onInitialQueryConsumed` on `SearchPanelProps` |
+| `src/features/search/components/SearchPanelComponent.tsx` | Consumes `initialQuery` via `createEffect` |
+| `src/features/bookmarks/components/bookmarks/BookmarksPanel.tsx` | Bookmark list with search/filter/edit/remove |
+| `src/features/notes/components/notes/NotesPanel.tsx` | Notes list with search/filter + create/edit/remove |
+| `src/features/notes/components/notes/NoteItem.tsx` | Individual note display row |
+| `src/features/notes/components/notes/NoteEditDialog.tsx` | Create/edit modal for notes |
+| `src/features/notes/components/notes/helpers.ts` | Icon/label/formatting utilities |
+| `src/features/notes/components/notes/types.ts` | Type definitions + NOTE_PRIORITIES |
+| `src/features/workspace/components/layout/LeftPanelContent.tsx` | Sub-tabbed view (bookmarkNotesTab signal) |
+| `src/features/workspace/components/layout/sidebar/Sidebar.tsx` | Combined badge count + "Bookmarks & Notes" title |
+| `src/features/workspace/components/layout/AppModals.tsx` | Passes `searchInitialQuery` / `onSearchInitialQueryConsumed` to SearchPanel |
+| `src/features/onboarding/components/help/sections/BookmarksNotes.tsx` | Help documentation |
+| `src/features/onboarding/components/help/sections/Tutorial.tsx` | Tutorial Step 7: Bookmark & Annotate Findings |
 
 **Do NOT:**
 - Remove the "📑 Bookmark" or "📝 Add Note" items from `getFileContextMenuItems()` — they are the primary entry points for file-level annotations
@@ -2972,19 +2960,19 @@ Archive containers (ZIP, 7z, TAR, GZ, RAR, DMG, ISO, etc.) use a **synthesized d
 3. `ViewerMetadataPanel.tsx` renders `ArchiveSection` with collapsible "Archive Info" and "Entry Details" groups
 
 **Key files:**
-- `src/components/EvidenceTree/hooks/useArchiveTree.ts` — archive tree state, `synthesizeDirectories`, `getArchiveRootEntries`, `getArchiveChildren`, `getAllWithSyntheticDirs`
-- `src/components/EvidenceTree/hooks/useEvidenceTree.ts` — master hook, `getArchiveRootEntries` MUST delegate to `archive.getArchiveRootEntries`
-- `src/components/EvidenceTree.tsx` — renders archive tree, enriches `SelectedEntry.metadata` with archive data
-- `src/components/EvidenceTree/nodes/ArchiveTreeNode.tsx` — recursive archive tree node with nested container support
-- `src/components/EvidenceTree/nodes/VfsTreeNode.tsx` — VFS tree node with nested container support (ZIP inside E01)
-- `src/components/EvidenceTree/nodes/Ad1TreeNode.tsx` — AD1 tree node with nested container support (ZIP inside AD1)
-- `src/components/ContainerEntryViewer.tsx` — builds `ArchiveMetadataSection` for right panel
-- `src/components/ViewerMetadataPanel.tsx` — `ArchiveSection` component renders archive metadata
+- `src/features/evidence/components/EvidenceTree/hooks/useArchiveTree.ts` — archive tree state, `synthesizeDirectories`, `getArchiveRootEntries`, `getArchiveChildren`, `getAllWithSyntheticDirs`
+- `src/features/evidence/components/EvidenceTree/hooks/useEvidenceTree.ts` — master hook, `getArchiveRootEntries` MUST delegate to `archive.getArchiveRootEntries`
+- `src/features/evidence/components/EvidenceTree.tsx` — renders archive tree, enriches `SelectedEntry.metadata` with archive data
+- `src/features/evidence/components/EvidenceTree/nodes/ArchiveTreeNode.tsx` — recursive archive tree node with nested container support
+- `src/features/evidence/components/EvidenceTree/nodes/VfsTreeNode.tsx` — VFS tree node with nested container support (ZIP inside E01)
+- `src/features/evidence/components/EvidenceTree/nodes/Ad1TreeNode.tsx` — AD1 tree node with nested container support (ZIP inside AD1)
+- `src/features/viewers/components/ContainerEntryViewer.tsx` — builds `ArchiveMetadataSection` for right panel
+- `src/features/viewers/components/ViewerMetadataPanel.tsx` — `ArchiveSection` component renders archive metadata
 - `src/types/viewerMetadata.ts` — `ArchiveMetadataSection` interface
 - `src-tauri/src/commands/archive/metadata.rs` — `archive_get_metadata`, `archive_get_tree` backend commands
 - `src-tauri/src/commands/archive/extraction.rs` — `archive_extract_entry`, `archive_read_entry_chunk`
 - `src-tauri/src/commands/container.rs` — archive-entry preview extraction routes through `read_archive_entry_bytes()`
-- `src-tauri/src/archive/libarchive_backend.rs` — `LibarchiveHandler` unified backend for all archive formats
+- `src-tauri/src/adapters/archive/libarchive_backend.rs` — `LibarchiveHandler` unified backend for all archive formats
 
 **Do NOT:**
 - Bypass `synthesizeDirectories()` when listing archive root entries
@@ -3036,12 +3024,12 @@ const isNestedContainer = createMemo(() => !entry.isDir && isNestedContainerFile
 - AD1 section → `Ad1TreeNode` (lines ~414)
 
 **Key files:**
-- `src/components/EvidenceTree/nodes/VfsTreeNode.tsx` — VFS tree node with nested container support, includes `VfsNestedEntryNode`
-- `src/components/EvidenceTree/nodes/Ad1TreeNode.tsx` — AD1 tree node with nested container support, includes `Ad1NestedEntryNode`
-- `src/components/EvidenceTree/nodes/ArchiveTreeNode.tsx` — Archive tree node with nested container support, includes `NestedContainerEntryNode`
-- `src/components/EvidenceTree/nodes/LazyTreeNode.tsx` — Lazy tree node with nested container support for L01/UFED trees, includes `LazyNestedEntryNode`
-- `src/components/EvidenceTree/hooks/useNestedContainers.ts` — shared hook managing nested container state, caching, and IPC
-- `src/components/EvidenceTree/containerDetection.ts` — `isNestedContainerFile()`, `getNestedContainerType()`, `NESTED_CONTAINER_EXTENSIONS`
+- `src/features/evidence/components/EvidenceTree/nodes/VfsTreeNode.tsx` — VFS tree node with nested container support, includes `VfsNestedEntryNode`
+- `src/features/evidence/components/EvidenceTree/nodes/Ad1TreeNode.tsx` — AD1 tree node with nested container support, includes `Ad1NestedEntryNode`
+- `src/features/evidence/components/EvidenceTree/nodes/ArchiveTreeNode.tsx` — Archive tree node with nested container support, includes `NestedContainerEntryNode`
+- `src/features/evidence/components/EvidenceTree/nodes/LazyTreeNode.tsx` — Lazy tree node with nested container support for L01/UFED trees, includes `LazyNestedEntryNode`
+- `src/features/evidence/components/EvidenceTree/hooks/useNestedContainers.ts` — shared hook managing nested container state, caching, and IPC
+- `src/features/evidence/components/EvidenceTree/containerDetection.ts` — `isNestedContainerFile()`, `getNestedContainerType()`, `NESTED_CONTAINER_EXTENSIONS`
 - `src-tauri/src/commands/archive/nested.rs` — `get_or_create_nested_temp()`, `nested_container_get_tree()`, `nested_archive_read_entry_chunk()`
 - `src-tauri/src/commands/container.rs` — `parse_nested_archive_path()`, nested archive extraction routing, and entry context classification
 
@@ -3103,11 +3091,11 @@ isPdf || isImage || isSpreadsheet || isOffice || isTextDocument || isCode || isC
 If you add a new viewer type, you MUST add its type guard to `canPreview()` or it will only work via content detection fallback.
 
 **Key files:**
-- `src/components/ContainerEntryViewer.tsx` — main viewer wrapper, extraction, routing, metadata emission
+- `src/features/viewers/components/ContainerEntryViewer.tsx` — main viewer wrapper, extraction, routing, metadata emission
 - `src/utils/fileTypeUtils.ts` — centralized file type detection (extension arrays and type guards)
-- `src/hooks/useEntryNavigation.ts` — entry selection, sets `entryContentViewMode("auto")`
-- `src/hooks/useCenterPaneTabs.ts` — tab management, `openContainerEntry()`
-- `src/hooks/useAppState.ts` — `entryContentViewMode` signal
+- `src/features/workspace/hooks/useEntryNavigation.ts` — entry selection, sets `entryContentViewMode("auto")`
+- `src/features/workspace/hooks/useCenterPaneTabs.ts` — tab management, `openContainerEntry()`
+- `src/app/hooks/useAppState.ts` — `entryContentViewMode` signal
 - `src-tauri/src/commands/container.rs` — `container_extract_entry_to_temp` backend extraction
 - `src-tauri/src/commands/archive/extraction.rs` — shared archive entry reads, including DMG/ISO archive-style extraction
 - `src-tauri/src/viewer/document/universal.rs` — `UniversalFormat` enum, `from_extension()`, `detect_by_magic()`, `viewer_type()`
@@ -3171,10 +3159,10 @@ Backend (Rust):
     └── Tauri commands: portable_get_status, portable_ensure_dirs
 
 Frontend (TypeScript/SolidJS):
-  src/api/portable.ts            — PortableConfig + PortableStatus interfaces, invoke wrappers
-  src/hooks/usePortableMode.ts   — SolidJS hook, queries backend on mount, reactive signals
-  src/App.tsx                    — calls usePortableMode(), threads to AcquireLayout
-  src/components/acquire/
+  src/infrastructure/tauri/portable.ts            — PortableConfig + PortableStatus interfaces, invoke wrappers
+  src/app/hooks/usePortableMode.ts   — SolidJS hook, queries backend on mount, reactive signals
+  src/app/AppShell.tsx                    — calls usePortableMode(), threads to AcquireLayout
+  src/features/acquisition/components/
     ├── AcquireLayout.tsx        — View routing, isPortable + portableConfig + evidence data props
     └── AcquireDashboard.tsx     — 4-phase workflow dashboard (Project → Identify → Acquire & Package → Verify & Document), portable badge (green) + low-space warning banner
 ```
@@ -3192,11 +3180,11 @@ Frontend (TypeScript/SolidJS):
 |------|---------|
 | `src-tauri/src/commands/portable.rs` | Detection, path management, directory creation, Tauri commands |
 | `src-tauri/src/commands/mod.rs` | `pub mod portable;` registration |
-| `src-tauri/src/lib.rs` | `init_portable_mode()` in `common_setup()`; commands in both `run_full()` and `run_acquire()` |
-| `src/api/portable.ts` | Frontend API — `getPortableStatus()`, `ensurePortableDirs()` |
-| `src/hooks/usePortableMode.ts` | SolidJS hook — `isPortable()`, `config()`, `status()`, `ready()` |
-| `src/components/acquire/AcquireDashboard.tsx` | Portable badge + low-space warning in dashboard top bar |
-| `src/components/acquire/AcquireLayout.tsx` | View routing (dashboard/identify/export/verify/collection) + portable props threading |
+| `src-tauri/src/app/bootstrap.rs` | `init_portable_mode()` in `common_setup()`; commands in both `run_full()` and `run_acquire()` |
+| `src/infrastructure/tauri/portable.ts` | Frontend API — `getPortableStatus()`, `ensurePortableDirs()` |
+| `src/app/hooks/usePortableMode.ts` | SolidJS hook — `isPortable()`, `config()`, `status()`, `ready()` |
+| `src/features/acquisition/components/AcquireDashboard.tsx` | Portable badge + low-space warning in dashboard top bar |
+| `src/features/acquisition/components/AcquireLayout.tsx` | View routing (dashboard/identify/export/verify/collection) + portable props threading |
 
 ### Path Redirection (Zero-Footprint Enforcement)
 
@@ -3298,11 +3286,11 @@ Three locations have `isAcquireEdition()` guards to prevent `.ffxdb` writes in A
 | File | Purpose |
 |------|---------|
 | `src/types/acquisitionSession.ts` | All session types, `ACQUISITION_SESSION_VERSION`, `createEmptySession()` |
-| `src/hooks/acquire/useAcquisitionSession.ts` | Session CRUD hook: `create()`, `load()`, `close()`, mutation methods, debounced save (300ms) |
-| `src/components/acquire/StartSessionDialog.tsx` | Modal dialog: Case Number, Case Name, Examiner, Output Folder |
-| `src/hooks/acquire/useAcquisitionRunner.ts` | `AcquisitionSessionWriter` interface, session recording on acquisition complete/fail |
-| `src/hooks/export/companionHelper.ts` | Edition guards on `dbSync` calls |
-| `src/App.tsx` | Session hook instantiation, `acquireSessionWriter` adapter, `handleLoadSession()`, `handleCreateSession()`, AcquireLayout prop wiring |
+| `src/features/acquisition/hooks/useAcquisitionSession.ts` | Session CRUD hook: `create()`, `load()`, `close()`, mutation methods, debounced save (300ms) |
+| `src/features/acquisition/components/StartSessionDialog.tsx` | Modal dialog: Case Number, Case Name, Examiner, Output Folder |
+| `src/features/acquisition/hooks/useAcquisitionRunner.ts` | `AcquisitionSessionWriter` interface, session recording on acquisition complete/fail |
+| `src/features/export/hooks/companionHelper.ts` | Edition guards on `dbSync` calls |
+| `src/app/AppShell.tsx` | Session hook instantiation, `acquireSessionWriter` adapter, `handleLoadSession()`, `handleCreateSession()`, AcquireLayout prop wiring |
 | `src-tauri/src/commands/system.rs` | `read_text_file` command (session file I/O) |
 
 ### AcquisitionSessionWriter Interface
@@ -3363,16 +3351,16 @@ The Acquire edition (`VITE_EDITION=acquire`) replaces the full CORE-FFX three-pa
 
 | File | Purpose |
 |------|---------|
-| `src/App.tsx` | Edition gating, browse mode layout, acquireView/acquireExportMode signals, sidebar auto-open effect |
-| `src/components/acquire/AcquireLayout.tsx` | View routing (dashboard/identify/export/verify/collection), props threading, lifted Identify state, `pendingVerifyFiles` signal for quick-hash flow |
-| `src/components/acquire/AcquireDashboard.tsx` | 4-phase workflow dashboard launcher (Project → Identify → Acquire & Package → Verify & Document) + portable badge + low-space warning + recent acquisitions history + recent projects list + quick verify button |
-| `src/components/acquire/AcquireIdentifyView.tsx` | Dedicated identify-system flow with system scan, evidence-folder creation, shared drive browser, and right-side system info panel |
-| `src/components/acquire/AcquireCollectionView.tsx` | Dedicated Acquire collection shell that wraps `EvidenceCollectionPanel` and optional `SystemInfoPanel` |
-| `src/components/acquire/AcquireExportView.tsx` | Wraps ExportPanel with back nav + `initialMode` + `pendingExportMode` props; wires DriveTreeBrowser `onAcquireSource`; provides the outer Acquire flow shell |
-| `src/components/acquire/AcquireVerifyView.tsx` | Hash verification with batch_hash, per-file progress bars, `initialFiles` prop for quick-hash pre-population, and reduced header chrome |
-| `src/components/acquire/AcquireTriageView.tsx` | Standalone quick triage workflow with flat sections and result summary |
-| `src/components/acquire/AcquireProcessShell.tsx` | Shared process-shell wrapper (back button, title bar, `headerActions` slot) used by all non-dashboard Acquire views |
-| `src/components/acquire/acquire.css` | Acquire-only shell/layout styles including flat process sections and minimal workflow headers |
+| `src/app/AppShell.tsx` | Edition gating, browse mode layout, acquireView/acquireExportMode signals, sidebar auto-open effect |
+| `src/features/acquisition/components/AcquireLayout.tsx` | View routing (dashboard/identify/export/verify/collection), props threading, lifted Identify state, `pendingVerifyFiles` signal for quick-hash flow |
+| `src/features/acquisition/components/AcquireDashboard.tsx` | 4-phase workflow dashboard launcher (Project → Identify → Acquire & Package → Verify & Document) + portable badge + low-space warning + recent acquisitions history + recent projects list + quick verify button |
+| `src/features/acquisition/components/AcquireIdentifyView.tsx` | Dedicated identify-system flow with system scan, evidence-folder creation, shared drive browser, and right-side system info panel |
+| `src/features/acquisition/components/AcquireCollectionView.tsx` | Dedicated Acquire collection shell that wraps `EvidenceCollectionPanel` and optional `SystemInfoPanel` |
+| `src/features/acquisition/components/AcquireExportView.tsx` | Wraps ExportPanel with back nav + `initialMode` + `pendingExportMode` props; wires DriveTreeBrowser `onAcquireSource`; provides the outer Acquire flow shell |
+| `src/features/acquisition/components/AcquireVerifyView.tsx` | Hash verification with batch_hash, per-file progress bars, `initialFiles` prop for quick-hash pre-population, and reduced header chrome |
+| `src/features/acquisition/components/AcquireTriageView.tsx` | Standalone quick triage workflow with flat sections and result summary |
+| `src/features/acquisition/components/AcquireProcessShell.tsx` | Shared process-shell wrapper (back button, title bar, `headerActions` slot) used by all non-dashboard Acquire views |
+| `src/features/acquisition/components/acquire.css` | Acquire-only shell/layout styles including flat process sections and minimal workflow headers |
 | `src/utils/edition.ts` | `isAcquireEdition()`, `isFullEdition()` |
 
 **Do NOT:**
@@ -3398,10 +3386,10 @@ The Acquire edition uses a **simplified project setup wizard** that hides fields
 
 Key files:
 - `src/templates/project/acquire-folder-template.json` — minimal 4-folder template
-- `src/components/wizard/ConfigureLocationsStep.tsx` — `isAcquireMode` prop gates Processed DB, Case Documents, Workspace Profile sections
-- `src/components/project-wizard/useWizardState.ts` — skips processed DB/case doc scanning when `isAcquireEdition()`
-- `src/components/project-wizard/ProjectSetupWizard.tsx` — passes `isAcquireMode={isAcquireEdition()}` to ConfigureLocationsStep
-- `src/hooks/project/projectSetup.ts` — uses `acquireFolderTemplate` when `isAcquireEdition()`
+- `src/features/projects/components/wizard/ConfigureLocationsStep.tsx` — `isAcquireMode` prop gates Processed DB, Case Documents, Workspace Profile sections
+- `src/features/projects/components/project-wizard/useWizardState.ts` — skips processed DB/case doc scanning when `isAcquireEdition()`
+- `src/features/projects/components/project-wizard/ProjectSetupWizard.tsx` — passes `isAcquireMode={isAcquireEdition()}` to ConfigureLocationsStep
+- `src/features/projects/state/projectSetup.ts` — uses `acquireFolderTemplate` when `isAcquireEdition()`
 
 **Do NOT:**
 - Remove `isAcquireMode` prop from `ConfigureLocationsStep` — it gates the 3 hidden sections
@@ -3447,17 +3435,17 @@ The Acquire edition has moved to the standalone **CORE-ACQ** repository. The rem
 | `src/utils/edition.ts` | `isAcquireEdition()`, `isFullEdition()`, `APP_NAME`, `APP_SHORT` |
 
 **Do NOT:**
-- Import review-only modules (`search/`, `dedup/`, `processed/`, `report/`, `workspace_profile*`) from any file under `src/components/acquire/` or `src/hooks/acquire/`
+- Import review-only modules (`search/`, `dedup/`, `processed/`, `report/`, `workspace_profile*`) from any file under `src/features/acquisition/components/` or `src/features/acquisition/hooks/`
 - Add new cross-boundary imports from acquire files without adding them to `ALLOWED_CROSS_BOUNDARY` in `scripts/lint-acquire-boundary.sh`
 - Reintroduce CORE-Acquisition build or release jobs to `.github/workflows/tests.yml` or `.github/workflows/release.yml` — standalone acquire builds belong in CORE-ACQ
 - Import review-only APIs (`dedup`, `projectMerge`, `search`) from acquire hooks or components
-- Modify `run_acquire()` in `lib.rs` to include review-only commands (search, dedup, viewer::document, report, processed)
+- Modify `run_acquire()` in `app/acquire.rs` to include review-only commands (search, dedup, viewer::document, report, processed)
 
 ---
 
 ### Acquire & Export Panel Architecture (Unified)
 
-The Export Panel (`src/components/export-panel/ExportPanelComponent.tsx`) is a **unified acquisition and export panel** shared by both the full CORE-FFX edition and the CORE Acquire edition. It provides eight forensic modes:
+The Export Panel (`src/features/export/components/export-panel/ExportPanelComponent.tsx`) is a **unified acquisition and export panel** shared by both the full CORE-FFX edition and the CORE Acquire edition. It provides eight forensic modes:
 
 | Mode | Label | Component | Output Format | Backend |
 |------|-------|-----------|---------------|---------|
@@ -3479,7 +3467,7 @@ The Acquire edition's `AcquireLayout` routes all imaging/export actions through 
 
 `AcquireExportView` also manages a `pendingMode` signal wired to `ExportPanel`'s `pendingExportMode` prop. When a user right-clicks a drive or file in the inline `DriveTreeBrowser` and selects an acquisition mode (E01/L01/Export), the `onAcquireSource` callback triggers `setPendingMode(mode)`, which the ExportPanel consumes to switch to the correct mode tab. The pending mode is cleared alongside pending sources in `onPendingSourcesConsumed`.
 
-**Shared sub-components (`src/components/export-panel/` + `src/components/export/`):**
+**Shared sub-components (`src/features/export/components/export-panel/` + `src/features/export/components/export/`):**
 
 | Component | Purpose |
 |-----------|---------|
@@ -3537,7 +3525,7 @@ All export modes default to **no compression** and **2 GB split size**. These de
 
 #### SplitSizeSelector Conventions
 
-`SplitSizeSelector` (`src/components/export/SplitSizeSelector.tsx`) is the **sole UI for split/segment size selection** across all export modes. It replaces raw number inputs.
+`SplitSizeSelector` (`src/features/export/components/export/SplitSizeSelector.tsx`) is the **sole UI for split/segment size selection** across all export modes. It replaces raw number inputs.
 
 **`SPLIT_SIZE_OPTIONS` presets (values in MB):**
 
@@ -3589,7 +3577,7 @@ const [mountDrivesReadOnly, setMountDrivesReadOnly] = createSignal(false);
 
 #### Sidebar Drive Panel — Bidirectional Sync with Export
 
-The **DriveSourcePanel** (`src/components/drives/DriveSourcePanel.tsx`) is a left sidebar panel (tab: `"drives"`, gated by `reportExport` module) that lets users browse drives/volumes and select sources for export. It uses **live bidirectional sync** — checking/unchecking items in the drive panel instantly adds/removes them from the Export Panel's source list.
+The **DriveSourcePanel** (`src/features/acquisition/components/drives/DriveSourcePanel.tsx`) is a left sidebar panel (tab: `"drives"`, gated by `reportExport` module) that lets users browse drives/volumes and select sources for export. It uses **live bidirectional sync** — checking/unchecking items in the drive panel instantly adds/removes them from the Export Panel's source list.
 
 **Data flow (add):**
 1. User checks a file/folder in DriveSourcePanel → `toggleSelect()` calls `props.onSourceAdd(path)`
@@ -3622,41 +3610,41 @@ const [pendingRemoveSources, setPendingRemoveSources] = createSignal<string[]>([
 ```
 
 **Key files:**
-- `src/components/drives/DriveSourcePanel.tsx` — sidebar drive/volume browser with live sync callbacks
-- `src/components/export-panel/ExportPanelComponent.tsx` — main composition component (unified panel)
-- `src/components/export-panel/ExportHeader.tsx` — mode tab selector with "Acquire & Export" header
-- `src/components/export-panel/ExportSourceSection.tsx` — source file/folder picker + inline DriveTreeBrowser
-- `src/components/export-panel/DriveTreeBrowser.tsx` — reusable inline drive/volume browser with lazy-loaded directory trees, 15-second auto-refresh polling for drive hot-plug detection, and right-click context menu (`onAcquireSource` prop) for selecting acquisition mode (E01 Physical / L01 Logical / Export 7z)
-- `src/components/export/SplitSizeSelector.tsx` — shared split size dropdown
-- `src/components/export/CaseMetadataSection.tsx` — shared case metadata inputs
-- `src/components/export/DriveSelector.tsx` — modal picker for system drives with read-only mount toggle
-- `src/components/export/PhysicalImageMode.tsx` — E01 creation UI
-- `src/components/export/LogicalImageMode.tsx` — L01 creation UI
-- `src/components/export/Aff4ImageMode.tsx` — AFF4 creation UI (image name, compression, multi-select hash, case metadata)
-- `src/components/export/NativeExportMode.tsx` — 7z/file export UI with forensic presets
-- `src/components/export/ToolsMode.tsx` — archive test/repair/validate UI
-- `src/components/export/MemoryMode.tsx` — live RAM capture UI (info, options, progress, results)
-- `src/components/ExportPanel.tsx` — orchestrator (state, conversion, IPC)
+- `src/features/acquisition/components/drives/DriveSourcePanel.tsx` — sidebar drive/volume browser with live sync callbacks
+- `src/features/export/components/export-panel/ExportPanelComponent.tsx` — main composition component (unified panel)
+- `src/features/export/components/export-panel/ExportHeader.tsx` — mode tab selector with "Acquire & Export" header
+- `src/features/export/components/export-panel/ExportSourceSection.tsx` — source file/folder picker + inline DriveTreeBrowser
+- `src/features/export/components/export-panel/DriveTreeBrowser.tsx` — reusable inline drive/volume browser with lazy-loaded directory trees, 15-second auto-refresh polling for drive hot-plug detection, and right-click context menu (`onAcquireSource` prop) for selecting acquisition mode (E01 Physical / L01 Logical / Export 7z)
+- `src/features/export/components/export/SplitSizeSelector.tsx` — shared split size dropdown
+- `src/features/export/components/export/CaseMetadataSection.tsx` — shared case metadata inputs
+- `src/features/export/components/export/DriveSelector.tsx` — modal picker for system drives with read-only mount toggle
+- `src/features/export/components/export/PhysicalImageMode.tsx` — E01 creation UI
+- `src/features/export/components/export/LogicalImageMode.tsx` — L01 creation UI
+- `src/features/export/components/export/Aff4ImageMode.tsx` — AFF4 creation UI (image name, compression, multi-select hash, case metadata)
+- `src/features/export/components/export/NativeExportMode.tsx` — 7z/file export UI with forensic presets
+- `src/features/export/components/export/ToolsMode.tsx` — archive test/repair/validate UI
+- `src/features/export/components/export/MemoryMode.tsx` — live RAM capture UI (info, options, progress, results)
+- `src/features/export/components/ExportPanel.tsx` — orchestrator (state, conversion, IPC)
 - `src-tauri/examples/logical_container_benchmark.rs` — terminal-runnable logical container benchmark (7z Store, AFF4 Stored, L01 None + reopen + output hashing)
-- `src/components/acquire/AcquireExportView.tsx` — Acquire edition wrapper (passes `initialMode` + `pendingExportMode` to ExportPanel); wires DriveTreeBrowser's `onAcquireSource` to set `pendingMode` signal
-- `src/components/acquire/AcquireLayout.tsx` — Acquire edition root layout (routes physical/logical to unified panel)
-- `src/hooks/export/useNativeExportState.ts` — native file export + 7z archive handlers with DB tracking
-- `src/hooks/export/useL01ExportState.ts` — L01 logical evidence handler with DB tracking
-- `src/hooks/export/useAff4ExportState.ts` — AFF4 export state management with progress, companion files, DB tracking
-- `src/hooks/export/useRawExportState.ts` — Raw export state management with hash toggles, segment size, companion files
-- `src/hooks/export/useExportCommon.ts` — shared export state (sources, destinations, drive handling, `removeSourceByPath`)
-- `src/hooks/export/useMemoryDumpState.ts` — memory capture state/handler hook with DB tracking
-- `src/api/drives.ts` — DriveInfo/MountResult types, listDrives(), remountReadOnly(), restoreMount()
-- `src/api/ewfExport.ts` — E01 export API
-- `src/api/l01Export.ts` — L01 export API
-- `src/api/aff4Export.ts` — AFF4 export API (createAff4Image, cancelAff4Export, progress listener)
-- `src/api/rawExport.ts` — Raw export API (createRawImage, cancelRawExport, buildRawExportOptions)
-- `src/api/exportHistory.ts` — Export history CRUD (getExportHistory, deleteExportRecord)
-- `src/api/fileExport.ts` — CopyResult (includes `operationId`), CopyProgress, ExportOptions
-- `src/api/memory.ts` — MemoryCaptureInfo/Progress/Result types, captureMemory(), cancelMemoryCapture()
-- `src/api/triage.ts` — TriageCategory/Profile/Options/Progress/SecretFinding/Result types, triageCollect(), triageCancel(), listenTriageProgress()
-- `src/hooks/export/useTriageState.ts` — Triage collection state/handler hook with DB tracking
-- `src/components/export/TriageMode.tsx` — Triage mode UI (profile selection, category toggles, secrets scan, results)
+- `src/features/acquisition/components/AcquireExportView.tsx` — Acquire edition wrapper (passes `initialMode` + `pendingExportMode` to ExportPanel); wires DriveTreeBrowser's `onAcquireSource` to set `pendingMode` signal
+- `src/features/acquisition/components/AcquireLayout.tsx` — Acquire edition root layout (routes physical/logical to unified panel)
+- `src/features/export/hooks/useNativeExportState.ts` — native file export + 7z archive handlers with DB tracking
+- `src/features/export/hooks/useL01ExportState.ts` — L01 logical evidence handler with DB tracking
+- `src/features/export/hooks/useAff4ExportState.ts` — AFF4 export state management with progress, companion files, DB tracking
+- `src/features/export/hooks/useRawExportState.ts` — Raw export state management with hash toggles, segment size, companion files
+- `src/features/export/hooks/useExportCommon.ts` — shared export state (sources, destinations, drive handling, `removeSourceByPath`)
+- `src/features/export/hooks/useMemoryDumpState.ts` — memory capture state/handler hook with DB tracking
+- `src/features/acquisition/api/drives.ts` — DriveInfo/MountResult types, listDrives(), remountReadOnly(), restoreMount()
+- `src/features/export/api/ewfExport.ts` — E01 export API
+- `src/features/export/api/l01Export.ts` — L01 export API
+- `src/features/export/api/aff4Export.ts` — AFF4 export API (createAff4Image, cancelAff4Export, progress listener)
+- `src/features/export/api/rawExport.ts` — Raw export API (createRawImage, cancelRawExport, buildRawExportOptions)
+- `src/features/export/api/exportHistory.ts` — Export history CRUD (getExportHistory, deleteExportRecord)
+- `src/features/export/api/fileExport.ts` — CopyResult (includes `operationId`), CopyProgress, ExportOptions
+- `src/features/acquisition/api/memory.ts` — MemoryCaptureInfo/Progress/Result types, captureMemory(), cancelMemoryCapture()
+- `src/features/triage/api/triage.ts` — TriageCategory/Profile/Options/Progress/SecretFinding/Result types, triageCollect(), triageCancel(), listenTriageProgress()
+- `src/features/export/hooks/useTriageState.ts` — Triage collection state/handler hook with DB tracking
+- `src/features/export/components/export/TriageMode.tsx` — Triage mode UI (profile selection, category toggles, secrets scan, results)
 - `src-tauri/src/commands/triage.rs` — Forensic triage collection + credential/secret scanning (platform-specific artifacts, 30+ secret patterns)
 - `src-tauri/src/commands/system.rs` — list_drives, remount_read_only, restore_mount
 - `src-tauri/src/commands/ewf_export.rs` — ewf_create_image (+ walk_dir_files for folder support)
@@ -3669,9 +3657,9 @@ const [pendingRemoveSources, setPendingRemoveSources] = createSignal<string[]>([
 
 All export operations (E01, L01, AFF4, Raw, 7z archive, native file copy) are tracked in the `export_history` table via `dbSync.insertExport()` (on start) and `dbSync.updateExport()` (on completion/failure). Each export gets a unique ID (e.g., `l01-1719842300000`, `aff4-1719842300000`, `raw-1719842300000`, `archive-1719842300000`, `file-export-1719842300000`).
 
-**Type alignment:** `DbExportRecord` in `src/types/projectDb.ts` ↔ `DbExportRecord` in `src-tauri/src/project_db/types.rs`.
+**Type alignment:** `DbExportRecord` in `src/types/projectDb.ts` ↔ `DbExportRecord` in `src-tauri/src/storage/project_db/types.rs`.
 
-**Tauri commands:** `project_db_insert_export`, `project_db_update_export`, `project_db_get_exports`, `project_db_delete_export` (all registered in `lib.rs`).
+**Tauri commands:** `project_db_insert_export`, `project_db_update_export`, `project_db_get_exports`, `project_db_delete_export` (registered in the edition handler lists in `app/`).
 
 **Sync layer:** `dbSync.insertExport(record)` and `dbSync.updateExport(record)` in `useProjectDbSync.ts`.
 
@@ -3788,11 +3776,11 @@ All hooks capture source paths **before** `clearAllSources()` runs (via `[...com
 | File | Purpose |
 |------|---------|
 | `src-tauri/src/commands/companion.rs` | Rust backend: `write_companion_file`, `read_companion_file`, `find_companion_file`, `scan_for_acquisitions` |
-| `src/api/companion.ts` | TypeScript API types + invoke wrappers |
-| `src/api/importAcquisitions.ts` | `DiscoveredAcquisition`, `ImportResult` types + `scanForAcquisitions()` invoke wrapper |
-| `src/hooks/export/companionHelper.ts` | `handleAcquisitionComplete()` — writes companion + creates evidence collection record |
-| `src/hooks/useImportAcquisitions.ts` | Import acquisitions hook — scan, select, import logic + dbSync integration |
-| `src/components/import/ImportAcquisitionsWizard.tsx` | 3-step modal wizard: Scan → Review → Results |
+| `src/features/export/api/companion.ts` | TypeScript API types + invoke wrappers |
+| `src/features/acquisition/api/importAcquisitions.ts` | `DiscoveredAcquisition`, `ImportResult` types + `scanForAcquisitions()` invoke wrapper |
+| `src/features/export/hooks/companionHelper.ts` | `handleAcquisitionComplete()` — writes companion + creates evidence collection record |
+| `src/features/acquisition/hooks/useImportAcquisitions.ts` | Import acquisitions hook — scan, select, import logic + dbSync integration |
+| `src/features/acquisition/components/import/ImportAcquisitionsWizard.tsx` | 3-step modal wizard: Scan → Review → Results |
 
 ### Import Acquisitions (Companion File Discovery)
 
@@ -3834,9 +3822,9 @@ Tools → "Import Acquisitions"
 | File | Purpose |
 |------|---------||
 | `src-tauri/src/commands/companion.rs` | `scan_for_acquisitions` — recursive dir walk, parses `.ffx-companion.json` files |
-| `src/api/importAcquisitions.ts` | `DiscoveredAcquisition`, `ImportResult` types + invoke wrapper |
-| `src/hooks/useImportAcquisitions.ts` | Hook: `scan`, `toggleSelect`, `selectAll`, `deselectAll`, `importSelected`, `reset` |
-| `src/components/import/ImportAcquisitionsWizard.tsx` | 3-step modal wizard with `AcquisitionCard` sub-component |
+| `src/features/acquisition/api/importAcquisitions.ts` | `DiscoveredAcquisition`, `ImportResult` types + invoke wrapper |
+| `src/features/acquisition/hooks/useImportAcquisitions.ts` | Hook: `scan`, `toggleSelect`, `selectAll`, `deselectAll`, `importSelected`, `reset` |
+| `src/features/acquisition/components/import/ImportAcquisitionsWizard.tsx` | 3-step modal wizard with `AcquisitionCard` sub-component |
 
 #### Do NOT
 
@@ -3845,7 +3833,7 @@ Tools → "Import Acquisitions"
 - Remove the source capture (`[...common.sources()]`) before async operations — `clearAllSources()` runs synchronously after `invoke()` starts
 - Remove `handleAcquisitionComplete` imports from any export hook — companion creation will silently stop for that mode
 - Change the companion file naming convention — `.ffx-companion.json` suffix is used by `find_companion_file` and `scan_for_acquisitions` for discovery
-- Remove companion commands from `run_acquire()` in `lib.rs` — the Acquire edition needs them too
+- Remove companion commands from `run_acquire()` in `app/acquire.rs` — the Acquire edition needs them too
 - Remove `scan_for_acquisitions` from either `run_full()` or `run_acquire()` command registration — both editions need import capability
 - Remove `import-acquisitions` from `PROJECT_DEPENDENT_IDS` in `menu.rs` — importing requires an open project to write to `.ffxdb`
 - Use `dbSync.insertHash` for imported hashes — use `dbSync.insertHash` with `source: "imported"` to distinguish from computed hashes
@@ -3879,7 +3867,7 @@ The COC data model and UI follow a standardized chain of custody form structure 
 7. Transfer Records (Relinquished By, Received By, Date, Purpose, Storage Class, Storage Detail, Date Entered, Method)
 8. Final Disposition (Disposition, By, Returned To, Destruction Date, Notes)
 
-**COC Prefill** (`src/components/report/wizard/utils/cocPrefill.ts`):
+**COC Prefill** (`src/features/reporting/components/report/wizard/utils/cocPrefill.ts`):
 - `prefillCocFromContainer(group, info, caseNum, examiner, caseTitle)` — maps E01/AD1/UFED container metadata to COCItem fields
 - `overlayCocFromCollection(item, collection, collectedItem)` — enriches COCItem with evidence collection form data
 - Auto-populate in `COCFormSection` now uses `prefillCocFromContainer` + `fileInfoMap` + `fileHashMap` to richly populate COC items instead of just filename + "HardDrive"
@@ -3948,15 +3936,15 @@ The COC data model and UI follow a standardized chain of custody form structure 
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/src/project_db/` | Module directory: `schema.rs` (v9), `forensic.rs` (COC CRUD), `collections.rs` (evidence collections), `types.rs` (all DB types) |
+| `src-tauri/src/storage/project_db/` | Module directory: `schema.rs` (v9), `forensic.rs` (COC CRUD), `collections.rs` (evidence collections), `types.rs` (all DB types) |
 | `src-tauri/src/commands/project_db/` | Module directory: `forensic.rs` (COC commands), `collections.rs` (evidence collection commands) |
 | `src/types/projectDb.ts` | `DbCocItem`, `DbCocAmendment`, `DbCocAuditEntry` TS interfaces |
-| `src/hooks/project/useProjectDbSync.ts` | Fire-and-forget sync functions (use `cocDbSync.ts` for awaitable COC/collection saves) |
-| `src/components/report/types.ts` | `COCItem` with `status`, `locked_at`, `locked_by` fields |
-| `src/components/report/constants.ts` | `COC_COLLECTION_METHODS` — COC collection method options |
-| `src/components/report/wizard/utils/cocPrefill.ts` | `prefillCocFromContainer()`, `overlayCocFromCollection()` — maps container/collection data to COCItem |
-| `src/components/report/wizard/steps/reportdata/COCFormSection.tsx` | UI with lock/amend/void modals, auto-populate from container metadata |
-| `src/components/report/wizard/steps/reportdata/COCItemRow.tsx` | Structured COC layout (8 numbered sections, shared storage-class select + detail input for item custody and transfers) |
+| `src/features/projects/api/useProjectDbSync.ts` | Fire-and-forget sync functions (use `cocDbSync.ts` for awaitable COC/collection saves) |
+| `src/features/reporting/components/report/types.ts` | `COCItem` with `status`, `locked_at`, `locked_by` fields |
+| `src/features/reporting/components/report/constants.ts` | `COC_COLLECTION_METHODS` — COC collection method options |
+| `src/features/reporting/components/report/wizard/utils/cocPrefill.ts` | `prefillCocFromContainer()`, `overlayCocFromCollection()` — maps container/collection data to COCItem |
+| `src/features/reporting/components/report/wizard/steps/reportdata/COCFormSection.tsx` | UI with lock/amend/void modals, auto-populate from container metadata |
+| `src/features/reporting/components/report/wizard/steps/reportdata/COCItemRow.tsx` | Structured COC layout (8 numbered sections, shared storage-class select + detail input for item custody and transfers) |
 
 **Do NOT:**
 - Allow direct UPDATE of locked COC items — all edits must go through `amend_coc_item` with initials + reason
@@ -4026,21 +4014,21 @@ Type sync map — these files must stay aligned:
 
 | Rust Source | TypeScript Interface |
 |-------------|---------------------|
-| `src-tauri/src/containers/types.rs` | `src/types/container.ts`, `src/types/containerInfo.ts`, `src/types/hash.ts` |
+| `src-tauri/src/adapters/containers/types.rs` | `src/types/container.ts`, `src/types/containerInfo.ts`, `src/types/hash.ts` |
 | `src-tauri/src/formats.rs` | `src/types/container.ts` |
 | `src-tauri/src/project.rs` | `src/types/project.ts` |
-| `src-tauri/src/report/types/` (module dir) | `src/report/types.ts` |
+| `src-tauri/src/report/types/` (module dir) | `src/features/reporting/api/types.ts` |
 | `src-tauri/src/viewer/document/types.rs` | `src/types/viewer.ts` |
-| `src-tauri/src/archive/types.rs` | `src/types.ts` (`ArchiveFormat`, etc.) |
+| `src-tauri/src/adapters/archive/types.rs` | `src/types.ts` (`ArchiveFormat`, etc.) |
 | `src-tauri/src/commands/lazy_loading.rs` | `src/types/lazy-loading.ts` |
-| `src-tauri/src/database.rs` | `src/types/database.ts` |
-| `src-tauri/src/project_db/types.rs` | `src/types/projectDb.ts` |
+| `src-tauri/src/storage/database.rs` | `src/types/database.ts` |
+| `src-tauri/src/storage/project_db/types.rs` | `src/types/projectDb.ts` |
 | `src-tauri/src/processed/types.rs` | `src/types/processed.ts` |
-| `src-tauri/src/commands/ewf_export.rs` | `src/api/ewfExport.ts` (EwfExportOptions) |
-| `src-tauri/src/commands/l01_export.rs` | `src/api/l01Export.ts` (L01ExportOptions) |
-| `src-tauri/src/l01_writer/types.rs` | `src/api/l01Export.ts` (L01ExportProgress, L01WritePhase, L01ExportResult) |
-| `src-tauri/src/commands/system.rs` (DriveInfo, MountResult) | `src/api/drives.ts` |
-| `src-tauri/src/commands/device.rs` (PrivilegeInfo, PhysicalDisk, DeviceReadProgress) | `src/api/device.ts` |
+| `src-tauri/src/commands/ewf_export.rs` | `src/features/export/api/ewfExport.ts` (EwfExportOptions) |
+| `src-tauri/src/commands/l01_export.rs` | `src/features/export/api/l01Export.ts` (L01ExportOptions) |
+| `src-tauri/src/adapters/l01_writer/types.rs` | `src/features/export/api/l01Export.ts` (L01ExportProgress, L01WritePhase, L01ExportResult) |
+| `src-tauri/src/commands/system.rs` (DriveInfo, MountResult) | `src/features/acquisition/api/drives.ts` |
+| `src-tauri/src/commands/device.rs` (PrivilegeInfo, PhysicalDisk, DeviceReadProgress) | `src/features/acquisition/api/device.ts` |
 
 **Workflow when changing a Rust struct:**
 1. Make the Rust change
@@ -4088,7 +4076,7 @@ After every non-trivial code change, run `cargo check` before moving to the next
 
 | Change Type | Files to Update |
 |---|---|
-| New Tauri command added | `copilot-instructions.md` (Backend Command Groups table), `CODE_BIBLE.md` (command listing), `lib.rs` registration |
+| New Tauri command added | `copilot-instructions.md` (Backend Command Groups table), `tests/contracts/commands.json` (command inventory), the relevant `app/full.rs` and `app/acquire.rs` registrations |
 | New hook or hook API change | `copilot-instructions.md` (Hooks API Reference), `FRONTEND_API_NOTES.md`, `src/hooks/README.md` |
 | New component or component removal | `src/components/README.md`, `copilot-instructions.md` (relevant architecture section) |
 | New file viewer/parser | `copilot-instructions.md` (Adding a New Viewer/Parser, Viewer-Inside-Container Pipeline) |

@@ -1,5 +1,7 @@
 # CORE-FFX Components
 
+See the [current source map](../../docs/architecture/FRONTEND.md) for feature locations and ownership.
+
 SolidJS UI components for CORE-FFX.
 
 ## Directory Structure
@@ -394,7 +396,7 @@ Each feature uses **one canonical outline icon** everywhere it appears (sidebar,
 | Lock/Encryption | `HiOutlineLockClosed` | — | — |
 
 **Rules:**
-- All icon imports go through `src/components/icons/index.tsx` — never import directly from `solid-icons/hi`
+- All icon imports go through `src/shared/components/icons/index.tsx` — never import directly from `solid-icons/hi`
 - Only `HiOutline*` variants are used — no `HiSolid*` or `HiMini*`
 - Context menus use emoji strings (ContextMenuItem.icon is `string`)
 - Modal headers, sidebar buttons, command palette, and QuickActionsBar use JSX icon components

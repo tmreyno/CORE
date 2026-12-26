@@ -1,5 +1,7 @@
 # CORE-FFX Documentation
 
+See the [current source map](../ARCHITECTURE.md) for feature locations and ownership.
+
 Technical documentation and references for CORE-FFX — a forensic file explorer built with Tauri v2 (Rust) + SolidJS (TypeScript).
 
 ---
@@ -10,7 +12,7 @@ CORE-FFX provides the following major subsystems. Each is fully implemented and 
 
 | Capability | Summary | Key Docs |
 |-----------|---------|----------|
-| **Evidence Containers** | Read-only browsing of AD1, E01/Ex01, L01, UFED, raw/DD, and 15+ archive formats | [Container ARCHITECTURE](../src-tauri/src/containers/ARCHITECTURE.md), [AD1 Structure](AD1_FILE_STRUCTURE_COMPLETE.md) |
+| **Evidence Containers** | Read-only browsing of AD1, E01/Ex01, L01, UFED, raw/DD, and 15+ archive formats | [Container ARCHITECTURE](../src-tauri/src/adapters/containers/ARCHITECTURE.md), [AD1 Structure](AD1_FILE_STRUCTURE_COMPLETE.md) |
 | **Full-Text Search** | Tantivy 0.22 engine indexes filenames, paths, and file content across all containers | [SEARCH_ARCHITECTURE.md](SEARCH_ARCHITECTURE.md) |
 | **Hash Verification** | Storage-aware parallel hashing with per-drive concurrency, 3-arm container routing, LRU cache | [HASH_VERIFICATION_MODEL.md](HASH_VERIFICATION_MODEL.md) |
 | **Case Data Model** | Dual-file architecture (.cffx + .ffxdb), 35+ SQLite tables, COC immutability, FTS5 | [CASE_DATA_MODEL.md](CASE_DATA_MODEL.md) |
@@ -101,17 +103,17 @@ CORE-FFX provides the following major subsystems. Each is fully implemented and 
 | Location | Content |
 | -------- | ------- |
 | [`src-tauri/src/README.md`](../src-tauri/src/README.md) | Backend module overview |
-| [`src-tauri/src/ad1/README.md`](../src-tauri/src/ad1/README.md) | AD1 parser module |
-| [`src-tauri/src/ewf/README.md`](../src-tauri/src/ewf/README.md) | EWF/E01 parser module (pure-Rust) |
-| [`src-tauri/src/ufed/README.md`](../src-tauri/src/ufed/README.md) | UFED parser module |
-| [`src-tauri/src/archive/README.md`](../src-tauri/src/archive/README.md) | Archive handling module |
-| [`src-tauri/src/containers/README.md`](../src-tauri/src/containers/README.md) | Container abstraction layer |
-| [`src-tauri/src/containers/ARCHITECTURE.md`](../src-tauri/src/containers/ARCHITECTURE.md) | Container architecture |
+| [`src-tauri/src/adapters/ad1/README.md`](../src-tauri/src/adapters/ad1/README.md) | AD1 parser module |
+| [`src-tauri/src/adapters/ewf/README.md`](../src-tauri/src/adapters/ewf/README.md) | EWF/E01 parser module (pure-Rust) |
+| [`src-tauri/src/adapters/ufed/README.md`](../src-tauri/src/adapters/ufed/README.md) | UFED parser module |
+| [`src-tauri/src/adapters/archive/README.md`](../src-tauri/src/adapters/archive/README.md) | Archive handling module |
+| [`src-tauri/src/adapters/containers/README.md`](../src-tauri/src/adapters/containers/README.md) | Container abstraction layer |
+| [`src-tauri/src/adapters/containers/ARCHITECTURE.md`](../src-tauri/src/adapters/containers/ARCHITECTURE.md) | Container architecture |
 | [`src-tauri/src/viewer/README.md`](../src-tauri/src/viewer/README.md) | Viewer module (hex, document, etc.) |
 | [`crates/ffx-common/src`](../crates/ffx-common/src) | Shared utilities and forensic engines (hash, binary, segments, filesystem drivers) |
 | [`src-tauri/src/processed/README.md`](../src-tauri/src/processed/README.md) | Processed database parsers (AXIOM, Cellebrite, Autopsy) |
 | [`src-tauri/src/report/README.md`](../src-tauri/src/report/README.md) | Report generation module |
-| [`src-tauri/src/l01_writer/`](../src-tauri/src/l01_writer/) | Pure-Rust L01 logical evidence writer |
+| [`src-tauri/src/adapters/l01_writer/`](../src-tauri/src/adapters/l01_writer/) | Pure-Rust L01 logical evidence writer |
 | [`src-tauri/src/search/`](../src-tauri/src/search/) | Tantivy full-text search engine |
 
 ## Frontend Module READMEs
@@ -119,11 +121,11 @@ CORE-FFX provides the following major subsystems. Each is fully implemented and 
 | Location | Content |
 | -------- | ------- |
 | [`src/components/README.md`](../src/components/README.md) | Component catalog |
-| [`src/components/project/README.md`](../src/components/project/README.md) | Project management components |
-| [`src/components/report/README.md`](../src/components/report/README.md) | Report wizard components |
+| [`src/features/projects/components/project/README.md`](../src/features/projects/components/project/README.md) | Project management components |
+| [`src/features/reporting/components/report/README.md`](../src/features/reporting/components/report/README.md) | Report wizard components |
 | [`src/hooks/README.md`](../src/hooks/README.md) | State management hooks |
 | [`src/styles/README.md`](../src/styles/README.md) | Tailwind CSS styling guide |
-| [`src/report/README.md`](../src/report/README.md) | Report API |
+| [`src/features/reporting/api/README.md`](../src/features/reporting/api/README.md) | Report API |
 | [`src/extensions/README.md`](../src/extensions/README.md) | Extension system |
 | [`src/utils/README.md`](../src/utils/README.md) | Utility functions |
 
