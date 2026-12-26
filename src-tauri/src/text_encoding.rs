@@ -9,7 +9,7 @@ pub(crate) fn inferred_utf16_le(bytes: &[u8]) -> Option<bool> {
         return None;
     }
     let mut ascii = [0usize; 2];
-    for pair in sample.chunks_exact(2) {
+    for &pair in sample.as_chunks::<2>().0 {
         if pair == [0, 0] {
             return None;
         }
@@ -48,8 +48,7 @@ pub(crate) fn decode_page(
         if !offset.is_multiple_of(2) {
             return Err("UTF-16 requires an even byte offset".into());
         }
-        let units = input.chunks_exact(2).map(|pair| {
-            let bytes = [pair[0], pair[1]];
+        let units = input.as_chunks::<2>().0.iter().map(|&bytes| {
             if little {
                 u16::from_le_bytes(bytes)
             } else {

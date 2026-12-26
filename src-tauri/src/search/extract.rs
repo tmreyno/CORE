@@ -119,11 +119,11 @@ fn plain(bytes: &[u8]) -> Outcome {
     let (text, partial) = if let Some((data, little, inferred)) = utf16 {
         let mut output = String::new();
         let mut incomplete = inferred || data.len() % 2 != 0;
-        for unit in char::decode_utf16(data.chunks_exact(2).map(|pair| {
+        for unit in char::decode_utf16(data.as_chunks::<2>().0.iter().map(|&pair| {
             if little {
-                u16::from_le_bytes([pair[0], pair[1]])
+                u16::from_le_bytes(pair)
             } else {
-                u16::from_be_bytes([pair[0], pair[1]])
+                u16::from_be_bytes(pair)
             }
         })) {
             output.push(unit.unwrap_or_else(|_| {

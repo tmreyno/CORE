@@ -535,7 +535,7 @@ impl ExFatDriver {
                 )));
             }
             let data = self.read_cluster(cluster)?;
-            for slot in data.chunks_exact(32) {
+            for slot in data.as_chunks::<32>().0 {
                 if slot[0] == ENTRY_TYPE_END {
                     break 'chain;
                 }

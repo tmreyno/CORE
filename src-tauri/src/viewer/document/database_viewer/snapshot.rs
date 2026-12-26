@@ -243,7 +243,7 @@ fn validate_wal(path: &Path, page: u32) -> DocumentResult<WalInfo> {
     let word = |b: &[u8]| if little { be(b).swap_bytes() } else { be(b) };
     let mut state = (0u32, 0u32);
     let advance = |s: &mut (u32, u32), b: &[u8]| {
-        for pair in b.chunks_exact(8) {
+        for pair in b.as_chunks::<8>().0 {
             s.0 = s.0.wrapping_add(word(pair)).wrapping_add(s.1);
             s.1 = s.1.wrapping_add(word(&pair[4..])).wrapping_add(s.0);
         }
