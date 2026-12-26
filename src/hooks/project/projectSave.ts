@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { logAuditAction } from "../../utils/telemetry";
 import { logger as appLogger } from "../../utils/logger";
-import { addRecentProject } from "../../components/preferences";
+import { addRecentProject } from "@/features/settings/components/preferences";
 import { getBasename } from "../../utils/pathUtils";
 import { isTauri } from "../../utils/platform";
 import { dbSync } from "./useProjectDbSync";

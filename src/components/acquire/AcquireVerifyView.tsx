@@ -39,7 +39,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlineClipboard,
 } from "../icons";
-import { getContainerType } from "../EvidenceTree/containerDetection";
+import { getContainerType } from "@/features/evidence/components/EvidenceTree/containerDetection";
 import { logger } from "../../utils/logger";
 import AcquireProcessShell from "./AcquireProcessShell";
 import { isTauri } from "../../utils/platform";

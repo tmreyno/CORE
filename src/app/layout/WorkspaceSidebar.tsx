@@ -47,7 +47,7 @@ export function WorkspaceSidebar(props: { shell: AppShellState }) {
         isModuleEnabled={workspaceMode.isModuleEnabled}
         onExport={actions.export_selected.run}
         onReport={actions.generate_report.run}
-        onReportType={(type: string) => { if (projectManager.hasProject()) { setInitialReportType(type as import("@/components/report/types").ReportType); setShowReportWizard(true); } }}
+        onReportType={(type: string) => { if (projectManager.hasProject()) { setInitialReportType(type as import("@/features/reporting/components/report/types").ReportType); setShowReportWizard(true); } }}
         onExportSelected={actions.export_selected.run}
         onClearBookmarks={() => {
           const count = projectManager.bookmarkCount();

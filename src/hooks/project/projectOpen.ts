@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { logAuditAction } from "../../utils/telemetry";
 import { logger as appLogger } from "../../utils/logger";
-import { addRecentProject } from "../../components/preferences";
+import { addRecentProject } from "@/features/settings/components/preferences";
 import { isTauri } from "../../utils/platform";
 import { seedDatabaseFromProject } from "./useProjectDbRead";
 import type { FFXProject, ProjectLoadResult } from "../../types/project";

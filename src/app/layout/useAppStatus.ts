@@ -8,7 +8,7 @@ import { createMemo } from "solid-js";
 import { createManualSave } from "@/app/lifecycle/manualSave";
 import { indexingLabel } from "@/features/search/components/IndexControls";
 import { pathToBreadcrumbs } from "@/components";
-import { getRecentProjects } from "@/components/preferences";
+import { getRecentProjects } from "@/features/settings/components/preferences";
 import { getBasename } from "@/utils/pathUtils";
 import { isAcquireEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
@@ -141,7 +141,7 @@ export function useAppStatus({ services, workspace, acquisition }: {
 
   // Autosave status for StatusBar indicator
   const manualSave = createManualSave();
-  const autoSaveStatus = createMemo((): import("@/components/StatusBar").AutoSaveStatus => {
+  const autoSaveStatus = createMemo((): import("@/features/workspace/components/StatusBar").AutoSaveStatus => {
     if (manualSave.pending()) return "saving";
     if (projectManager.modified()) return "modified";
     if (projectManager.lastAutoSave()) return "saved";

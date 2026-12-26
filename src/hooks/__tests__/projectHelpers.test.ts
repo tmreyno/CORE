@@ -11,7 +11,7 @@ import {
   type BuildSaveOptionsParams,
 } from "../project/projectHelpers";
 import type { DiscoveredFile, CaseDocument } from "../../types";
-import type { SelectedEntry } from "../../components/EvidenceTree";
+import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 
 /**
  * Tests for pure / mostly-pure functions in projectHelpers.ts

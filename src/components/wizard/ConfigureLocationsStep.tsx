@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, For } from 'solid-js';
-import { findCaseDocuments } from '../../discovery';
+import { findCaseDocuments } from '@/features/discovery/discovery';
 import { getBasename } from '../../utils';
 import {
   HiOutlineArchiveBox,

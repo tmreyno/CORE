@@ -12,7 +12,7 @@ import { createSignal } from "solid-js";
 import type { ContainerInfo } from "../types";
 import { normalizeError, formatBytes } from "../utils";
 import { getBasename } from "../utils/pathUtils";
-import { getPreference } from "../components/preferences";
+import { getPreference } from "../features/settings/components/preferences";
 import { logger } from "../utils/logger";
 import { dbSync } from "./project/useProjectDbSync";
 import { isTauri } from "../utils/platform";

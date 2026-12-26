@@ -8,16 +8,16 @@
 export { getContainerIconColor, getContainerIconType } from "./ui/constants";
 
 // Re-export components
-export { Toolbar } from "./Toolbar";
-export { StatusBar } from "./StatusBar";
-export type { ProgressItem, QuickAction, AutoSaveStatus } from "./StatusBar";
-export { FilePanel } from "./FilePanel";
-export { FileRow } from "./FileRow";
-export { DetailPanel } from "./DetailPanel";
-export { DetailPanelContent } from "./DetailPanelContent";
-export { TabBar } from "./TabBar";
-export type { OpenTab, TabViewMode } from "./TabBar";
-export { TreePanel } from "./TreePanel";
+export { Toolbar } from "../features/workspace/components/Toolbar";
+export { StatusBar } from "../features/workspace/components/StatusBar";
+export type { ProgressItem, QuickAction, AutoSaveStatus } from "../features/workspace/components/StatusBar";
+export { FilePanel } from "../features/evidence/components/FilePanel";
+export { FileRow } from "../features/evidence/components/FileRow";
+export { DetailPanel } from "../features/viewers/components/DetailPanel";
+export { DetailPanelContent } from "../features/viewers/components/DetailPanelContent";
+export { TabBar } from "../features/workspace/components/TabBar";
+export type { OpenTab, TabViewMode } from "../features/workspace/components/TabBar";
+export { TreePanel } from "../features/evidence/components/TreePanel";
 
 // === Tree Components ===
 // Tree primitives and shared components
@@ -39,26 +39,26 @@ export {
 } from "./tree";
 
 // Main tree components
-export { EvidenceTree, type SelectedEntry } from "./EvidenceTree";
-export type { TreeExpansionState } from "./EvidenceTree/types";
+export { EvidenceTree, type SelectedEntry } from "../features/evidence/components/EvidenceTree";
+export type { TreeExpansionState } from "../features/evidence/components/EvidenceTree/types";
 
 // Type filter component (shared by EvidenceTree and FilePanel)
-export { TypeFilterBar, type TypeFilterBarProps } from "./TypeFilterBar";
+export { TypeFilterBar, type TypeFilterBarProps } from "../features/evidence/components/TypeFilterBar";
 
-export { ContainerEntryViewer, type EntryViewMode } from "./ContainerEntryViewer";
+export { ContainerEntryViewer, type EntryViewMode } from "../features/viewers/components/ContainerEntryViewer";
 export { ProgressModal } from "./ProgressModal";
-export { HexViewer } from "./HexViewer";
+export { HexViewer } from "../features/viewers/components/HexViewer";
 // Viewer types are now in types.ts but re-exported from HexViewer for backward compatibility
 export type { ParsedMetadata, FileTypeInfo, HeaderRegion, MetadataField } from "../types";
-export { MetadataPanel } from "./MetadataPanel";
-export { ViewerMetadataPanel, type ViewerMetadataPanelProps } from "./ViewerMetadataPanel";
-export { TextViewer } from "./TextViewer";
+export { MetadataPanel } from "../features/viewers/components/MetadataPanel";
+export { ViewerMetadataPanel, type ViewerMetadataPanelProps } from "../features/viewers/components/ViewerMetadataPanel";
+export { TextViewer } from "../features/viewers/components/TextViewer";
 
 // Unified Center Pane (new unified tab interface)
-export { CenterPane, type CenterPaneProps, type CenterTab, type CenterTabType, type CenterPaneViewMode } from "./layout";
+export { CenterPane, type CenterPaneProps, type CenterTab, type CenterTabType, type CenterPaneViewMode } from "../features/workspace/components/layout";
 
 // Case Documents Panel (COC forms, intake forms, etc.)
-export { CaseDocumentsPanel, type CaseDocumentsPanelProps } from "./CaseDocumentsPanel";
+export { CaseDocumentsPanel, type CaseDocumentsPanelProps } from "../features/documents/components/CaseDocumentsPanel";
 
 // Project Dashboard
 export { ProjectDashboard, type ProjectDashboardProps } from "./ProjectDashboard";
@@ -79,7 +79,7 @@ export {
 } from "./HashBadge";
 
 // Report components (ReportWizard is lazy-loaded in App.tsx)
-export type { ForensicReport as ReportData, OutputFormat as ReportFormat } from "./report";
+export type { ForensicReport as ReportData, OutputFormat as ReportFormat } from "../features/reporting/components/report";
 
 // Project Setup
 export { ProjectSetupWizard } from "./ProjectSetupWizard";
@@ -94,20 +94,20 @@ export { ErrorBoundary, CompactErrorBoundary } from "./ErrorBoundary";
 export { Tooltip } from "./Tooltip";
 export type { TooltipPosition } from "./Tooltip";
 
-export { ThemeSwitcher } from "./ThemeSwitcher";
+export { ThemeSwitcher } from "../features/settings/components/ThemeSwitcher";
 
 // New UI/UX Components
-export { CommandPalette, createCommandPalette } from "./CommandPalette";
-export type { CommandAction } from "./CommandPalette";
+export { CommandPalette, createCommandPalette } from "../features/workspace/components/CommandPalette";
+export type { CommandAction } from "../features/workspace/components/CommandPalette";
 
 export { ContextMenu, createContextMenu } from "./ContextMenu";
 export type { ContextMenuItem } from "./ContextMenu";
 
-export { Breadcrumb, pathToBreadcrumbs } from "./Breadcrumb";
-export type { BreadcrumbItem } from "./Breadcrumb";
+export { Breadcrumb, pathToBreadcrumbs } from "../features/evidence/components/Breadcrumb";
+export type { BreadcrumbItem } from "../features/evidence/components/Breadcrumb";
 
-export { KeyboardShortcutsModal, DEFAULT_SHORTCUT_GROUPS } from "./KeyboardShortcutsModal";
-export type { ShortcutGroup } from "./KeyboardShortcutsModal";
+export { KeyboardShortcutsModal, DEFAULT_SHORTCUT_GROUPS } from "../features/onboarding/components/KeyboardShortcutsModal";
+export type { ShortcutGroup } from "../features/onboarding/components/KeyboardShortcutsModal";
 
 export { 
   EmptyState, 
@@ -132,25 +132,25 @@ export { DropZone, useDragDrop } from "./DragDrop";
 export type { DropZoneProps, DragDropOptions, DragDropState } from "./DragDrop";
 
 // Settings/Preferences (SettingsPanel component is lazy-loaded in App.tsx)
-export { createPreferences, DEFAULT_PREFERENCES, getPreference, getLastPath, setLastPath, getRecentProjects, addRecentProject, removeRecentProject, clearRecentProjects } from "./preferences";
-export type { AppPreferences, Theme, TreeDensity, HashAlgorithm, RecentProject } from "./preferences";
-export type { SettingsPanelProps } from "./SettingsPanel";
+export { createPreferences, DEFAULT_PREFERENCES, getPreference, getLastPath, setLastPath, getRecentProjects, addRecentProject, removeRecentProject, clearRecentProjects } from "../features/settings/components/preferences";
+export type { AppPreferences, Theme, TreeDensity, HashAlgorithm, RecentProject } from "../features/settings/components/preferences";
+export type { SettingsPanelProps } from "../features/settings/components/SettingsPanel";
 
 // Search/Filter Panel
 export { SearchPanel, useSearch } from "../features/search/SearchPanel";
 export type { SearchFilter, SearchResult, SavedSearch, SearchPanelProps } from "../features/search/SearchPanel";
 
 // Bookmarks Panel
-export { BookmarksPanel } from "./BookmarksPanel";
-export type { BookmarksPanelProps } from "./BookmarksPanel";
+export { BookmarksPanel } from "../features/bookmarks/components/BookmarksPanel";
+export type { BookmarksPanelProps } from "../features/bookmarks/components/BookmarksPanel";
 
 // Filter Presets Dropdown
-export { FilterPresetsDropdown } from "./FilterPresetsDropdown";
-export type { FilterPresetsDropdownProps, QuickFilter } from "./FilterPresetsDropdown";
+export { FilterPresetsDropdown } from "../features/evidence/components/FilterPresetsDropdown";
+export type { FilterPresetsDropdownProps, QuickFilter } from "../features/evidence/components/FilterPresetsDropdown";
 
 // Quick Actions Bar
-export { QuickActionsBar } from "./QuickActionsBar";
-export type { QuickActionsBarProps } from "./QuickActionsBar";
+export { QuickActionsBar } from "../features/workspace/components/QuickActionsBar";
+export type { QuickActionsBarProps } from "../features/workspace/components/QuickActionsBar";
 
 // Onboarding/Help System
 export { 
@@ -160,8 +160,8 @@ export {
   HelpButton,
   WelcomeModal,
   DEFAULT_TOUR_STEPS
-} from "./Onboarding";
-export type { TourStep, TooltipConfig, TourOverlayProps, RecentProjectInfo, WelcomeModalProps } from "./Onboarding";
+} from "../features/onboarding/components/Onboarding";
+export type { TourStep, TooltipConfig, TourOverlayProps, RecentProjectInfo, WelcomeModalProps } from "../features/onboarding/components/Onboarding";
 
 // Virtualization Components
 export { VirtualList, VirtualTree, flattenTree, useVirtualList } from "./VirtualList";
@@ -204,7 +204,7 @@ export {
   type RightPanelProps,
   type LeftPanelContentProps,
   type CollapsiblePanelContentProps,
-} from "./layout";
+} from "../features/workspace/components/layout";
 
 // Project Management Components
 export { ProfileSelector } from "./project/ProfileSelector";
@@ -215,8 +215,8 @@ export { ComparisonView } from "./project/ComparisonView";
 // Export Panel
 export { ExportPanel } from "./ExportPanel";
 export type { ExportPanelProps, ExportMode } from "./ExportPanel";
-export { HelpPanel } from "./HelpPanel";
-export { SimpleActivityPanel } from "./SimpleActivityPanel";
+export { HelpPanel } from "../features/onboarding/components/HelpPanel";
+export { SimpleActivityPanel } from "../features/activity/components/SimpleActivityPanel";
 
 // Icons - Heroicons Outline (re-exports for convenience)
 export * from "./icons";

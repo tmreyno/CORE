@@ -44,7 +44,7 @@ export interface UseExportStateOptions {
   /** Project name for auto-generating evidence filenames (optional) */
   projectName?: string;
   /** Pre-collected system stats from Identify phase (avoids redundant fetches) */
-  systemStats?: import("./useFileManager").SystemStats | null;
+  systemStats?: import("../features/evidence/hooks/useFileManager").SystemStats | null;
   /** Initial export mode (physical/logical/native/tools). Defaults to "native". */
   initialMode?: import("./export/types").ExportMode;
   /** Default destination directory from project locations (optional) */

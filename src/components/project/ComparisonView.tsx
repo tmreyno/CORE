@@ -1,7 +1,7 @@
 import { Component, createSignal, Show, onMount } from "solid-js";
 import { useProjectComparison } from "../../hooks/useProjectComparison";
 import type { MergeStrategy } from "../../hooks/useProjectComparison";
-import type { FFXProject } from "../../hooks/useActivityTimeline";
+import type { FFXProject } from "@/features/activity/hooks/useActivityTimeline";
 import {
   HiOutlineDocumentDuplicate,
   HiOutlineX,

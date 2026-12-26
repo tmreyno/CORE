@@ -15,13 +15,13 @@ import { availableSelection, readWorkspace } from "./reviewWorkspace";
 
 import type { Setter } from "solid-js";
 import type { OpenTab, TabViewMode, SelectedEntry, TreeExpansionState } from "../../components";
-import type { CenterTab, CenterPaneViewMode } from "../../components/layout/CenterPane";
+import type { CenterTab, CenterPaneViewMode } from "@/features/workspace/components/layout/CenterPane";
 import type { DiscoveredFile, CaseDocument, ContainerInfo, AxiomCaseInfo, ArtifactCategorySummary } from "../../types";
-import { resolveEntry } from "../../components/bookmarks/entryTarget";
+import { resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
 import type { ProjectBookmark, ProjectTab } from "../../types/project";
 import type { useFileManager, useHashManager, useProject, useProcessedDatabases } from "../../hooks";
 import { getBasename, getDirname } from "../../utils/pathUtils";
-import { getContainerBrowserMode } from "../../components/EvidenceTree/containerDetection";
+import { getContainerBrowserMode } from "@/features/evidence/components/EvidenceTree/containerDetection";
 import type { LeftPanelTab } from "../../components";
 import { logger } from "../../utils/logger";
 import { isTauri } from "../../utils/platform";

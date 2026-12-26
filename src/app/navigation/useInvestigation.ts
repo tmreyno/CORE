@@ -12,9 +12,9 @@ import { useAppHandlers } from "@/hooks/useAppHandlers";
 import type { DiscoveredFile } from "@/types";
 import {
   timelineEntry, fileKey, layoutDefaults, eventGroup, type Layout, type Verdict,
-} from "@/components/investigation/Workspace";
-import { entryTarget, resolveEntry } from "@/components/bookmarks/entryTarget";
-import type { SelectedEntry } from "@/components/EvidenceTree";
+} from "@/features/workspace/components/investigation/Workspace";
+import { entryTarget, resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
+import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 import { isTauri } from "@/utils/platform";
 import type { AppServices } from "@/app/useAppServices";
 import type { ProjectWorkflow } from "@/app/lifecycle/useProjectWorkflow";

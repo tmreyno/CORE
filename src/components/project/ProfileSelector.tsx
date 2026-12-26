@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { Component, Show, For, createSignal, onMount } from "solid-js";
-import { useWorkspaceProfiles, type ProfileType, type ProfileSummary } from "../../hooks/useWorkspaceProfiles";
+import { useWorkspaceProfiles, type ProfileType, type ProfileSummary } from "@/features/workspace/hooks/useWorkspaceProfiles";
 import { 
   HiOutlineBookmark, 
   HiOutlineChevronDown, 

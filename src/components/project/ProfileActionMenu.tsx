@@ -9,7 +9,7 @@
  */
 
 import { Component, Show } from "solid-js";
-import type { ProfileSummary } from "../../hooks/useWorkspaceProfiles";
+import type { ProfileSummary } from "@/features/workspace/hooks/useWorkspaceProfiles";
 import {
   HiOutlineDocumentDuplicate,
   HiOutlineArrowDownTray,

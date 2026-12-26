@@ -13,7 +13,7 @@ import { formatDuration, formatBytes } from "./dashboardModel";
 
 // Lazy-load the evidence collection form for inline review
 const EvidenceCollectionPanel = lazy(() =>
-  import("../EvidenceCollectionPanel").then((m) => ({
+  import("@/features/collections/components/EvidenceCollectionPanel").then((m) => ({
     default: m.EvidenceCollectionPanel,
   })),
 );

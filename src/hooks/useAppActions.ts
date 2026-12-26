@@ -12,7 +12,7 @@
  * - Context menu item builders (getFileContextMenuItems, getSaveContextMenuItems)
  */
 
-import { getContainerBrowserMode } from "../components/EvidenceTree/containerDetection";
+import { getContainerBrowserMode } from "../features/evidence/components/EvidenceTree/containerDetection";
 import type { Accessor, Setter } from "solid-js";
 import type { EvidencePageRequest } from "../features/search/types";
 import type { ContextMenuItem, SearchFilter, SearchResult, TabViewMode } from "../components";
@@ -73,7 +73,7 @@ export interface AppActionsDeps {
 // =============================================================================
 
 type EvidenceOpenDeps = {
-  onOpenEntry?: (entry: import("../components/EvidenceTree/types").SelectedEntry) => void;
+  onOpenEntry?: (entry: import("../features/evidence/components/EvidenceTree/types").SelectedEntry) => void;
   onOpenEvidenceFile?: (file: DiscoveredFile) => void;
 };
 

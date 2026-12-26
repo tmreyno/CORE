@@ -9,7 +9,7 @@
  */
 
 import { Component, Show, For } from "solid-js";
-import type { ProfileType } from "../../hooks/useWorkspaceProfiles";
+import type { ProfileType } from "@/features/workspace/hooks/useWorkspaceProfiles";
 import { PROFILE_TYPE_OPTIONS } from "./profileHelpers";
 
 interface ProfileFormDialogProps {

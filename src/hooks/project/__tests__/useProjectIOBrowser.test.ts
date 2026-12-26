@@ -11,7 +11,7 @@ vi.mock("../../../utils/platform", () => ({
   isTauri: false,
 }));
 
-vi.mock("../../../components/preferences", () => ({
+vi.mock("@/features/settings/components/preferences", () => ({
   addRecentProject: vi.fn(),
 }));
 

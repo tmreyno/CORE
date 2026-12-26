@@ -28,8 +28,8 @@
  * Hook for managing evidence files, scanning directories, and system stats.
  * @see {@link useFileManager}
  */
-export { useFileManager } from "./useFileManager";
-export type { FileManager, SystemStats, FileStatus } from "./useFileManager";
+export { useFileManager } from "../features/evidence/hooks/useFileManager";
+export type { FileManager, SystemStats, FileStatus } from "../features/evidence/hooks/useFileManager";
 
 /**
  * Utilities for reading data from various evidence sources.
@@ -42,8 +42,8 @@ export {
   readTextFromSource, 
   getSourceKey, 
   getSourceFilename 
-} from "./useEntrySource";
-export type { ByteReadResult, TextReadResult } from "./useEntrySource";
+} from "../features/evidence/hooks/useEntrySource";
+export type { ByteReadResult, TextReadResult } from "../features/evidence/hooks/useEntrySource";
 
 /**
  * Hook for computing and managing file hashes (MD5, SHA1, SHA256).
@@ -57,8 +57,8 @@ export type { HashManager, FileHashInfo } from "./useHashManager";
  * Tracks running backend operations and their cleanup functions.
  * @see {@link useActivityManager}
  */
-export { useActivityManager } from "./useActivityManager";
-export type { ActivityManager } from "./useActivityManager";
+export { useActivityManager } from "../features/activity/hooks/useActivityManager";
+export type { ActivityManager } from "../features/activity/hooks/useActivityManager";
 
 /**
  * Hook for entry selection and navigation handlers.
@@ -66,16 +66,16 @@ export type { ActivityManager } from "./useActivityManager";
  * processed databases, and nested containers in center pane tabs.
  * @see {@link useEntryNavigation}
  */
-export { useEntryNavigation } from "./useEntryNavigation";
-export type { EntryNavigation, UseEntryNavigationDeps } from "./useEntryNavigation";
+export { useEntryNavigation } from "../features/workspace/hooks/useEntryNavigation";
+export type { EntryNavigation, UseEntryNavigationDeps } from "../features/workspace/hooks/useEntryNavigation";
 
 /**
  * Hook for automatic activity logging effects.
  * Tracks file selection, hash computation, and directory scan events.
  * @see {@link useActivityLogging}
  */
-export { useActivityLogging } from "./useActivityLogging";
-export type { UseActivityLoggingDeps } from "./useActivityLogging";
+export { useActivityLogging } from "../features/activity/hooks/useActivityLogging";
+export type { UseActivityLoggingDeps } from "../features/activity/hooks/useActivityLogging";
 
 /**
  * Hook for project save / load / directory actions.
@@ -112,11 +112,11 @@ export {
   getChildren,
   getLazyLoadSettings,
   updateLazyLoadSettings,
-} from "./useLazyLoading";
+} from "../features/evidence/hooks/useLazyLoading";
 export type { 
   UseLazyLoadingOptions, 
   UseLazyLoadingReturn 
-} from "./useLazyLoading";
+} from "../features/evidence/hooks/useLazyLoading";
 
 // ============================================================================
 // Data Management
@@ -151,8 +151,8 @@ export {
  * Hook for managing processed databases from forensic tools.
  * @see {@link useProcessedDatabases}
  */
-export { useProcessedDatabases } from "./useProcessedDatabases";
-export type { ProcessedDatabasesManager, DetailViewType } from "./useProcessedDatabases";
+export { useProcessedDatabases } from "../features/processed/hooks/useProcessedDatabases";
+export type { ProcessedDatabasesManager, DetailViewType } from "../features/processed/hooks/useProcessedDatabases";
 
 // ============================================================================
 // UI Hooks
@@ -179,8 +179,8 @@ export {
   applyTheme, 
   getNextTheme,
   createThemeActions 
-} from "./useTheme";
-export type { Theme, ResolvedTheme, ThemeActions } from "./useTheme";
+} from "../features/settings/hooks/useTheme";
+export type { Theme, ResolvedTheme, ThemeActions } from "../features/settings/hooks/useTheme";
 
 /**
  * Hook for trapping focus within a container (modals, dialogs).
@@ -264,7 +264,7 @@ export type { PanelResizeOptions, UsePanelResizeReturn, DualPanelResizeOptions, 
  * Handles theme, accent color, font size, animations, density, and sidebar position.
  * @see {@link usePreferenceEffects}
  */
-export { usePreferenceEffects } from "./usePreferenceEffects";
+export { usePreferenceEffects } from "../features/settings/hooks/usePreferenceEffects";
 
 /**
  * Hook to manage application UI state (modals, views, panels, etc.).
@@ -284,13 +284,13 @@ export type {
  * Hook to manage unified center pane tabs.
  * @see {@link useCenterPaneTabs}
  */
-export { useCenterPaneTabs } from "./useCenterPaneTabs";
+export { useCenterPaneTabs } from "../features/workspace/hooks/useCenterPaneTabs";
 export type { 
   CenterPaneTabsState,
   CenterTab,
   CenterTabType,
   CenterPaneViewMode 
-} from "./useCenterPaneTabs";
+} from "../features/workspace/hooks/useCenterPaneTabs";
 
 /**
  * Hook to manage global keyboard shortcuts.
@@ -332,8 +332,8 @@ export type { UseSearchIndexDeps } from "../features/search/hooks/useSearchIndex
  * Factory for command palette actions.
  * @see {@link createCommandPaletteActions}
  */
-export { createCommandPaletteActions } from "./useCommandPalette";
-export type { CommandPaletteConfig, CommandPaletteViewMode } from "./useCommandPalette";
+export { createCommandPaletteActions } from "../features/workspace/hooks/useCommandPalette";
+export type { CommandPaletteConfig, CommandPaletteViewMode } from "../features/workspace/hooks/useCommandPalette";
 
 /**
  * Hook for database synchronization effects.
@@ -391,7 +391,7 @@ export type {
  * Hook for workspace profiles management
  * @see {@link useWorkspaceProfiles}
  */
-export { useWorkspaceProfiles } from "./useWorkspaceProfiles";
+export { useWorkspaceProfiles } from "../features/workspace/hooks/useWorkspaceProfiles";
 export type {
   WorkspaceProfile,
   ProfileSummary as WorkspaceProfileSummary,
@@ -402,7 +402,7 @@ export type {
   ViewSettings,
   QuickAction,
   CenterLayout
-} from "./useWorkspaceProfiles";
+} from "../features/workspace/hooks/useWorkspaceProfiles";
 
 /**
  * Hook for project templates
@@ -424,7 +424,7 @@ export type {
  * Hook for activity timeline visualization
  * @see {@link useActivityTimeline}
  */
-export { useActivityTimeline } from "./useActivityTimeline";
+export { useActivityTimeline } from "../features/activity/hooks/useActivityTimeline";
 export type {
   TimelineVisualization,
   TimelineSummary,
@@ -437,7 +437,7 @@ export type {
   ExportMetadata,
   ActivityExportEntry,
   FFXProject
-} from "./useActivityTimeline";
+} from "../features/activity/hooks/useActivityTimeline";
 
 /**
  * Hook for project comparison and merging
@@ -464,4 +464,4 @@ export type { UseMenuActionsDeps } from "./useMenuActions";
  * Hook for workspace mode management (feature module show/hide)
  * @see {@link useWorkspaceMode}
  */
-export { useWorkspaceMode, TAB_MODULE_MAP, ACTION_MODULE_MAP } from "./useWorkspaceMode";
+export { useWorkspaceMode, TAB_MODULE_MAP, ACTION_MODULE_MAP } from "../features/workspace/hooks/useWorkspaceMode";

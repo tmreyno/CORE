@@ -6,7 +6,7 @@
 
 import type { ParentComponent } from "solid-js";
 import { ToastProvider as SharedToastProvider, useToast } from "@core-suite/components";
-import { getPreference } from "./preferences";
+import { getPreference } from "../features/settings/components/preferences";
 
 export type { Toast, ToastAction, ToastContextValue, ToastProviderProps, ToastType } from "@core-suite/components";
 export { useToast };

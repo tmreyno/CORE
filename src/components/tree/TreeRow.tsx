@@ -17,7 +17,7 @@ import { Show, type JSX, createMemo, splitProps } from 'solid-js';
 import { ExpandIcon } from './ExpandIcon';
 import { TreeIcon } from './TreeIcon';
 import { formatBytes } from '../../utils';
-import { getPreference } from '../preferences';
+import { getPreference } from '@/features/settings/components/preferences';
 import {
   TREE_ROW_BASE_CLASSES,
   TREE_ROW_SELECTED_CLASSES,

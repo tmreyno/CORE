@@ -26,7 +26,7 @@ import { useWindowTitle, useCloseConfirmation } from "./index";
 import { logger } from "../utils/logger";
 import { isFullEdition } from "../utils/edition";
 import { isTauri } from "../utils/platform";
-import type { FileManager } from "./useFileManager";
+import type { FileManager } from "../features/evidence/hooks/useFileManager";
 import type { useProject } from "./project";
 import type { buildSaveOptions } from "./project/projectHelpers";
 

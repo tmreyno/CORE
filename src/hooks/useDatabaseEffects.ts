@@ -10,7 +10,7 @@ import { createEffect } from "solid-js";
 import { debounce } from "@solid-primitives/scheduled";
 import { logger } from "../utils/logger";
 import type { useDatabase } from "./useDatabase";
-import type { useFileManager } from "./useFileManager";
+import type { useFileManager } from "../features/evidence/hooks/useFileManager";
 
 export interface UseDatabaseEffectsOptions {
   db: ReturnType<typeof useDatabase>;

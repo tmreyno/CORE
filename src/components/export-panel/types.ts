@@ -7,7 +7,7 @@
 import type { Activity } from "../../types/activity";
 import type { ExportMode } from "../../hooks/export/types";
 import type { Accessor } from "solid-js";
-import type { SystemStats } from "../../hooks/useFileManager";
+import type { SystemStats } from "@/features/evidence/hooks/useFileManager";
 
 /** Export panel props */
 export interface ExportPanelProps {

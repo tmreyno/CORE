@@ -5,7 +5,7 @@ import { createProjectIO } from "../useProjectIO";
 import { createMarkModified, createProjectState } from "../useProjectState";
 
 vi.mock("../../../utils/platform", () => ({ isTauri: true }));
-vi.mock("../../../components/preferences", () => ({ addRecentProject: vi.fn() }));
+vi.mock("@/features/settings/components/preferences", () => ({ addRecentProject: vi.fn() }));
 vi.mock("../../../utils/telemetry", () => ({ logAuditAction: vi.fn() }));
 
 it("opens the database before publishing a project and drains the session before closing", async () => {

@@ -21,7 +21,7 @@ import { RecentProjectsList } from "../RecentProjectsList";
 import { useAcquisitionRunner, type AcquisitionSessionWriter } from "../../hooks/acquire/useAcquisitionRunner";
 import type { AcquisitionTaskType, AcquisitionTaskConfig } from "../../hooks/acquire/types";
 import { defaultConfig } from "../../hooks/acquire/types";
-import { getPreference } from "../preferences";
+import { getPreference } from "@/features/settings/components/preferences";
 import type { SelectedSource } from "./dashboardModel";
 import { basename } from "./dashboardModel";
 import { SelectionPhase } from "./SelectionPhase";

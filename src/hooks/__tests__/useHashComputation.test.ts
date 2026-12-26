@@ -10,11 +10,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockInvoke, mockListen } from "../../__tests__/setup";
 import { useHashComputation } from "../useHashComputation";
 import type { ContainerInfo, DiscoveredFile } from "../../types";
-import type { SelectedEntry } from "../../components/EvidenceTree/types";
+import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree/types";
 import type { FileHashInfo, HashHistoryEntry } from "../../types/hash";
-import { getPreference } from "../../components/preferences";
+import { getPreference } from "@/features/settings/components/preferences";
 
-vi.mock("../../components/preferences", () => ({
+vi.mock("@/features/settings/components/preferences", () => ({
   getPreference: vi.fn((key: string) => {
     if (key === "confirmBeforeHash") return false;
     if (key === "copyHashToClipboard") return false;

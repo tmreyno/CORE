@@ -11,7 +11,7 @@ vi.mock("../../utils/platform", () => ({
 
 import { invoke } from "@tauri-apps/api/core";
 import { useProjectComparison } from "../useProjectComparison";
-import type { FFXProject } from "../useActivityTimeline";
+import type { FFXProject } from "@/features/activity/hooks/useActivityTimeline";
 
 const mockInvoke = vi.mocked(invoke);
 const BROWSER_COMPARISON_MESSAGE =

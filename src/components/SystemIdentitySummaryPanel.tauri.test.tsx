@@ -18,7 +18,7 @@ vi.mock("../utils/platform", async (importOriginal) => ({
   isTauri: true,
 }));
 
-const { SystemIdentitySummaryPanel } = await import("./SystemIdentitySummaryPanel");
+const { SystemIdentitySummaryPanel } = await import("../features/analysis/components/SystemIdentitySummaryPanel");
 
 function renderComponent(component: () => any) {
   const container = document.createElement("div");

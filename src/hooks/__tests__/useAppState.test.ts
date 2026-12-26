@@ -11,11 +11,11 @@ import { createRoot } from "solid-js";
 // Mocks
 // ---------------------------------------------------------------------------
 
-vi.mock("../../components/preferences", () => ({
+vi.mock("@/features/settings/components/preferences", () => ({
   getPreference: vi.fn().mockReturnValue("hex"),
 }));
 
-import { getPreference } from "../../components/preferences";
+import { getPreference } from "@/features/settings/components/preferences";
 const mockGetPreference = vi.mocked(getPreference);
 
 import { useAppState } from "../useAppState";

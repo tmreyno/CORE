@@ -27,14 +27,14 @@ import {
   handleOpenDirectory as openDirectoryHandler,
   handleProjectSetupComplete as projectSetupHandler,
 } from "./project/projectHelpers";
-import type { useFileManager } from "./useFileManager";
+import type { useFileManager } from "../features/evidence/hooks/useFileManager";
 import type { useHashManager } from "./useHashManager";
 import type { useProject } from "./useProject";
-import type { useProcessedDatabases } from "./useProcessedDatabases";
-import type { CenterPaneTabsState } from "./useCenterPaneTabs";
+import type { useProcessedDatabases } from "../features/processed/hooks/useProcessedDatabases";
+import type { CenterPaneTabsState } from "../features/workspace/hooks/useCenterPaneTabs";
 import type { ProjectLocations } from "../components";
-import type { SelectedEntry } from "../components/EvidenceTree";
-import type { TreeExpansionState } from "../components/EvidenceTree/types";
+import type { SelectedEntry } from "../features/evidence/components/EvidenceTree";
+import type { TreeExpansionState } from "../features/evidence/components/EvidenceTree/types";
 import type { OpenTab, TabViewMode, LeftPanelTab } from "../components";
 import type { CaseDocument } from "../types";
 

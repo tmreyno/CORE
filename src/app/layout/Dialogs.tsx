@@ -7,9 +7,9 @@
 import { Show } from "solid-js";
 import { searchEntry } from "@/hooks/useAppActions";
 import { AppModals } from "@/components";
-import { AppSecondaryModals } from "@/components/layout/AppSecondaryModals";
-import { entryTarget } from "@/components/bookmarks/entryTarget";
-import { BookmarkEditDialog } from "@/components/bookmarks/BookmarkEditDialog";
+import { AppSecondaryModals } from "@/features/workspace/components/layout/AppSecondaryModals";
+import { entryTarget } from "@/features/bookmarks/components/bookmarks/entryTarget";
+import { BookmarkEditDialog } from "@/features/bookmarks/components/bookmarks/BookmarkEditDialog";
 import { isAcquireEdition } from "@/utils/edition";
 import StartSessionDialog from "@/components/acquire/StartSessionDialog";
 import type { AppShellState } from "../useAppShell";

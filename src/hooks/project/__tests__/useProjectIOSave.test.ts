@@ -1,4 +1,4 @@
-import { addRecentProject } from "../../../components/preferences";
+import { addRecentProject } from "@/features/settings/components/preferences";
 import { describe, expect, it, vi } from "vitest";
 import { mockInvoke } from "../../../__tests__/setup";
 import { dbSync } from "../useProjectDbSync";
@@ -15,7 +15,7 @@ vi.mock("../../../utils/platform", () => ({
   isTauri: true,
 }));
 
-vi.mock("../../../components/preferences", () => ({
+vi.mock("@/features/settings/components/preferences", () => ({
   addRecentProject: vi.fn(),
 }));
 

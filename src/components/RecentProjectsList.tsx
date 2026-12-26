@@ -26,7 +26,7 @@ import {
   removeRecentProject, 
   clearRecentProjects,
   type RecentProject 
-} from "./preferences";
+} from "../features/settings/components/preferences";
 import { splitPath } from "../utils/pathUtils";
 
 export interface RecentProjectsListProps {

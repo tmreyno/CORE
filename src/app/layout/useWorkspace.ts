@@ -6,14 +6,14 @@
 
 import { createSignal, createEffect, createMemo, on } from "solid-js";
 import { readWorkspace, type SearchResume } from "@/hooks/project/reviewWorkspace";
-import { useEvidenceAvailability } from "@/hooks/useEvidenceAvailability";
+import { useEvidenceAvailability } from "@/features/evidence/hooks/useEvidenceAvailability";
 import { useAppState } from "@/hooks";
 import { useDualPanelResize } from "@/hooks/usePanelResize";
 import type { ViewerMetadata } from "@/types/viewerMetadata";
-import { ViewerMemory } from "@/components/investigation/viewerMemory";
+import { ViewerMemory } from "@/features/workspace/components/investigation/viewerMemory";
 import {
   restoreFiles, layouts, type ReviewFile, type Layout, type SavedLayout,
-} from "@/components/investigation/Workspace";
+} from "@/features/workspace/components/investigation/Workspace";
 import { log } from "@/app/appLog";
 import type { AppServices } from "@/app/useAppServices";
 
@@ -34,8 +34,8 @@ export function useWorkspace({ services, reviewChanged }: {
   log.debug(`UI state & panels initialized (+${(performance.now() - t0).toFixed(1)}ms)`);
 
   const [bookmarkNotesTab, setBookmarkNotesTab] = createSignal<"all" | "bookmarks" | "notes">("all");
-  const [selectedFindings,setSelectedFindings] = createSignal<import("@/components/report/types").Finding[]>();
-  const [revision, setRevision] = createSignal<import("@/components/report/wizard/revision").Revision>();
+  const [selectedFindings,setSelectedFindings] = createSignal<import("@/features/reporting/components/report/types").Finding[]>();
+  const [revision, setRevision] = createSignal<import("@/features/reporting/components/report/wizard/revision").Revision>();
   const [issued, setIssued] = createSignal<import("@/types/project").ProjectReportRecord>();
   const [activityView, setActivityView] = createSignal<"Timeline" | "History" | "Running" | "Errors">("Timeline");
   const [lastResult, setLastResult] = createSignal("");
@@ -75,7 +75,7 @@ export function useWorkspace({ services, reviewChanged }: {
     setLayout(saved?.layout && layouts.includes(saved.layout)?saved.layout:undefined);
     setPresets(saved?.presets??{});
   }));
-  const showPanel = (tab: import("@/components/layout/Sidebar").LeftPanelTab) => {
+  const showPanel = (tab: import("@/features/workspace/components/layout/Sidebar").LeftPanelTab) => {
     setLeftCollapsed(false);
     setReportsVisible(false);
     setOverview(tab === "dashboard");
@@ -86,10 +86,10 @@ export function useWorkspace({ services, reviewChanged }: {
   const [viewerMetadata, setViewerMetadata] = createSignal<ViewerMetadata | null>(null);
 
   // Linked data nodes for right panel (emitted by EvidenceCollectionPanel)
-  const [linkedDataNodes, setLinkedDataNodes] = createSignal<import("@/components/LinkedDataTree").LinkedDataNode[]>([]);
+  const [linkedDataNodes, setLinkedDataNodes] = createSignal<import("@/features/collections/components/LinkedDataTree").LinkedDataNode[]>([]);
 
   // Report wizard: optional pre-selected report type from sidebar context menu
-  const [initialReportType, setInitialReportType] = createSignal<import("@/components/report/types").ReportType | undefined>(undefined);
+  const [initialReportType, setInitialReportType] = createSignal<import("@/features/reporting/components/report/types").ReportType | undefined>(undefined);
 
   // Search: initial query from text selection in viewers
   const [searchInitialQuery, setSearchInitialQuery] = createSignal<string | undefined>(undefined);

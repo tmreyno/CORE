@@ -5,13 +5,13 @@
 // =============================================================================
 
 import { For, Show, lazy, Suspense } from "solid-js";
-import { EmptyStateProjectActive } from "@/components/layout/center-pane/EmptyStateProjectActive";
-import { ReportHistory } from "@/components/report/ReportHistory";
+import { EmptyStateProjectActive } from "@/features/workspace/components/layout/center-pane/EmptyStateProjectActive";
+import { ReportHistory } from "@/features/reporting/components/report/ReportHistory";
 import { type DetailViewType } from "@/hooks";
 import { DetailPanel, ContainerEntryViewer, CenterPane, ExportPanel } from "@/components";
-import { HelpPanel } from "@/components/HelpPanel";
-import { ViewerContext } from "@/components/investigation/viewerMemory";
-import { fileKey, layouts, verdicts, type Verdict } from "@/components/investigation/Workspace";
+import { HelpPanel } from "@/features/onboarding/components/HelpPanel";
+import { ViewerContext } from "@/features/workspace/components/investigation/viewerMemory";
+import { fileKey, layouts, verdicts, type Verdict } from "@/features/workspace/components/investigation/Workspace";
 import { getBasename } from "@/utils/pathUtils";
 import { isFullEdition } from "@/utils/edition";
 import type { AppShellState } from "../useAppShell";
@@ -20,9 +20,9 @@ import type { AppShellState } from "../useAppShell";
 // Lazy-loaded Components (Code Splitting)
 // These are heavy components that aren't needed on initial render
 // ============================================================================
-const ProcessedDetailPanel = lazy(() => import("@/components/ProcessedDetailPanel").then(m => ({ default: m.ProcessedDetailPanel })));
-const EvidenceCollectionPanel = lazy(() => import("@/components/EvidenceCollectionPanel").then(m => ({ default: m.EvidenceCollectionPanel })));
-const EvidenceCollectionListPanel = lazy(() => import("@/components/EvidenceCollectionListPanel").then(m => ({ default: m.EvidenceCollectionListPanel })));
+const ProcessedDetailPanel = lazy(() => import("@/features/processed/components/ProcessedDetailPanel").then(m => ({ default: m.ProcessedDetailPanel })));
+const EvidenceCollectionPanel = lazy(() => import("@/features/collections/components/EvidenceCollectionPanel").then(m => ({ default: m.EvidenceCollectionPanel })));
+const EvidenceCollectionListPanel = lazy(() => import("@/features/collections/components/EvidenceCollectionListPanel").then(m => ({ default: m.EvidenceCollectionListPanel })));
 
 export function CenterPanel(props: { shell: AppShellState }) {
   const {
@@ -264,7 +264,7 @@ export function CenterPanel(props: { shell: AppShellState }) {
                         onOpenCollection={(id, ro) => centerPaneTabs.openEvidenceCollection(id, ro)}
                         onNewCollection={actions.evidence_collection.run}
                         onExport={async (id, format) => {
-                          const { exportEvidenceCollection } = await import("@/components/report/wizard/cocDbSync");
+                          const { exportEvidenceCollection } = await import("@/features/reporting/components/report/wizard/cocDbSync");
                           const path = await exportEvidenceCollection(id, format, projectManager.caseNumber() || undefined);
                           if (path) {
                             toast.success(`${format.toUpperCase()} Exported`, `Saved to ${getBasename(path)}`);

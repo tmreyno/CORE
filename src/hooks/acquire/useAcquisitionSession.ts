@@ -16,7 +16,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
-import { addRecentProject } from "../../components/preferences";
+import { addRecentProject } from "@/features/settings/components/preferences";
 import { getBasename } from "../../utils/pathUtils";
 import { recheckManifest, requireManifest } from "../../api/acquisitionManifest";
 import { isTauri } from "../../utils/platform";

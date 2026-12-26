@@ -76,7 +76,7 @@ export function useShortcuts({ services, workspace, acquisition, tabs, sources, 
   });
 
   // Command palette actions - uses extracted factory
-  const projectActionsForHome: import("@/components/layout/center-pane/types").ProjectActions = {
+  const projectActionsForHome: import("@/features/workspace/components/layout/center-pane/types").ProjectActions = {
               files: fileManager.discoveredFiles,
               busy: fileManager.busy,
               scanDir: fileManager.scanDir,

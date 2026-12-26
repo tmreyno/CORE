@@ -6,8 +6,8 @@
 
 import { Show } from "solid-js";
 import { Toolbar } from "@/components";
-import { QuickActionsBar } from "@/components/QuickActionsBar";
-import { AppHeader } from "@/components/layout/AppHeader";
+import { QuickActionsBar } from "@/features/workspace/components/QuickActionsBar";
+import { AppHeader } from "@/features/workspace/components/layout/AppHeader";
 import { getDirname } from "@/utils/pathUtils";
 import { isAcquireEdition } from "@/utils/edition";
 import type { AppShellState } from "../useAppShell";
@@ -92,7 +92,7 @@ export function Header(props: { shell: AppShellState }) {
         workspaceModeId={workspaceMode.activeMode().id}
         onWorkspaceModeChange={(modeId) => workspaceMode.setMode(modeId)}
         onOpenWorkspaceSettings={() => setShowSettingsPanel(true)}
-        isModuleEnabled={(m) => workspaceMode.isModuleEnabled(m as import("@/components/preferences").FeatureModule)}
+        isModuleEnabled={(m) => workspaceMode.isModuleEnabled(m as import("@/features/settings/components/preferences").FeatureModule)}
       />
       </Show>
 
@@ -102,7 +102,7 @@ export function Header(props: { shell: AppShellState }) {
           actions={workspaceProfiles.currentProfile()?.quick_actions}
           compact={isCompact()}
           onAction={handleQuickAction}
-          isModuleEnabled={(m) => workspaceMode.isModuleEnabled(m as import("@/components/preferences").FeatureModule)}
+          isModuleEnabled={(m) => workspaceMode.isModuleEnabled(m as import("@/features/settings/components/preferences").FeatureModule)}
         />
       </Show>
     </>

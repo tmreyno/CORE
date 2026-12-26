@@ -6,7 +6,7 @@
 
 import { createEffect, on } from "solid-js";
 import { TAB_MODULE_MAP } from "@/hooks";
-import { getPreference } from "@/components/preferences";
+import { getPreference } from "@/features/settings/components/preferences";
 import { isFullEdition } from "@/utils/edition";
 import type { AppServices } from "@/app/useAppServices";
 import type { AcquisitionState } from "@/app/useAcquisitionState";

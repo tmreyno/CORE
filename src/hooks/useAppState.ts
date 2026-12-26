@@ -21,7 +21,7 @@
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import type { OpenTab, ParsedMetadata, SelectedEntry, TabViewMode, TreeExpansionState } from "../components";
 import type { CaseDocument } from "../types";
-import { getPreference } from "../components/preferences";
+import { getPreference } from "../features/settings/components/preferences";
 import { logger } from "../utils/logger";
 
 const log = logger.scope("AppState");

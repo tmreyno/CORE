@@ -8,7 +8,7 @@
  * Profile Helpers - Utility functions for workspace profiles
  */
 
-import type { ProfileType } from "../../hooks/useWorkspaceProfiles";
+import type { ProfileType } from "@/features/workspace/hooks/useWorkspaceProfiles";
 
 /**
  * Get display label for profile type

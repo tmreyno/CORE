@@ -2,10 +2,10 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { createRoot } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { mockInvoke, mockListen } from "../../__tests__/setup";
-import type { FileManager } from "../useFileManager";
+import type { FileManager } from "@/features/evidence/hooks/useFileManager";
 import { useHashManager } from "../useHashManager";
 
-vi.mock("../../components/preferences", () => ({ getPreference: () => 0 }));
+vi.mock("@/features/settings/components/preferences", () => ({ getPreference: () => 0 }));
 vi.mock("../../utils/platform", async (original) => ({
   ...(await original<typeof import("../../utils/platform")>()),
   isTauri: true,

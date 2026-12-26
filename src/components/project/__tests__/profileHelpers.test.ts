@@ -10,7 +10,7 @@ import {
   getProfileTypeColor,
   PROFILE_TYPE_OPTIONS,
 } from "../profileHelpers";
-import type { ProfileType } from "../../../hooks/useWorkspaceProfiles";
+import type { ProfileType } from "@/features/workspace/hooks/useWorkspaceProfiles";
 
 // =============================================================================
 // getProfileTypeLabel

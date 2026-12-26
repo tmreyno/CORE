@@ -11,7 +11,7 @@
 
 import { debounce } from "@solid-primitives/scheduled";
 import { AUTO_SAVE_INTERVAL_MS } from "../../types/project";
-import { getPreference } from "../../components/preferences";
+import { getPreference } from "@/features/settings/components/preferences";
 import { logger } from "../../utils/logger";
 import type { ProjectStateSignals, ProjectStateSetters, AutoSaveManager } from "./types";
 

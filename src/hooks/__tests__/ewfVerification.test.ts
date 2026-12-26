@@ -9,7 +9,7 @@ import { useHashHistory } from "../useHashHistory";
 import { determineVerification } from "../hashUtils";
 
 vi.mock("../../utils/platform", () => ({ isTauri: true }));
-vi.mock("../../components/preferences", () => ({ getPreference: () => false }));
+vi.mock("@/features/settings/components/preferences", () => ({ getPreference: () => false }));
 vi.mock("../../utils/telemetry", () => ({ logAuditAction: vi.fn() }));
 vi.mock("../project/useProjectDbSync", () => ({ dbSync: { upsertEvidenceFile: vi.fn() } }));
 

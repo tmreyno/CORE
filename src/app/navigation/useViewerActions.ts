@@ -7,9 +7,9 @@
 import { createSignal, createEffect, on } from "solid-js";
 import { createSearchHandlers, useActivityLogging } from "@/hooks";
 import { createContextMenu, useTour, DEFAULT_TOUR_STEPS, useDragDrop } from "@/components";
-import { entryTarget } from "@/components/bookmarks/entryTarget";
-import type { SelectedEntry } from "@/components/EvidenceTree";
-import { getPreference } from "@/components/preferences";
+import { entryTarget } from "@/features/bookmarks/components/bookmarks/entryTarget";
+import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
+import { getPreference } from "@/features/settings/components/preferences";
 import type { AppServices } from "@/app/useAppServices";
 import type { Workspace } from "@/app/layout/useWorkspace";
 import type { ReviewTabs } from "@/app/navigation/useReviewTabs";

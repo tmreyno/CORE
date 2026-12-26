@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { useEvidenceAvailability } from "../../hooks/useEvidenceAvailability";
+import type { useEvidenceAvailability } from "@/features/evidence/hooks/useEvidenceAvailability";
 import { indexingLabel, type SearchIndexTask } from "@/features/search/components/IndexControls";
 import { coverageDescription } from "@/features/search/components/EvidenceCoverage";
 

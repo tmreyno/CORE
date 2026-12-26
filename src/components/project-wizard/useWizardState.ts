@@ -13,7 +13,7 @@
 
 import { createSignal, createEffect, createMemo, on, type Accessor, type Setter } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
-import { findCaseDocuments } from "../../discovery";
+import { findCaseDocuments } from "@/features/discovery/discovery";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
 import { getBasename, joinPath } from "../../utils/pathUtils";

@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { describe, it, expect } from "vitest";
-import { getDocumentTypeLabel, getDocumentTypeIcon } from "../discovery";
+import { getDocumentTypeLabel, getDocumentTypeIcon } from "../features/discovery/discovery";
 
 // =============================================================================
 // Discovery Helper Tests

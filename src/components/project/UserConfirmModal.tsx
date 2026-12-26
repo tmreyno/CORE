@@ -14,8 +14,8 @@ import {
   HiOutlineChevronDown,
   HiOutlineChevronRight,
 } from "../icons";
-import type { UserProfile, AppPreferences } from "../preferences";
-import { applyProfileToPreferences } from "../preferences";
+import type { UserProfile, AppPreferences } from "@/features/settings/components/preferences";
+import { applyProfileToPreferences } from "@/features/settings/components/preferences";
 
 export interface UserConfirmModalProps {
   isOpen: boolean;

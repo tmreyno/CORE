@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { handleLoadProject, restoreCenterTabs, restoreSelectedEntry } from "../projectLoader";
 import type { CaseDocument, DiscoveredFile } from "../../../types";
 import type { ProjectTab } from "../../../types/project";
-import type { SelectedEntry } from "../../../components/EvidenceTree/types";
+import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree/types";
 
 function makeFile(overrides: Partial<DiscoveredFile> = {}): DiscoveredFile {
   return {

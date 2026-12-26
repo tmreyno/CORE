@@ -9,9 +9,9 @@ import {
   usePreferenceEffects, useLoadingState, useSearchIndex, useWorkspaceMode,
 } from "@/hooks";
 import { useToast } from "@/components";
-import { useWorkspaceProfiles } from "@/hooks/useWorkspaceProfiles";
-import { createPreferences } from "@/components/preferences";
-import { createThemeActions } from "@/hooks/useTheme";
+import { useWorkspaceProfiles } from "@/features/workspace/hooks/useWorkspaceProfiles";
+import { createPreferences } from "@/features/settings/components/preferences";
+import { createThemeActions } from "@/features/settings/hooks/useTheme";
 import { isAcquireEdition } from "@/utils/edition";
 import { restoreZoom } from "@/utils/zoom";
 import { log } from "@/app/appLog";

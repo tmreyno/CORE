@@ -17,13 +17,13 @@
 import type { Setter } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import type { ProcessedDatabase } from "../types/processed";
-import type { useFileManager } from "./useFileManager";
+import type { useFileManager } from "../features/evidence/hooks/useFileManager";
 import type { useHashManager } from "./useHashManager";
 import type { useProject } from "./useProject";
-import type { useProcessedDatabases } from "./useProcessedDatabases";
-import type { CenterPaneTabsState } from "./useCenterPaneTabs";
+import type { useProcessedDatabases } from "../features/processed/hooks/useProcessedDatabases";
+import type { CenterPaneTabsState } from "../features/workspace/hooks/useCenterPaneTabs";
 import type { LeftPanelTab } from "../components";
-import type { QuickAction } from "./useWorkspaceProfiles";
+import type { QuickAction } from "../features/workspace/hooks/useWorkspaceProfiles";
 import { dbSync } from "./project/useProjectDbSync";
 import { logger } from "../utils/logger";
 import { isTauri } from "../utils/platform";

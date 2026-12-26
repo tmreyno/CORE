@@ -16,8 +16,8 @@
 
 import { createSignal } from "solid-js";
 import type { DiscoveredFile } from "../types";
-import type { FileManager } from "./useFileManager";
-import { getPreference } from "../components/preferences";
+import type { FileManager } from "../features/evidence/hooks/useFileManager";
+import { getPreference } from "../features/settings/components/preferences";
 import { HASH_ALGORITHMS, HASH_ALGORITHM_MAP, type HashAlgorithmName } from "../types/hash";
 import { useHashHistory } from "./useHashHistory";
 import { useHashComputation } from "./useHashComputation";

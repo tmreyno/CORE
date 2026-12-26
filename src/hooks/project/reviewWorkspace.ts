@@ -1,5 +1,5 @@
 import type { SearchFilter } from "@/features/search/types";
-import type { EntryViewMode } from "../../components/container-viewer/types";
+import type { EntryViewMode } from "@/features/viewers/components/container-viewer/types";
 
 export type Position = { top: number; left: number; bytes: number };
 export type SearchResume = {
@@ -14,14 +14,14 @@ export interface ReviewWorkspace {
   version: 1;
   viewerPositions?: [
     string,
-    import("../../components/investigation/viewerMemory").ViewPosition,
+    import("@/features/workspace/components/investigation/viewerMemory").ViewPosition,
   ][];
-  fileReviews?: import("../../components/investigation/Workspace").ReviewFile[];
-  layout?: import("../../components/investigation/Workspace").Layout;
+  fileReviews?: import("@/features/workspace/components/investigation/Workspace").ReviewFile[];
+  layout?: import("@/features/workspace/components/investigation/Workspace").Layout;
   presets?: Partial<
     Record<
-      import("../../components/investigation/Workspace").Layout,
-      import("../../components/investigation/Workspace").SavedLayout
+      import("@/features/workspace/components/investigation/Workspace").Layout,
+      import("@/features/workspace/components/investigation/Workspace").SavedLayout
     >
   >;
   center?: "viewer" | "dashboard" | "reports";

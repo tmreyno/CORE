@@ -18,7 +18,7 @@ import {
   HiOutlineGlobeAlt,
   HiOutlineCircleStack,
 } from "../icons";
-import { CollapsibleGroup, MetadataRow, OptionalMetadataRow } from "../viewerMetadata/shared";
+import { CollapsibleGroup, MetadataRow, OptionalMetadataRow } from "@/features/viewers/components/viewerMetadata/shared";
 import type { SystemStats } from "../../hooks";
 import type { DriveInfo } from "../../api/drives";
 

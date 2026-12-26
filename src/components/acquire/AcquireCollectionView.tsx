@@ -9,7 +9,7 @@ import { HiOutlineComputerDesktop } from "../icons";
 import type { DiscoveredFile, ContainerInfo } from "../../types";
 import type { DriveInfo } from "../../api/drives";
 import type { SystemStats } from "../../hooks";
-import { EvidenceCollectionPanel } from "../EvidenceCollectionPanel";
+import { EvidenceCollectionPanel } from "@/features/collections/components/EvidenceCollectionPanel";
 import SystemInfoPanel from "./SystemInfoPanel";
 import AcquireProcessShell from "./AcquireProcessShell";
 

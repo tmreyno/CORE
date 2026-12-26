@@ -6,7 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { createSignal } from "solid-js";
-import type { FFXProject } from "./useActivityTimeline";
+import type { FFXProject } from "../features/activity/hooks/useActivityTimeline";
 import { logger } from "../utils/logger";
 import { isTauri } from "../utils/platform";
 const log = logger.scope("ProjectComparison");

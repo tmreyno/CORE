@@ -4,7 +4,7 @@ import { mockInvoke } from "../../__tests__/setup";
 import { useAcquisitionSession } from "./useAcquisitionSession";
 
 vi.mock("../../utils/platform", () => ({ isTauri: true }));
-vi.mock("../../components/preferences", () => ({ addRecentProject: vi.fn() }));
+vi.mock("@/features/settings/components/preferences", () => ({ addRecentProject: vi.fn() }));
 
 const manifest = { path: "/case/image.core-manifest.json", acquisitionId: "id",
   segmentCount: 2, sha256: "a".repeat(64), readback: "verified" as const };

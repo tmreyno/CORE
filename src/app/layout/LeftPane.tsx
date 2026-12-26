@@ -5,13 +5,13 @@
 // =============================================================================
 
 import { For, Show } from "solid-js";
-import { RunningJobs } from "@/components/activity/RunningJobs";
+import { RunningJobs } from "@/features/activity/components/activity/RunningJobs";
 import { SourceReview } from "@/components/project-dashboard/SourceReview";
 import { sourceKey } from "@/hooks/project/reviewWorkspace";
 import { ProjectHealth } from "@/components/project-dashboard/ProjectHealth";
 import { IndexControls } from "@/features/search/components/IndexControls";
 import { LeftPanelContent } from "@/components";
-import { FileReview, Resume, Timeline } from "@/components/investigation/Workspace";
+import { FileReview, Resume, Timeline } from "@/features/workspace/components/investigation/Workspace";
 import { getBasename } from "@/utils/pathUtils";
 import { isFullEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";

@@ -12,7 +12,7 @@
 
 import type { Accessor } from "solid-js";
 import type { OpenTab, TabViewMode, SelectedEntry, TreeExpansionState } from "../../components";
-import type { CenterTab, CenterPaneViewMode } from "../../components/layout/CenterPane";
+import type { CenterTab, CenterPaneViewMode } from "@/features/workspace/components/layout/CenterPane";
 import type { CaseDocument } from "../../types";
 import type { ProjectTabType } from "../../types/project";
 import type { useFileManager, useHashManager, useProcessedDatabases } from "../../hooks";

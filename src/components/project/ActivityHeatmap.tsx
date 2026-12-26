@@ -1,5 +1,5 @@
 import { Component, createSignal, For, Show, onMount, createMemo } from "solid-js";
-import { useActivityTimeline, type FFXProject } from "../../hooks/useActivityTimeline";
+import { useActivityTimeline, type FFXProject } from "@/features/activity/hooks/useActivityTimeline";
 import {
   HiOutlineCalendar,
   HiOutlineArrowDownTray,
