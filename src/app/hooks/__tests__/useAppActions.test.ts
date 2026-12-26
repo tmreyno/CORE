@@ -382,6 +382,30 @@ describe("createSearchHandlers", () => {
       expect(fm.activeFile()).toBe(file);
     });
 
+    it("passes examination focus to the addressed AD1 page only for the selected result", () => {
+      const container = makeFile("/case/volume.ad1", "AD1");
+      const onOpenEntry = vi.fn();
+      const { handleSearchResultSelect } = createSearchHandlers({
+        fileManager: mockFileManager([container]) as any,
+        projectManager: mockProjectManager() as any,
+        onOpenEntry,
+      });
+      const hit = {
+        id: "page-hit", path: "Docs/Receipt.pdf", name: "Receipt.pdf", isDir: false,
+        size: 1024, score: 80, containerPath: container.path,
+      };
+      const focus = { initialId: "page:7", query: "invoice", coverage: "ocr" };
+      handleSearchResultSelect({
+        ...hit, pageNumber: 7, pageAddress: { itemAddr: 1545, dataAddr: 2503 },
+      }, focus);
+      expect(onOpenEntry).toHaveBeenCalledWith(expect.objectContaining({
+        entryPath: hit.path, itemAddr: 1545, dataAddr: 2503,
+      }), focus);
+
+      handleSearchResultSelect(hit);
+      expect(onOpenEntry).toHaveBeenLastCalledWith(expect.objectContaining({ entryPath: hit.path }));
+    });
+
     it("keeps AD1 search hits with identical paths distinct", () => {
       const container = makeFile("/case/volume.ad1", "AD1");
       const onOpenEntry = vi.fn();

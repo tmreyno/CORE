@@ -5,11 +5,15 @@
 // =============================================================================
 
 import { createSignal, createMemo, type Accessor, type Setter } from "solid-js";
+import type { EvidenceType } from "../../types";
 import type { EvidenceGroup } from "../types";
 import type { DiscoveredFile } from "@/types";
 import { groupEvidenceFiles } from "../utils/evidenceUtils";
 
+export type EvidenceAnnotation = { notes?: string; type?: EvidenceType };
 export interface EvidenceState {
+  evidenceAnnotations: Accessor<Map<string, EvidenceAnnotation>>;
+  setEvidenceAnnotations: Setter<Map<string, EvidenceAnnotation>>;
   selectedEvidence: Accessor<Set<string>>;
   setSelectedEvidence: Setter<Set<string>>;
   groupedEvidence: Accessor<EvidenceGroup[]>;
@@ -19,6 +23,7 @@ export interface EvidenceState {
 export function useEvidenceState(files: DiscoveredFile[]): EvidenceState {
   const [selectedEvidence, setSelectedEvidence] = createSignal<Set<string>>(new Set());
 
+  const [evidenceAnnotations, setEvidenceAnnotations] = createSignal(new Map<string, EvidenceAnnotation>());
   const groupedEvidence = createMemo(() => groupEvidenceFiles(files));
 
   const toggleEvidence = (path: string) => {
@@ -36,6 +41,7 @@ export function useEvidenceState(files: DiscoveredFile[]): EvidenceState {
     selectedEvidence,
     setSelectedEvidence,
     groupedEvidence,
+    evidenceAnnotations, setEvidenceAnnotations,
     toggleEvidence,
   };
 }

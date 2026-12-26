@@ -22,7 +22,7 @@ import type {
   COCTransfer,
   EvidenceCollectionData,
   CollectedItem,
-} from "../reporting/components/report/types";
+} from "@/features/reporting/components/report/types";
 import type {
   DbCocItem,
   DbCocTransfer,
@@ -37,7 +37,13 @@ const STORAGE_OPTIONS = CORE_BASELINE_EVIDENCE_POLICY_PACK.storageClasses;
 // COCItem ↔ DbCocItem conversion
 // =============================================================================
 
-export function cocItemToDb(item: COCItem): DbCocItem {
+// Keep the DB relationship through draft edits, locking, and report revisions.
+type SavedCocItem = COCItem & {
+  evidence_file_id?: string;
+  created_at?: string;
+  modified_at?: string;
+};
+export function cocItemToDb(item: SavedCocItem): DbCocItem {
   const now = nowISO();
   const storageLocation = composeStructuredOptionLegacyValue(STORAGE_OPTIONS, {
     selectedValue: item.storage_class,
@@ -46,12 +52,13 @@ export function cocItemToDb(item: COCItem): DbCocItem {
 
   return {
     id: item.id,
+    evidenceFileId: item.evidence_file_id,
     cocNumber: item.coc_number,
     // NOT NULL columns — use empty string fallback to avoid SQLite constraint violations
     caseNumber: item.case_number || "",
     evidenceId: item.evidence_id || "",
     description: item.description,
-    itemType: item.item_type || "HardDrive",
+    itemType: item.item_type ?? "Other",
     // Header
     caseTitle: item.case_title,
     office: item.office,
@@ -79,7 +86,7 @@ export function cocItemToDb(item: COCItem): DbCocItem {
     collectedDate: item.collected_date,
     receivedBy: item.received_by || "",
     receivedLocation: item.received_location,
-    storageLocation: storageLocation || item.storage_location,
+    storageLocation: item.status === "locked" ? item.storage_location : storageLocation || item.storage_location,
     storageClass: item.storage_class,
     storageLocationDetail: item.storage_location_detail,
     reasonSubmitted: item.reason_submitted,
@@ -98,12 +105,15 @@ export function cocItemToDb(item: COCItem): DbCocItem {
     status: item.status || "draft",
     lockedAt: item.locked_at,
     lockedBy: item.locked_by,
-    createdAt: now,
-    modifiedAt: now,
+    createdAt: item.created_at ?? now,
+    modifiedAt: item.status === "locked" ? item.modified_at ?? now : now,
   };
 }
 
-export function dbToCocItem(db: DbCocItem): COCItem {
+export function dbToCocItem(db: DbCocItem): SavedCocItem {
+  if (db.status !== "draft" && db.status !== "locked" && db.status !== "voided") {
+    throw new Error("Unknown custody record status.");
+  }
   const storage = buildStructuredOptionFieldState(STORAGE_OPTIONS, {
     legacyValue: db.storageLocation,
     selectedValue: db.storageClass,
@@ -114,10 +124,16 @@ export function dbToCocItem(db: DbCocItem): COCItem {
   return {
     id: db.id,
     coc_number: db.cocNumber,
+    status: db.status,
+    locked_at: db.lockedAt,
+    locked_by: db.lockedBy,
+    evidence_file_id: db.evidenceFileId,
+    created_at: db.createdAt,
+    modified_at: db.modifiedAt,
     evidence_id: db.evidenceId || "",
     case_number: db.caseNumber || "",
     description: db.description,
-    item_type: (db.itemType || "HardDrive") as COCItem["item_type"],
+    item_type: (db.status === "locked" ? db.itemType : db.itemType || "Other") as COCItem["item_type"],
     // Header
     case_title: db.caseTitle,
     office: db.office,
@@ -146,8 +162,8 @@ export function dbToCocItem(db: DbCocItem): COCItem {
     received_by: db.receivedBy || "",
     received_location: db.receivedLocation,
     storage_location: db.storageLocation,
-    storage_class: storage.selectedValue || undefined,
-    storage_location_detail: storage.detail || undefined,
+    storage_class: db.status === "locked" ? db.storageClass : storage.selectedValue || undefined,
+    storage_location_detail: db.status === "locked" ? db.storageLocationDetail : storage.detail || undefined,
     reason_submitted: db.reasonSubmitted,
     transfers: [], // loaded separately
     intake_hashes: db.intakeHashesJson ? JSON.parse(db.intakeHashesJson) : [],
@@ -183,7 +199,8 @@ export function cocTransferToDb(
     receivedBy: transfer.received_by,
     purpose: transfer.purpose,
     location: transfer.location,
-    storageLocation: storageLocation || transfer.storage_location,
+    // Null legacy storage is distinct from a computed display string on replay.
+    storageLocation: "storage_location" in transfer ? transfer.storage_location : storageLocation,
     storageClass: transfer.storage_class,
     storageLocationDetail: transfer.storage_location_detail,
     storageDate: transfer.storage_date,
@@ -193,13 +210,6 @@ export function cocTransferToDb(
 }
 
 export function dbToCocTransfer(db: DbCocTransfer): COCTransfer {
-  const storage = buildStructuredOptionFieldState(STORAGE_OPTIONS, {
-    legacyValue: db.storageLocation,
-    selectedValue: db.storageClass,
-    detail: db.storageLocationDetail,
-    unknownDefaultsToOther: false,
-  });
-
   return {
     id: db.id,
     timestamp: db.timestamp,
@@ -208,8 +218,8 @@ export function dbToCocTransfer(db: DbCocTransfer): COCTransfer {
     purpose: db.purpose,
     location: db.location,
     storage_location: db.storageLocation,
-    storage_class: storage.selectedValue || undefined,
-    storage_location_detail: storage.detail || undefined,
+    storage_class: db.storageClass,
+    storage_location_detail: db.storageLocationDetail,
     storage_date: db.storageDate,
     method: db.method,
     notes: db.notes,

@@ -15,8 +15,7 @@
 import { bookmarkFinding } from "./utils/bookmarkFinding";
 import { revisionConfig, restoreRevision } from "./revision";
 import { onMount, untrack } from "solid-js";
-import * as commonNative from "@/api/native";
-import * as native from "@/features/reporting/api/native";
+import * as native from "../../../api/native";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   FORENSIC_REPORT_PACKAGE_SCHEMA_VERSION,
@@ -33,6 +32,9 @@ import { REPORT_PRESETS, type ReportPreset } from "../constants";
 import { getPreference } from "@/features/settings/components/preferences";
 import type { WizardStep, ReportWizardProps } from "./types";
 import type { WizardState } from "./useWizardState";
+import { orderTimeline } from "@/features/timeline/timelineOrder";
+import { reportSources } from "./utils/evidenceUtils";
+import { validateReport } from "./utils/reportValidation";
 import { nativeReport } from "./utils/nativeReport";
 import { buildForensicReport } from "./utils/reportBuilder";
 import { extractReportEvidenceFromProjectDb } from "../../../api/report";
@@ -113,7 +115,19 @@ export function useWizardActions(
   // PREVIEW
   // ==========================================================================
 
+  let custodyLoadError: string | undefined = "Custody records are still loading.";
+  function exportSnapshot() {
+    if (state.reportType() === "chain_of_custody" && custodyLoadError) throw new Error(custodyLoadError);
+    const report = buildReport();
+    validateReport(report, state.selectedEvidence());
+    // Freeze the values sent to IPC together before the asynchronous file picker.
+    return JSON.parse(JSON.stringify(report)) as ForensicReport;
+  }
+
+  // An older render can complete after the user has changed the report.
+  let previewRevision = 0;
   const generatePreview = async () => {
+    const revision = ++previewRevision;
     state.setPreviewLoading(true);
     try {
       if (!isTauri) {
@@ -121,14 +135,16 @@ export function useWizardActions(
         return;
       }
 
-      const report = buildReport();
+      const report = exportSnapshot();
       const html = await native.previewReport({ report: nativeReport(report) });
-      state.setPreviewHtml(html);
+      if (revision === previewRevision) state.setPreviewHtml(html);
     } catch (e) {
+      if (revision !== previewRevision) return;
       log.error("Preview failed:", e);
-      state.setPreviewHtml(`<div style="color: red; padding: 20px;">Preview failed: ${e}</div>`);
+      const message = String(e).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      state.setPreviewHtml(`<div style="color: red; padding: 20px;">Preview failed: ${message}</div>`);
     } finally {
-      state.setPreviewLoading(false);
+      if (revision === previewRevision) state.setPreviewLoading(false);
     }
   };
 
@@ -136,108 +152,36 @@ export function useWizardActions(
   // EXPORT
   // ==========================================================================
 
-  const exportReport = async () => {
+  const exportReport = () => saveReport(false);
+  const exportStandardPackage = () => saveReport(true);
+
+  async function saveReport(portable: boolean) {
+    if (state.exporting?.()) return;
     state.setExporting(true);
     state.setExportError(null);
-
+    let history: Pick<ProjectReportRecord, "id" | "title" | "report_type" | "format" | "generated_by"> | undefined;
+    let custodySaved = false;
+    let exported = false;
     try {
       if (!isTauri) {
         state.setExportError(BROWSER_REPORT_EXPORT_MESSAGE);
         return;
       }
-
-      const report = buildReport();
-      const format = state.outputFormats().find((f) => f.format === state.selectedFormat());
-
-      // Open save dialog
-      const path = await save({
-        title: "Save Report",
-        defaultPath: joinPath(props.exportsPath || "", `${report.metadata.report_number.replace(/[\\/]/g, "_")}.${format?.extension || "pdf"}`),
-        filters: format ? [{ name: format.name, extensions: [format.extension] }] : [],
-      });
-
-      if (!path) {
-        state.setExporting(false);
-        return;
-      }
-
-      // Generate report
-      const outputPath = await native.generateReport({
-        report: nativeReport(report),
-        format: state.selectedFormat(),
-        outputPath: path,
-      });
-
-      // Write-through to .ffxdb for report history tracking
-      const reportRecord: ProjectReportRecord = {
+      const selected = state.selectedFormat();
+      const format = state.outputFormats().find(f => f.format === selected);
+      const report = exportSnapshot();
+      const config = revisionConfig(state);
+      history = {
         id: generateId(),
         title: report.metadata.title || "Forensic Report",
-        report_type: "detailed",
-        format: state.selectedFormat().toLowerCase() as ProjectReportRecord["format"],
-        output_path: outputPath,
-        generated_at: nowISO(),
-        generated_by: report.examiner?.name || "unknown",
-        status: "completed",
-        config: revisionConfig(state),
+        report_type: report.report_type === "timeline" ? "timeline"
+          : report.report_type === "forensic_examination" && !portable ? "detailed" : "custom",
+        format: portable ? "json" : selected.toLowerCase() as ProjectReportRecord["format"],
+        generated_by: report.examiner.name || "unknown",
       };
-      dbSync.insertReport(reportRecord);
-
-      // Persist COC data to .ffxdb
-      const rt = state.reportType();
-      if (rt === "chain_of_custody" && state.cocItems().length > 0) {
-        await persistCocItemsToDb(state.cocItems());
-      }
-
-      props.onGenerated?.(outputPath, state.selectedFormat(), reportRecord);
-      props.onClose();
-    } catch (e) {
-      log.error("Export failed:", e);
-      state.setExportError(String(e));
-
-      // Record failed export in .ffxdb for audit trail
-      const failedRecord: ProjectReportRecord = {
-        id: generateId(),
-        title: state.metadata().title || "Forensic Report",
-        report_type: "detailed",
-        format: state.selectedFormat().toLowerCase() as ProjectReportRecord["format"],
-        generated_at: nowISO(),
-        generated_by: state.examiner().name || "unknown",
-        status: "failed",
-        error: String(e),
-      };
-      dbSync.insertReport(failedRecord);
-    } finally {
-      state.setExporting(false);
-    }
-  };
-
-  const exportStandardPackage = async () => {
-    state.setExporting(true);
-    state.setExportError(null);
-
-    try {
-      if (!isTauri) {
-        state.setExportError(BROWSER_REPORT_EXPORT_MESSAGE);
-        return;
-      }
-
-      const report = buildReport();
-      const path = await save({
-        title: "Save Standard Report Package",
-        defaultPath: buildForensicReportPackageFilename({
-          caseNumber: report.case_info.case_number || props.caseNumber,
-          reportNumber: report.metadata.report_number,
-          title: report.metadata.title,
-        }),
-        filters: [{ name: "Standard Report Package", extensions: ["json"] }],
-      });
-
-      if (!path) {
-        state.setExporting(false);
-        return;
-      }
-
-      const reportPackage: ForensicReportPackage = {
+      if (!portable && !format?.supported) throw new Error("Choose a supported output format.");
+      const extension = portable ? "json" : format!.extension;
+      const reportPackage: ForensicReportPackage | undefined = portable ? {
         schema_version: FORENSIC_REPORT_PACKAGE_SCHEMA_VERSION,
         source: {
           app_name: "CORE-FFX",
@@ -248,44 +192,72 @@ export function useWizardActions(
           case_name: report.case_info.case_name || props.caseName,
         },
         report,
-      };
-
-      await commonNative.writeTextFile({
-        path,
-        content: JSON.stringify(reportPackage, null, 2),
+      } : undefined;
+      const path = await save({
+        title: portable ? "Save Standard Report Package" : "Save Report",
+        defaultPath: portable ? buildForensicReportPackageFilename({
+          caseNumber: report.case_info.case_number || props.caseNumber,
+          reportNumber: report.metadata.report_number,
+          title: report.metadata.title,
+        }) : joinPath(props.exportsPath || "", `${report.metadata.report_number.replace(/[\\/]/g, "_")}.${extension}`),
+        filters: [{ name: portable ? "Standard Report Package" : format!.name, extensions: [extension] }],
       });
-
+      if (!path) return;
+      if (!path.toLowerCase().endsWith("." + extension.toLowerCase())) {
+        throw new Error(`The selected output requires a .${extension} filename.`);
+      }
+      if (report.coc_items?.length) {
+        await persistCocItemsToDb(report.coc_items, report.examiner.name);
+        custodySaved = true;
+        const ids = new Set(report.coc_items.map(item => item.id));
+        state.setCocItems(items => items.map(item => ids.has(item.id) ? { ...item, saved: true } : item));
+      }
+      const outputPath = reportPackage
+        ? await native.writeReportPackage({ outputPath: path, content: JSON.stringify(reportPackage, null, 2) })
+        : await native.generateReport({ outputPath: path, format: selected, report: nativeReport(report) });
+      if (!outputPath || outputPath !== path) throw new Error("The writer did not confirm the chosen output path.");
+      exported = true;
       const record: ProjectReportRecord = {
-        id: generateId(), title: report.metadata.title || "Report package",
-        report_type: "custom", format: "json", output_path: path, generated_at: nowISO(),
-        generated_by: report.examiner?.name || "unknown", status: "completed", config: revisionConfig(state),
+        ...history, output_path: outputPath, generated_at: nowISO(), status: "completed", config,
+        included_items: report.evidence_items.map(item => item.evidence_id),
       };
       dbSync.insertReport(record);
-      props.onGenerated?.(path, "json package", record);
+      props.onGenerated?.(outputPath, portable ? "json package" : selected, record);
+      if (!portable) props.onClose();
     } catch (e) {
-      log.error("Standard package export failed:", e);
-      state.setExportError(String(e));
+      log.error("Export failed:", e);
+      const prefix = exported ? "The file was written, but report tracking failed. "
+        : custodySaved ? "Custody records were saved. Report export failed. " : "";
+      state.setExportError(prefix + String(e));
+      if (history && !exported) dbSync.insertReport({
+        ...history, generated_at: nowISO(), status: "failed", error: String(e),
+      });
     } finally {
       state.setExporting(false);
     }
-  };
+  }
 
   // ==========================================================================
   // REPORT BUILDING
   // ==========================================================================
 
   const buildReport = (): ForensicReport => {
+    const enabled = state.enabledSections();
     const base = buildForensicReport({
-      metadata: state.metadata,
+      metadata: () => ({
+        ...state.metadata(), generated_at: nowISO(),
+        generated_by: state.examiner().name ? `${state.examiner().name} via CORE-FFX` : "CORE-FFX",
+      }),
       caseInfo: state.caseInfo,
       examiner: state.examiner,
-      executiveSummary: state.executiveSummary,
-      scope: state.scope,
-      methodology: state.methodology,
-      conclusions: state.conclusions,
+      executiveSummary: enabled.executiveSummary ? state.executiveSummary : () => "",
+      scope: enabled.scope ? state.scope : () => "",
+      methodology: enabled.methodology ? state.methodology : () => "",
+      conclusions: enabled.conclusions ? state.conclusions : () => "",
       findings: state.findings,
-      chainOfCustody: state.chainOfCustody,
+      chainOfCustody: enabled.chainOfCustody ? state.chainOfCustody : () => [],
       groupedEvidence: state.groupedEvidence,
+      evidenceAnnotations: state.evidenceAnnotations,
       selectedEvidence: state.selectedEvidence,
       examinerSignature: state.examinerSignature,
       examinerSignedDate: state.examinerSignedDate,
@@ -297,8 +269,9 @@ export function useWizardActions(
       fileInfoMap: props.fileInfoMap,
       fileHashMap: props.fileHashMap,
       fileStatusMap: props.fileStatusMap,
+      unavailable: props.unavailable,
       projectTimeline: state.projectTimeline,
-      appendicesEnabled: state.enabledSections().appendices,
+      appendicesEnabled: enabled.appendices,
       projectDbEvidence: state.projectDbEvidence,
     });
 
@@ -306,7 +279,13 @@ export function useWizardActions(
     base.report_type = state.reportType();
     const rt = state.reportType();
     if (rt === "chain_of_custody") {
-      base.coc_items = state.cocItems();
+      const sourceFor = reportSources(state.groupedEvidence());
+      base.coc_items = state.cocItems().filter(item => item.status !== "voided").map(item => {
+        // The physical tag belongs to the custody ledger. Link the image
+        // separately when the source or a legacy path identifies it.
+        const source = (item.source && sourceFor(item.source)) || sourceFor(item.evidence_id);
+        return { ...item, source_evidence_id: source };
+      });
     } else if (rt === "investigative_activity") {
       base.iar_data = { summary: state.iarSummary(), entries: state.iarEntries() };
     } else if (rt === "user_activity") {
@@ -359,25 +338,13 @@ export function useWizardActions(
     // Exam dates from sessions (earliest start, latest end)
     const sessions = props.sessions;
     if (sessions && sessions.length > 0) {
-      if (!state.caseInfo().exam_start_date) {
-        const earliest = sessions
-          .map(s => s.started_at)
-          .filter(Boolean)
-          .sort()[0];
-        if (earliest) {
-          caseUpdates.exam_start_date = earliest.split("T")[0]; // date-only
-        }
-      }
-      if (!state.caseInfo().exam_end_date) {
-        const latestEnd = sessions
-          .map(s => s.ended_at)
-          .filter((d): d is string => !!d)
-          .sort()
-          .pop();
-        if (latestEnd) {
-          caseUpdates.exam_end_date = latestEnd.split("T")[0];
-        }
-      }
+      const range = (dates: (string | undefined | null)[]) => orderTimeline(
+        dates.flatMap(timestamp => timestamp ? [{ timestamp }] : []),
+      ).dateRange;
+      const first = range(sessions.map(s => s.started_at))?.[0];
+      const last = range(sessions.map(s => s.ended_at))?.[1];
+      if (!state.caseInfo().exam_start_date && first) caseUpdates.exam_start_date = first.slice(0, 10);
+      if (!state.caseInfo().exam_end_date && last) caseUpdates.exam_end_date = last.slice(0, 10);
     }
 
     if (Object.keys(caseUpdates).length > 0) {
@@ -493,11 +460,14 @@ export function useWizardActions(
     const caseNum = state.caseInfo().case_number || undefined;
     try {
       const dbCocItems = await loadCocItemsFromDb(caseNum);
+      custodyLoadError = undefined;
       if (!props.revision && dbCocItems.length > 0) {
-        state.setCocItems(dbCocItems);
+        state.setCocItems(items => [...dbCocItems, ...items]);
         log.info(`Loaded ${dbCocItems.length} COC items from .ffxdb`);
       }
     } catch (e) {
+      custodyLoadError = `Could not load custody records. Reopen the wizard to retry. ${String(e)}`;
+      if (state.reportType() === "chain_of_custody") state.setExportError(custodyLoadError);
       log.warn("Could not load COC items from DB:", e);
     }
   });

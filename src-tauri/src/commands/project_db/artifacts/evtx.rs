@@ -4,7 +4,7 @@
 //! Windows EVTX metadata from the same read-only byte source as the parent artifact.
 //! Malformed streams never contribute a successful count or sample.
 
-mod decode;
+pub(super) mod decode;
 
 use super::{artifact_extension_matches, truncate_metadata_value};
 use crate::commands::hash::{open_hash_source, HashSourceInput};

@@ -202,6 +202,7 @@ pub fn run_acquire(context: tauri::Context) {
             // Project database — COC items
             commands::project_db_insert_coc_item,
             commands::project_db_upsert_coc_item,
+            commands::project_db_sync_coc_items,
             commands::project_db_get_coc_items,
             commands::project_db_delete_coc_item,
             // Project database — COC immutability

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render } from "solid-js/web";
 import { mockInvoke } from "@/__tests__/setup";
+import { verificationState } from "./CoverageDashboard";
 import { ProjectDashboard } from "./ProjectDashboardComponent";
 
 vi.mock("@/utils/platform", () => ({
@@ -98,4 +99,18 @@ it("separates cached and unreadable images, and opens the exact affected contain
     buttons.find(b => b.textContent?.includes("Limited coverage"))!.click();
     expect(onSearch).toHaveBeenCalledOnce();
   } finally { dispose(); }
+});
+
+it("distinguishes a matching prior calculation from stored evidence verification", () => {
+  const digest = "a".repeat(64);
+  const history = {
+    algorithm: "SHA256", hash: digest, verifiedAgainst: digest, comparisonSource: "history" as const,
+  };
+  expect(verificationState({ ...history, verifiedAgainst: undefined })).toBe("No comparison");
+  expect(verificationState({ ...history, verifiedAgainst: "b".repeat(64) })).toBe("Hash mismatch");
+  expect(verificationState({ ...history, verified: null })).toBe("Prior calculation matches");
+  expect(verificationState({ ...history, verified: true })).toBe("Prior calculation matches");
+  expect(verificationState({ ...history, verified: true, comparisonSource: "stored" })).toBe("Verified");
+  expect(verificationState({ ...history, fromProjectCache: true })).toBe("Recheck saved hash");
+  expect(verificationState(history, undefined, true)).toBe("Unavailable");
 });

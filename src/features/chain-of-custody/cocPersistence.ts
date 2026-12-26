@@ -44,19 +44,22 @@ const log = logger.scope("CocPersistence");
  * Uses direct invoke (awaitable) instead of fire-and-forget dbSync so callers
  * know the save succeeded — critical for forensic chain of custody data.
  */
-export async function persistCocItemsToDb(items: COCItem[]): Promise<void> {
+export async function persistCocItemsToDb(items: COCItem[], performedBy?: string): Promise<void> {
   if (!isTauri) {
     void items;
     throw new Error("Chain-of-custody database persistence is available in the desktop app.");
   }
 
-  for (const item of items) {
-    const dbItem = cocItemToDb(item);
-    await native.projectDbUpsertCocItem({ record: dbItem });
-    for (const transfer of item.transfers) {
-      const dbTransfer = cocTransferToDb(transfer, item.id);
-      await native.projectDbUpsertCocTransfer({ record: dbTransfer });
-    }
+  // One transaction for parents and complete transfer lists. Voids use the
+  // dedicated command and must never be re-inserted as new draft records.
+  const snapshots = items.filter(item => item.status !== "voided").map(item => ({
+    item: cocItemToDb(item),
+    transfers: item.transfers.map(transfer => cocTransferToDb(transfer, item.id)),
+  }));
+  if (snapshots.length) {
+    await native.projectDbSyncCocItems({
+      items: snapshots, performedBy: performedBy?.trim() || undefined,
+    });
   }
   log.info(`Synced ${items.length} COC items to .ffxdb`);
 }
@@ -134,7 +137,7 @@ export async function loadCocItemsFromDb(
     });
   } catch (e) {
     log.warn("Failed to load COC items from DB:", e);
-    return [];
+    throw e;
   }
 }
 

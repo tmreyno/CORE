@@ -15,16 +15,16 @@ export interface CustodyState {
   removeCustodyRecord: (index: number) => void;
 }
 
-export function useCustodyState(examinerGetter: Accessor<ExaminerInfo>): CustodyState {
+export function useCustodyState(_examinerGetter: Accessor<ExaminerInfo>): CustodyState {
   const [chainOfCustody, setChainOfCustody] = createSignal<CustodyRecord[]>([]);
 
   const addCustodyRecord = () => {
     setChainOfCustody([
       ...chainOfCustody(),
       {
-        timestamp: new Date().toISOString(),
-        action: "Received",
-        handler: examinerGetter().name || "",
+        timestamp: "",
+        action: "",
+        handler: "",
         location: "",
         notes: "",
       },

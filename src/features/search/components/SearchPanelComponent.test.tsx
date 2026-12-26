@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
+import { pageTerm } from "./RecognizedPages";
 import { SearchPanel } from "./SearchPanelComponent";
 import { SearchResultItem } from "./SearchResultItem";
 import type { SearchPanelProps } from "../types";
@@ -48,10 +49,14 @@ it("distinguishes a failed search, a partial index and a completed search after 
     button("Retry search").click();
     await vi.waitFor(() => expect(host.textContent).toContain("Search coverage was limited"));
     expect(host.textContent).toContain("Wishes 5.png");
+    expect(host.textContent).toContain("Files with indexed text · 24");
     expect(host.textContent).not.toContain("Rebuild content index");
     button("Retry indexing").click();
     expect(index!.retry).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("Updating search index");
+    expect(host.textContent).toContain("Your search will run automatically");
+    expect(host.textContent).not.toContain("No results found");
+    const searchesBeforeFinish = search.mock.calls.length;
     button("Pause indexing").click();
     expect(index!.control).toHaveBeenCalledWith("pause");
     button("Stop indexing").click();
@@ -59,6 +64,8 @@ it("distinguishes a failed search, a partial index and a completed search after 
     setWarning("");
     setIndexing(false);
     await vi.waitFor(() => expect(host.textContent).toContain("No results found"));
+    expect(host.textContent).not.toContain("Your search will run automatically");
+    expect(search).toHaveBeenCalledTimes(searchesBeforeFinish + 1);
     expect(host.textContent).not.toContain("Wishes 5.png");
     expect(host.textContent).not.toContain("Retry indexing");
     button("Rebuild content index").click();
@@ -184,4 +191,12 @@ it("keeps a missing saved source scoped until another is chosen",async()=>{
    await vi.waitFor(()=>expect(run).toHaveBeenCalledOnce());
    expect(run.mock.calls[0][1].containerPath).toBe("/other");
  }finally{dispose();host.remove();}
+});
+
+it("keeps operators and punctuation literal for recognized-page phrase and substring searches", () => {
+  expect(pageTerm("Research AND development", { matchMode: "phrase" })).toBe("Research AND development");
+  expect(pageTerm("content:(A+B)?", { matchMode: "substring" })).toBe("content:(A+B)?");
+  expect(pageTerm("red OR blue", { matchMode: "standard" })).toBe("");
+  expect(pageTerm("red", { matchMode: "substring", source: "records" })).toBe("");
+  expect(pageTerm("red", { matchMode: "phrase", fileTypes: [".doc"] })).toBe("");
 });

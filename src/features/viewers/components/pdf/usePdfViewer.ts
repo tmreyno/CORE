@@ -6,7 +6,8 @@ import { ViewerContext,documentKey } from "@/features/workspace/components/inves
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { createSignal, createEffect, onCleanup, onMount } from "solid-js";
+import { createSignal, createEffect, on, onCleanup, onMount } from "solid-js";
+import type { PdfViewerProps } from "./types";
 import { createResizeObserver } from "@solid-primitives/resize-observer";
 import { debounce } from "@solid-primitives/scheduled";
 import { GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
@@ -29,7 +30,8 @@ GlobalWorkerOptions.workerSrc = PdfWorkerUrl;
  */
 export function usePdfViewer(
   getPath: () => string,
-  getSource?: () => HashSourceInput | null | undefined
+  getSource?: () => HashSourceInput | null | undefined,
+  options?: Pick<PdfViewerProps, "focusPage" | "onPageChange" | "collapseThumbnails">,
 ) {
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
@@ -38,7 +40,7 @@ export function usePdfViewer(
   const [scale, setScale] = createSignal(1.0);
   const [pageRendering, setPageRendering] = createSignal(false);
   const [pdfDoc, setPdfDoc] = createSignal<PDFDocumentProxy | null>(null);
-  const [showThumbnails, setShowThumbnails] = createSignal(true);
+  const [showThumbnails, setShowThumbnails] = createSignal(!options?.collapseThumbnails);
   const [thumbnails, setThumbnails] = createSignal<string[]>([]);
 
   let canvasRef: HTMLCanvasElement | undefined;
@@ -80,15 +82,16 @@ export function usePdfViewer(
       setNumPages(pdf.numPages);
       activeKey=key;
       const saved=memory?.get(key);
-      const page=Math.max(1,Math.min(saved?.page??1,pdf.numPages));
+      const page=Math.max(1,Math.min(options?.focusPage ?? saved?.page ?? 1,pdf.numPages));
       setCurrentPage(page);
       setScale(saved?.zoom??1);
+      if (options?.focusPage && options.focusPage !== saved?.page) remember();
       // Mount the conditional canvas before requesting the initial page.
       setLoading(false);
       await Promise.resolve();
       if(generation!==loadGeneration)return;
       await renderPage(page, pdf, generation);
-      void generateThumbnails(pdf, generation);
+      if (showThumbnails() && generation === loadGeneration) void generateThumbnails(pdf, generation);
     } catch (e) {
       if (generation !== loadGeneration) return;
       log.error("Failed to load PDF:", e);
@@ -245,6 +248,15 @@ export function usePdfViewer(
     if (path || source) loadPdf();
   });
 
+  // A page hit changes the canvas, never the document load dependency.
+  createEffect(on(() => options?.focusPage, (page) => {
+    if (page && page !== currentPage()) goToPage(page);
+  }));
+
+  createEffect(on([currentPage, loading, pdfDoc], ([page, busy, doc]) => {
+    if (doc && !busy && !error()) options?.onPageChange?.(page);
+  }));
+
   const debouncedRerender = debounce(() => {
     if (pdfDoc() && !loading()) renderPage(currentPage());
   }, 150);
@@ -285,7 +297,13 @@ export function usePdfViewer(
     zoomIn,
     zoomOut,
     fitToWidth,
-    toggleThumbnails: () => setShowThumbnails(!showThumbnails()),
+    toggleThumbnails: () => {
+      setShowThumbnails(!showThumbnails());
+      const doc = pdfDoc();
+      if (doc && showThumbnails() && !thumbnails().length && !loading()) {
+        void generateThumbnails(doc, loadGeneration);
+      }
+    },
     // Refs (assign in component)
     setCanvasRef: (el: HTMLCanvasElement) => { canvasRef = el; },
     setContainerRef: (el: HTMLDivElement) => { containerRef = el; },

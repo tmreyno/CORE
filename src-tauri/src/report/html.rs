@@ -92,7 +92,7 @@ impl HtmlGenerator {
             html.push_str(&self.render_evidence_collection(report));
         }
 
-        if !report.chain_of_custody.is_empty() {
+        if super::details::has_custody(report) {
             html.push_str(&self.render_chain_of_custody(report));
         }
 
@@ -591,7 +591,7 @@ tr:hover {{
         if report.evidence_collection.is_some() {
             toc.push_str("<li><a href=\"#evidence-collection\">Evidence Collection</a></li>\n");
         }
-        if !report.chain_of_custody.is_empty() {
+        if super::details::has_custody(report) {
             toc.push_str("<li><a href=\"#chain-of-custody\">Chain of Custody</a></li>\n");
         }
         if !report.findings.is_empty() {
@@ -717,96 +717,35 @@ tr:hover {{
 
     /// Render evidence section
     fn render_evidence_section(&self, report: &ForensicReport) -> String {
-        let mut html =
-            String::from("<div class=\"section\" id=\"evidence\">\n<h2>Evidence Examined</h2>\n");
-
-        for item in &report.evidence_items {
-            html.push_str("<div class=\"evidence-item\">\n");
+        let mut html=String::from("<div class=\"section\" id=\"evidence\" style=\"overflow-wrap:anywhere\"><h2>Evidence Examined</h2>\n");
+        for fact in super::details::evidence(report) {
             html.push_str(&format!(
-                "<h4>{} - {}</h4>\n",
-                Self::escape_html(&item.evidence_id),
-                Self::escape_html(&item.description)
+                "<article><h4>{}</h4>",
+                Self::escape_html(&fact.title)
             ));
-
-            html.push_str("<table>\n");
-            html.push_str(&format!(
-                "<tr><th>Type</th><td>{}</td></tr>\n",
-                item.evidence_type.as_str()
-            ));
-
-            if let Some(ref make) = item.make {
-                html.push_str(&format!(
-                    "<tr><th>Make</th><td>{}</td></tr>\n",
-                    Self::escape_html(make)
-                ));
+            for line in fact.lines {
+                html.push_str(&format!("<div>{}</div>", Self::escape_html(&line)));
             }
-
-            if let Some(ref model) = item.model {
-                html.push_str(&format!(
-                    "<tr><th>Model</th><td>{}</td></tr>\n",
-                    Self::escape_html(model)
-                ));
-            }
-
-            if let Some(ref serial) = item.serial_number {
-                html.push_str(&format!(
-                    "<tr><th>Serial Number</th><td>{}</td></tr>\n",
-                    Self::escape_html(serial)
-                ));
-            }
-
-            if let Some(ref capacity) = item.capacity {
-                html.push_str(&format!(
-                    "<tr><th>Capacity</th><td>{}</td></tr>\n",
-                    Self::escape_html(capacity)
-                ));
-            }
-
-            html.push_str("</table>\n");
-
-            // Acquisition hashes
-            if !item.acquisition_hashes.is_empty() {
-                html.push_str("<h5>Hash Values</h5>\n<table>\n");
-                html.push_str("<tr><th>Algorithm</th><th>Value</th></tr>\n");
-                for hash in &item.acquisition_hashes {
-                    html.push_str(&format!(
-                        "<tr><td>{}</td><td class=\"hash-value\">{}</td></tr>\n",
-                        hash.algorithm.as_str(),
-                        Self::escape_html(&hash.value)
-                    ));
-                }
-                html.push_str("</table>\n");
-            }
-
-            html.push_str("</div>\n");
+            html.push_str("</article>\n");
         }
-
         html.push_str("</div>\n");
         html
     }
 
     /// Render chain of custody section
     fn render_chain_of_custody(&self, report: &ForensicReport) -> String {
-        let mut html = String::from(
-            "<div class=\"section\" id=\"chain-of-custody\">\n<h2>Chain of Custody</h2>\n",
-        );
-        html.push_str("<table>\n");
-        html.push_str("<tr><th>Date/Time</th><th>Evidence ID</th><th>Released By</th><th>Received By</th><th>Purpose</th><th>Location</th><th>Notes</th></tr>\n");
-
-        for record in &report.chain_of_custody {
+        let mut html=String::from("<div class=\"section\" id=\"chain-of-custody\" style=\"overflow-wrap:anywhere\"><h2>Chain of Custody</h2>\n");
+        for fact in super::details::custody(report) {
             html.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
-                record.timestamp.format("%Y-%m-%d %H:%M"),
-                Self::escape_html(&record.evidence_id),
-                Self::escape_html(&record.released_by),
-                Self::escape_html(&record.received_by),
-                record.purpose.as_deref().map(Self::escape_html).unwrap_or_default(),
-                record.location.as_deref().map(Self::escape_html).unwrap_or_default(),
-                record.notes.as_deref().map(Self::escape_html).unwrap_or_default()
+                "<article><h4>{}</h4>",
+                Self::escape_html(&fact.title)
             ));
+            for line in fact.lines {
+                html.push_str(&format!("<div>{}</div>", Self::escape_html(&line)));
+            }
+            html.push_str("</article>\n");
         }
-
-        html.push_str("</table>\n</div>\n");
+        html.push_str("</div>\n");
         html
     }
 
@@ -977,6 +916,15 @@ tr:hover {{
                 self.render_rich_text_html(&finding.description)
             ));
 
+            for time in &finding.timestamps {
+                html.push_str(&format!("<p>{}</p>\n", super::details::utc(time)));
+            }
+            for id in &finding.supporting_evidence {
+                html.push_str(&format!(
+                    "<p>Supporting evidence: {}</p>",
+                    Self::escape_html(id)
+                ));
+            }
             if !finding.related_files.is_empty() {
                 html.push_str("<p><strong>Related Files:</strong></p>\n<ul>\n");
                 for file in &finding.related_files {
@@ -1004,76 +952,35 @@ tr:hover {{
 
     /// Render timeline section
     fn render_timeline_section(&self, report: &ForensicReport) -> String {
-        let mut html =
-            String::from("<div class=\"section\" id=\"timeline\">\n<h2>Timeline of Events</h2>\n");
-
-        for event in &report.timeline {
-            html.push_str("<div class=\"timeline-event\">\n");
+        let mut html=String::from("<div class=\"section\" id=\"timeline\" style=\"overflow-wrap:anywhere\"><h2>Timeline of Events</h2>\n");
+        for fact in super::details::timeline(report) {
             html.push_str(&format!(
-                "<div class=\"timeline-time\">{}</div>\n",
-                event.timestamp.format("%Y-%m-%d %H:%M:%S")
+                "<article><h4>{}</h4>",
+                Self::escape_html(&fact.title)
             ));
-            html.push_str(&format!(
-                "<div class=\"timeline-content\"><strong>{}:</strong> {} <em>(Source: {})</em></div>\n",
-                Self::escape_html(&event.timestamp_type),
-                Self::escape_html(&event.description),
-                Self::escape_html(&event.source)
-            ));
-            html.push_str("</div>\n");
+            for line in fact.lines {
+                html.push_str(&format!("<div>{}</div>", Self::escape_html(&line)));
+            }
+            html.push_str("</article>\n");
         }
-
         html.push_str("</div>\n");
         html
     }
 
     /// Render hash verification section
     fn render_hash_section(&self, report: &ForensicReport) -> String {
-        let mut html =
-            String::from("<div class=\"section\" id=\"hashes\">\n<h2>Hash Verification</h2>\n");
-        let include_source = report.hash_records.iter().any(|record| {
-            record
-                .source_id
-                .as_deref()
-                .is_some_and(|source| !source.is_empty())
-        });
-        html.push_str("<table>\n");
-        if include_source {
-            html.push_str(
-                "<tr><th>Item</th><th>Source</th><th>Algorithm</th><th>Hash Value</th><th>Verified</th></tr>\n",
-            );
-        } else {
-            html.push_str(
-                "<tr><th>Item</th><th>Algorithm</th><th>Hash Value</th><th>Verified</th></tr>\n",
-            );
-        }
-
-        for record in &report.hash_records {
-            let verified_str = match record.verified {
-                Some(true) => "Verified",
-                Some(false) => "Mismatch",
-                None => "Not recorded",
-            };
-            if include_source {
-                html.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"hash-value\">{}</td><td>{}</td></tr>\n",
-                    Self::escape_html(&record.item),
-                    Self::escape_html(record.source_id.as_deref().unwrap_or("-")),
-                    record.algorithm.as_str(),
-                    Self::escape_html(&record.value),
-                    verified_str
-                ));
-            } else {
-                html.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td class=\"hash-value\">{}</td><td>{}</td></tr>\n",
-                    Self::escape_html(&record.item),
-                    record.algorithm.as_str(),
-                    Self::escape_html(&record.value),
-                    verified_str
-                ));
+        let mut html=String::from("<div class=\"section\" id=\"hashes\" style=\"overflow-wrap:anywhere\"><h2>Hash Verification</h2>\n");
+        for fact in super::details::hashes(report) {
+            html.push_str(&format!(
+                "<article><h4>{}</h4>",
+                Self::escape_html(&fact.title)
+            ));
+            for line in fact.lines {
+                html.push_str(&format!("<div>{}</div>", Self::escape_html(&line)));
             }
+            html.push_str("</article>\n");
         }
-
-        html.push_str("</table>\n</div>\n");
+        html.push_str("</div>\n");
         html
     }
 
@@ -1162,11 +1069,7 @@ tr:hover {{
         );
 
         for signature in &report.signatures {
-            let status = match (signature.certified, signature.signature.is_some()) {
-                (Some(true), _) => "Digitally certified",
-                (_, true) => "Signature captured",
-                _ => "Pending signature",
-            };
+            let status = super::details::signature_status(signature);
 
             html.push_str("<div class=\"signature-card\">\n");
             html.push_str(&format!(

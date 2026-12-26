@@ -8,6 +8,7 @@ import { createSignal, createEffect, on } from "solid-js";
 import { createSearchHandlers, useActivityLogging } from "@/hooks";
 import { createContextMenu, useTour, DEFAULT_TOUR_STEPS, useDragDrop } from "@/components";
 import { entryTarget } from "@/features/bookmarks/components/bookmarks/entryTarget";
+import type { ExaminationFocus } from "@/features/examination/components/navigation";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 import { getPreference } from "@/features/settings/components/preferences";
 import type { AppServices } from "@/app/useAppServices";
@@ -21,7 +22,7 @@ export function useViewerActions({ services, workspace, acquisition, tabs, openR
   workspace: Workspace;
   tabs: ReviewTabs;
   acquisition: AcquisitionState;
-  openReviewFile: (entry: SelectedEntry) => void;
+  openReviewFile: (entry: SelectedEntry, focus?: ExaminationFocus) => void;
   addSources: (paths: string[]) => Promise<unknown>;
 }) {
   const { fileManager, toast, hashManager, projectManager } = services;

@@ -1,4 +1,4 @@
-import type { DbCocItem, DbCocTransfer, DbCollectedItem, DbEvidenceCollection } from "@/types/projectDb";
+import type { DbCocAmendment, DbCocItem, DbCocTransfer, DbCollectedItem, DbEvidenceCollection } from "@/types/projectDb";
 import { invoke } from "@/infrastructure/tauri/invoke";
 
 export function exportEvidenceCollection({
@@ -51,12 +51,43 @@ export function projectDbUpdateEvidenceCollectionStatus<T>({
   return invoke<T>("project_db_update_evidence_collection_status", { id, newStatus });
 }
 
-export function projectDbUpsertCocItem<T>({ record }: { record: DbCocItem }) {
-  return invoke<T>("project_db_upsert_coc_item", { record });
+export function projectDbSyncCocItems({
+  items,
+  performedBy,
+}: {
+  items: { item: DbCocItem; transfers: DbCocTransfer[] }[];
+  performedBy?: string;
+}) {
+  return invoke<void>("project_db_sync_coc_items", { items, performedBy });
 }
 
-export function projectDbUpsertCocTransfer<T>({ record }: { record: DbCocTransfer }) {
-  return invoke<T>("project_db_upsert_coc_transfer", { record });
+export function projectDbAmendCocItem({
+  cocItemId, fieldName, oldValue, newValue, amendedByInitials, reason,
+}: {
+  cocItemId: string;
+  fieldName: string;
+  oldValue: string;
+  newValue: string;
+  amendedByInitials: string;
+  reason: string;
+}) {
+  return invoke<DbCocAmendment>("project_db_amend_coc_item", {
+    cocItemId, fieldName, oldValue, newValue, amendedByInitials, reason,
+  });
+}
+
+export function projectDbLockCocItem({ id, lockedBy }: { id: string; lockedBy: string }) {
+  return invoke<string>("project_db_lock_coc_item", { id, lockedBy });
+}
+
+export function projectDbDeleteCocItem({
+  id, voidedBy, reason,
+}: {
+  id: string;
+  voidedBy: string;
+  reason: string;
+}) {
+  return invoke<void>("project_db_delete_coc_item", { id, voidedBy, reason });
 }
 
 export function projectDbUpsertCollectedItem<T>({ record }: { record: DbCollectedItem }) {

@@ -5,6 +5,7 @@ import { REPORT_TYPES } from "../constants";
 export function snapshot(state: WizardState) {
   return {
     selectedEvidence: [...state.selectedEvidence()],
+    evidenceAnnotations: [...state.evidenceAnnotations()],
     reportType: state.reportType(),
     selectedPreset: state.selectedPreset(),
     caseInfo: state.caseInfo(),
@@ -51,6 +52,9 @@ export function readRevision(
     if (
       !REPORT_TYPES.some((type) => type.value === data.reportType) ||
       !Array.isArray(data.selectedEvidence) ||
+      (data.evidenceAnnotations != null && (!Array.isArray(data.evidenceAnnotations) ||
+        !data.evidenceAnnotations.every((entry: unknown) => Array.isArray(entry) &&
+          typeof entry[0] === "string" && entry[1] && typeof entry[1] === "object"))) ||
       !Array.isArray(data.findings) ||
       !data.metadata?.report_number ||
       !data.caseInfo ||
@@ -65,6 +69,7 @@ export function readRevision(
 
 export function restoreRevision(state: WizardState, data: Revision) {
   state.setSelectedEvidence(new Set(data.selectedEvidence));
+  state.setEvidenceAnnotations(new Map(data.evidenceAnnotations ?? []));
   state.setReportType(data.reportType);
   state.setSelectedPreset(data.selectedPreset);
   state.setCaseInfo(data.caseInfo);

@@ -13,6 +13,7 @@
 //! - Project metadata
 
 use crate::storage::project_file as io;
+pub(crate) mod activity_time;
 pub mod merge;
 mod merge_db;
 mod merge_query;

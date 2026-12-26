@@ -6,13 +6,13 @@ coordinates a window's project, selection, viewers, menu and jobs.
 
 | Change | Start here |
 | --- | --- |
-| Window layout or shortcuts | [App shell](src/app/AppShell.tsx) and [setup order](src/app/useAppShell.ts) |
+| Window layout or shortcuts | [App shell](src/app/AppShell.tsx), [setup order](src/app/useAppShell.ts) and [keyboard shortcuts](src/app/menus/useShortcuts.tsx) |
 | Examiner workflow | [Feature map](docs/architecture/FRONTEND.md) |
 | Native request or response | [Command contracts](docs/architecture/COMMANDS.md) |
 | Background work, storage or OS integration | [Backend map](docs/architecture/BACKEND.md) |
 | Evidence reader or writer | [Forensic libraries](docs/architecture/FORENSIC_LIBRARIES.md) |
 | Build dependencies and editions | [Dependency guide](docs/architecture/DEPENDENCIES.md) |
-| Regression checks | [Validation matrix](docs/validation/REGRESSION_MATRIX.md) and [migration record](docs/development/REFACTOR_PLAN.md) |
+| Regression checks | [Validation matrix](docs/validation/REGRESSION_MATRIX.md), [migration record](docs/development/REFACTOR_PLAN.md) and [integration results](docs/validation/INTEGRATION.md) |
 
 ## Trace one operation
 

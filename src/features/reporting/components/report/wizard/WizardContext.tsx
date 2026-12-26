@@ -28,6 +28,7 @@ import type {
   TimelineReportData,
 } from "../types";
 import type { ReportPreset, ReportPresetConfig } from "../constants";
+import type { EvidenceState } from "./hooks/useEvidenceState";
 import type { WizardStep, SectionVisibility, EvidenceGroup, ReportWizardProps, WizardStepConfig } from "./types";
 import type { AiAssistantState, AiAssistantActions } from "./hooks/useAiAssistant";
 import { useWizardState } from "./useWizardState";
@@ -85,6 +86,8 @@ export interface WizardContextType {
   selectedEvidence: Accessor<Set<string>>;
   setSelectedEvidence: Setter<Set<string>>;
   groupedEvidence: Accessor<EvidenceGroup[]>;
+  evidenceAnnotations: EvidenceState["evidenceAnnotations"];
+  setEvidenceAnnotations: EvidenceState["setEvidenceAnnotations"];
   toggleEvidence: (path: string) => void;
 
   // Chain of Custody
@@ -246,6 +249,8 @@ export function WizardProvider(providerProps: WizardProviderProps) {
     selectedEvidence: state.selectedEvidence,
     setSelectedEvidence: state.setSelectedEvidence,
     groupedEvidence: state.groupedEvidence,
+    evidenceAnnotations: state.evidenceAnnotations,
+    setEvidenceAnnotations: state.setEvidenceAnnotations,
     toggleEvidence: state.toggleEvidence,
 
     // Chain of Custody

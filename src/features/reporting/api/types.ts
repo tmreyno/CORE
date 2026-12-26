@@ -5,3 +5,22 @@
 // =============================================================================
 
 export * from "@core-suite/types/quick-export-report";
+
+import type {
+  EvidenceItem as BaseEvidenceItem, HashRecord as BaseHashRecord,
+  QuickExportReport as BaseReport, CaseInfo,
+} from "@core-suite/types/quick-export-report";
+
+export interface EvidenceItem extends BaseEvidenceItem {
+  sourceCase?: CaseInfo;
+  warning?: string;
+}
+export interface HashRecord extends BaseHashRecord {
+  sourceFilename?: string;
+  comparisonSource?: "stored" | "history";
+  comparedAgainst?: string;
+}
+export interface QuickExportReport extends BaseReport {
+  evidence: EvidenceItem[];
+  hashes: HashRecord[];
+}

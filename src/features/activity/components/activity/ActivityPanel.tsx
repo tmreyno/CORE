@@ -35,6 +35,8 @@ import * as native from "@/api/native";
 import { useToast } from "@/shared/components/Toast";
 import { buildFullTimeline, timelineToCsv, timelineToJson } from "@/features/timeline/timelineExport";
 import type { ActivityPanelProps, ActivityFilter, SortDirection } from "./types";
+import { orderTimeline } from "@/features/timeline/timelineOrder";
+import { applyFilters } from "./activityFilters";
 import { activitiesToCsv, activitiesToJson } from "./activityExport";
 import { SessionItem } from "./SessionItem";
 import { ActivityItem } from "./ActivityItem";
@@ -56,51 +58,21 @@ export const ActivityPanel: Component<ActivityPanelProps> = (props) => {
   const [exporting, setExporting] = createSignal(false);
 
   const sessions = createMemo(() => {
-    if (!props.project?.sessions) return [];
-    return [...props.project.sessions].sort(
-      (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
-    );
+    const rows = (props.project?.sessions ?? []).map(session => ({
+      timestamp: session.started_at, session,
+    }));
+    return orderTimeline(rows, { newestFirst: true }).events.map(row => row.session);
   });
 
-  const filteredActivities = createMemo(() => {
-    if (!props.project?.activity_log) return [];
-    let activities = [...props.project.activity_log];
-
-    if (filter() !== "all") {
-      activities = activities.filter((entry) => entry.category === filter());
-    }
-
-    const query = searchQuery().toLowerCase().trim();
-    if (query) {
-      activities = activities.filter(
-        (entry) =>
-          entry.description?.toLowerCase().includes(query) ||
-          entry.action?.toLowerCase().includes(query) ||
-          entry.user?.toLowerCase().includes(query) ||
-          entry.file_path?.toLowerCase().includes(query)
-      );
-    }
-
-    const from = dateFrom();
-    if (from) {
-      const fromDate = new Date(from);
-      fromDate.setHours(0, 0, 0, 0);
-      activities = activities.filter((entry) => new Date(entry.timestamp) >= fromDate);
-    }
-    const to = dateTo();
-    if (to) {
-      const toDate = new Date(to);
-      toDate.setHours(23, 59, 59, 999);
-      activities = activities.filter((entry) => new Date(entry.timestamp) <= toDate);
-    }
-
-    activities.sort((a, b) => {
-      const diff = new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
-      return sortDirection() === "newest" ? diff : -diff;
-    });
-
-    return activities;
-  });
+  const filteredActivities = createMemo(() =>
+    applyFilters(props.project?.activity_log ?? [], {
+      filter: filter(),
+      sortDirection: sortDirection(),
+      searchQuery: searchQuery(),
+      dateFrom: dateFrom(),
+      dateTo: dateTo(),
+    })
+  );
 
   const currentSessionId = createMemo(() => props.project?.current_session_id);
 

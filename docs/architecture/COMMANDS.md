@@ -8,18 +8,19 @@ node scripts/validation/check-commands.mjs
 ```
 
 The [inventory](../../tests/contracts/commands.json) records the interface at commit
-`217ee3a5` before the module migration. Search for the command string to see its
+`8157a240`, the application revision integrated after the original
+[module migration](../validation/BASELINE.md). Search for the command string to see its
 registered handlers, Rust declarations and unique top-level keys passed at literal
 TypeScript call sites. The file intentionally omits module paths so a move does
 not require changing the baseline.
 
 | Baseline | Count |
 | --- | ---: |
-| Registered in `run_full` | 408 |
-| Registered in `run_acquire` | 234 |
-| Registered in both | 234 |
-| Unique frontend literal names | 351 |
-| Frontend names registered in `run_full` | 343 |
+| Registered in `run_full` | 418 |
+| Registered in `run_acquire` | 235 |
+| Registered in both | 235 |
+| Unique frontend literal names | 362 |
+| Frontend names registered in `run_full` | 354 |
 
 For example, `search_query` belongs to `run_full`. Its Rust function takes a
 window plus search options. The frontend passes `{ options }` because Tauri

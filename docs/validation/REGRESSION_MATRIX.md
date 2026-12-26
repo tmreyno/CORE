@@ -20,6 +20,8 @@ cargo check --locked -p core-ffx --no-default-features --features review --tests
 cargo clippy --locked --workspace --all-targets
 cargo clippy --locked -p core-ffx --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --no-fail-fast -- --test-threads=1
+cargo build --locked -p core-ffx --bin core-ffx
+python3 scripts/check_evidence_reports.py "${CARGO_TARGET_DIR:-target}/debug/core-ffx"
 ```
 
 `npm run check:contracts` is the fast command inventory and import check.
@@ -36,8 +38,9 @@ prove that a caller sent the right value or that a native library succeeded.
 | Image creation | Native E01 round trip, AFF4 and L01 writer tests | Reopen outputs with an independent supported reader. Check sector counts and uncompressed bytes |
 | Hash and verification | Hash and EWF tests, job cancellation and case-switch tests | Check match, mismatch, missing reference and conflicting reference cases against known digests |
 | Search and indexing | Search API, index hook, panel and Rust search tests | Compare ordered IDs, snippets and hit counts. Pause, resume, cancel and reopen the index |
+| Examination | Artifact, mail, page navigation and recognized text tests | Open an indexed hit and verify the item, page and highlighted term. Check cancellation of recognition on macOS |
 | Viewers and processed data | Viewer delegation, browser fallback and stale AXIOM response tests | Compare preview content and offsets for each supported viewer, including uppercase extensions |
-| Reports and custody | Appendix, converter, persistence and report tests | Compare report fields and exported collection contents. Check PDF page breaks with long metadata |
+| Reports and custody | Appendix, converter, persistence and report tests plus [synthetic package verification](../EVIDENCE_REPORTING.md) | Compare report fields and exported collection contents. Check PDF page breaks with long metadata |
 | Export and cancellation | Verified export, archive and interruption tests | Compare extracted bytes and verify cancel leaves no successful audit event. Check source media digests and timestamps before and after |
 | Editions and platforms | [CI workflow](../../.github/workflows/tests.yml), reduced Cargo builds | Run the packaged app on macOS, Windows and Linux. Check keyboard and native menus, file dialogs and updater configuration |
 | Performance | [Benchmark script](../../scripts/run-hash-benchmarks.sh) | Compare the same data, storage and algorithm on the same host. Record peak memory and elapsed time |

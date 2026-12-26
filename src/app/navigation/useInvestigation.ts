@@ -13,6 +13,9 @@ import type { DiscoveredFile } from "@/types";
 import {
   timelineEntry, fileKey, layoutDefaults, eventGroup, type Layout, type Verdict,
 } from "@/features/workspace/components/investigation/Workspace";
+import { evidenceEvents, savedFocus, type ExaminationFocus } from "@/features/examination/components/navigation";
+import type { ExaminationFinding } from "@/features/examination/components/types";
+import { timelineInstant } from "@/features/timeline/timelineOrder";
 import { entryTarget, resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 import { isTauri } from "@/utils/platform";
@@ -35,7 +38,8 @@ export function useInvestigation({ services, workspace, tabs, viewer, projects }
   const { centerPaneTabs, activateTab } = tabs;
   const {
     showPanel, records, setRecords, setReportsVisible, setOverview, setBookmarkNotesTab, setPendingOnly,
-    setFindingsFilter, presets, setLayout, setPresets,
+    setFindingsFilter, presets, setLayout, setPresets, setActivityView,
+    inspection, setInspection, requestEvidenceEvents,
   } = workspace;
   const {
     setCollapsed: setLeftCollapsed, setWidth: setLeftWidth, width: leftWidth, collapsed: leftCollapsed,
@@ -157,7 +161,52 @@ export function useInvestigation({ services, workspace, tabs, viewer, projects }
     reviewChanged();
   }
   createEffect(on(reviewEntry,entry=>{if(entry)assess(entry);}));
-  function openReviewFile(entry:SelectedEntry){
+  function focusFor(entry: SelectedEntry) {
+    const current = inspection();
+    return current?.key === fileKey(entry) ? current.focus : undefined;
+  }
+  function saveExamination(entry: SelectedEntry, item: ExaminationFinding, timeline = false) {
+    if (!projectManager.hasProject()) return;
+    const target = entryTarget(entry);
+    const existing = projectManager.project()?.bookmarks?.find(bookmark => {
+      const saved = bookmark.context?.entry as SelectedEntry | undefined;
+      return bookmark.target_path === target.target_path && saved && fileKey(saved) === fileKey(entry)
+        && savedFocus(bookmark.context).initialId === item.id;
+    });
+    const dated = timeline && !!item.timestamp && !!timelineInstant(item.timestamp);
+    const context = {
+      ...target.context,
+      searchQuery: focusFor(entry)?.query,
+      matchType: focusFor(entry)?.query ? "content" : undefined,
+      coverage: focusFor(entry)?.coverage,
+      ...existing?.context,
+      examination: item,
+      timeline: dated || existing?.context?.timeline === true,
+    };
+    if (existing) {
+      if (dated && !existing.context?.timeline) projectManager.updateBookmark(existing.id, { context });
+    } else {
+      projectManager.addBookmark({
+        target_type: "file", name: item.title, target_path: target.target_path, context,
+        tags: [item.kind === "message" ? "Email" : item.kind === "page" ? "PDF page" : "Forensic artifact"],
+        notes: item.description,
+      });
+    }
+    if (dated) {
+      requestEvidenceEvents(n => n + 1);
+      showPanel("activity");
+      setActivityView("Timeline");
+      toast.success("Evidence event saved", item.title);
+    } else {
+      toast.success(existing ? "Already bookmarked" : "Bookmark saved", item.title);
+    }
+  }
+  const timelineEvents = createMemo(() => [
+    ...evidenceEvents(projectManager.project()?.bookmarks),
+    ...(projectManager.project()?.activity_log ?? []),
+  ]);
+  function openReviewFile(entry: SelectedEntry, focus?: ExaminationFocus) {
+    setInspection(focus ? {key: fileKey(entry), focus} : undefined);
     const existing=centerPaneTabs.tabs().find(t=>t.entry && fileKey(t.entry)===fileKey(entry));
     if(existing)return activateTab(existing.id);
     setReportsVisible(false);setOverview(false);
@@ -169,13 +218,17 @@ export function useInvestigation({ services, workspace, tabs, viewer, projects }
     const entry=resolveEntry(item,fileManager.discoveredFiles());
     showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);
     setFindingsFilter("name" in item?item.name:item.title);
-    if(entry)openReviewFile(entry);
+    if(entry)openReviewFile(entry, savedFocus("context" in item ? item.context : undefined));
     else if(item.target_path){
       const source=sourcesByPath().get(item.target_path);
       if(source)void entryNav.handleSelectEvidenceFile(source);
     }
   }
   function eventTarget(e:import("@/types/project").ActivityLogEntry):(()=>void)|undefined{
+    if (e.action === "evidence_event") {
+      const saved = projectManager.project()?.bookmarks.find(b => b.id === e.details?.bookmarkId);
+      return saved ? () => openFinding(saved) : undefined;
+    }
     const group=eventGroup(e);
     if(group==="Reports & exports" && /report/i.test(e.action+" "+e.description))return ()=>{setOverview(false);setReportsVisible(true);};
     if(group==="Findings")return ()=>{showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);setFindingsFilter(e.file_path??"");};
@@ -234,6 +287,7 @@ export function useInvestigation({ services, workspace, tabs, viewer, projects }
     openReviewFile, actions, entryNav, handleHashActive, activeHashEntry, handleLocationSelect,
     handleQuickAction, changeLocation, eventTarget, getFileContextMenuItems, reviewList, openFinding,
     applyLayout, saveLayout, parentFileForEntry, reviewEntry, assess,
+    focusFor, saveExamination, timelineEvents,
   };
 }
 

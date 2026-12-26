@@ -13,6 +13,7 @@ mod handle;
 pub mod l01_reader;
 mod operations;
 pub mod parser;
+pub mod recovery;
 mod types;
 pub mod vfs;
 

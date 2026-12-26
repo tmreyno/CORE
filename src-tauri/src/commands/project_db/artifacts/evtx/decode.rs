@@ -30,7 +30,7 @@ struct Summary {
 
 // Keep the record envelope distinct from Event/System. A forwarded event can
 // preserve another machine's EventRecordID and TimeCreated.
-pub(super) struct Event {
+pub struct Event {
     pub offset: u64,
     pub length: usize,
     pub record_id: u64,
@@ -58,6 +58,23 @@ fn text(value: &Value) -> Result<String, String> {
         .ok_or_else(|| "Missing EVTX system field".to_owned())
 }
 
+fn created_time(value: &str, offset: u64) -> Result<DateTime<Utc>, String> {
+    // BinXML can carry an inline text timestamp. Chrono silently discards
+    // digits beyond nanoseconds, which can turn a sub-tick value into a tie.
+    if value.split_once('.').is_some_and(|(_, fraction)| {
+        fraction
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .skip(9)
+            .any(|b| b != b'0')
+    }) {
+        return Err(format!("Unrepresentable EVTX TimeCreated at {offset}"));
+    }
+    DateTime::parse_from_rfc3339(value)
+        .map(|t| t.with_timezone(&Utc))
+        .map_err(|_| format!("Invalid TimeCreated at {offset}"))
+}
+
 fn decode(record: EvtxRecord<'_>, offset: u64, length: usize) -> Result<Event, String> {
     let written_ticks = record.filetime.0;
     if record.filetime.to_timestamp().is_none() {
@@ -67,10 +84,7 @@ fn decode(record: EvtxRecord<'_>, offset: u64, length: usize) -> Result<Event, S
         .into_json_value()
         .map_err(|_| format!("Invalid BinXML at {offset}"))?;
     let sys = &rendered.data["Event"]["System"];
-    let created =
-        DateTime::parse_from_rfc3339(&text(&sys["TimeCreated_attributes"]["SystemTime"])?)
-            .map_err(|_| format!("Invalid TimeCreated at {offset}"))?
-            .with_timezone(&Utc);
+    let created = created_time(&text(&sys["TimeCreated_attributes"]["SystemTime"])?, offset)?;
     Ok(Event {
         offset,
         length,
@@ -202,7 +216,7 @@ fn parse_chunk(
     Ok(())
 }
 
-pub(super) fn scan(
+pub fn scan(
     size: u64,
     mut read: impl FnMut(u64, usize) -> Result<Vec<u8>, String>,
     mut visit: impl FnMut(&Event),
@@ -317,6 +331,9 @@ pub(super) fn scan(
     }
     Ok(s.metadata)
 }
+
+#[cfg(all(test, feature = "mod-viewers"))]
+pub(crate) use tests::fixture;
 
 #[cfg(test)]
 #[path = "tests.rs"]

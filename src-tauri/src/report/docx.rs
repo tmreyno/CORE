@@ -70,7 +70,7 @@ impl DocxGenerator {
             docx = self.add_evidence_collection_section(docx, report);
         }
 
-        if !report.chain_of_custody.is_empty() {
+        if super::details::has_custody(report) {
             docx = self.add_chain_of_custody_section(docx, report);
         }
 
@@ -238,42 +238,19 @@ impl DocxGenerator {
     }
 
     fn add_evidence_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
-        let docx = self.add_section_header(docx, "Evidence Examined");
-
-        // Create evidence table
-        let mut table = Table::new(vec![
-            // Header row
-            TableRow::new(vec![
-                self.header_cell("ID"),
-                self.header_cell("Description"),
-                self.header_cell("Type"),
-                self.header_cell("Serial Number"),
-                self.header_cell("Capacity"),
-            ]),
-        ]);
-
-        // Add data rows
-        for item in &report.evidence_items {
-            table = table.add_row(TableRow::new(vec![
-                self.data_cell(&item.evidence_id),
-                self.data_cell(&item.description),
-                self.data_cell(item.evidence_type.as_str()),
-                self.data_cell(item.serial_number.as_deref().unwrap_or("-")),
-                self.data_cell(item.capacity.as_deref().unwrap_or("-")),
-            ]));
-        }
-
-        let mut docx = docx.add_table(table);
-        for item in &report.evidence_items {
-            if let Some(notes) = item.notes.as_deref().filter(|text| !text.trim().is_empty()) {
-                docx = docx.add_paragraph(
-                    Paragraph::new()
-                        .add_run(Run::new().add_text(&item.evidence_id).bold())
-                        .add_run(Run::new().add_text(format!(" — {notes}"))),
-                );
+        let mut docx = self.add_section_header(docx, "Evidence Examined");
+        for fact in super::details::evidence(report) {
+            docx = docx.add_paragraph(
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text(fact.title).size(19).bold()),
+            );
+            for line in fact.lines {
+                docx = docx
+                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(line).size(18)));
             }
         }
-        docx.add_paragraph(Paragraph::new())
+        docx
     }
 
     fn add_evidence_collection_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
@@ -395,29 +372,19 @@ impl DocxGenerator {
     }
 
     fn add_chain_of_custody_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
-        let docx = self.add_section_header(docx, "Chain of Custody");
-
-        let mut table = Table::new(vec![TableRow::new(vec![
-            self.header_cell("Date/Time"),
-            self.header_cell("Evidence ID"),
-            self.header_cell("Released By"),
-            self.header_cell("Received By"),
-            self.header_cell("Purpose"),
-            self.header_cell("Location"),
-        ])]);
-
-        for record in &report.chain_of_custody {
-            table = table.add_row(TableRow::new(vec![
-                self.data_cell(&record.timestamp.format("%Y-%m-%d %H:%M").to_string()),
-                self.data_cell(&record.evidence_id),
-                self.data_cell(&record.released_by),
-                self.data_cell(&record.received_by),
-                self.data_cell(record.purpose.as_deref().unwrap_or("-")),
-                self.data_cell(record.location.as_deref().unwrap_or("-")),
-            ]));
+        let mut docx = self.add_section_header(docx, "Chain of Custody");
+        for fact in super::details::custody(report) {
+            docx = docx.add_paragraph(
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text(fact.title).size(19).bold()),
+            );
+            for line in fact.lines {
+                docx = docx
+                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(line).size(18)));
+            }
         }
-
-        docx.add_table(table).add_paragraph(Paragraph::new())
+        docx
     }
 
     fn add_findings_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
@@ -448,6 +415,12 @@ impl DocxGenerator {
             docx = self.add_rich_text(docx, &finding.description);
 
             // Related files
+            for time in &finding.timestamps {
+                docx = docx.add_paragraph(
+                    Paragraph::new()
+                        .add_run(Run::new().add_text(super::details::utc(time)).size(18)),
+                );
+            }
             if !finding.related_files.is_empty() {
                 docx = docx.add_paragraph(
                     Paragraph::new().add_run(Run::new().add_text("Related Files:").bold().size(18)),
@@ -490,69 +463,35 @@ impl DocxGenerator {
     }
 
     fn add_timeline_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
-        let docx = self.add_section_header(docx, "Timeline of Events");
-
-        let mut table = Table::new(vec![TableRow::new(vec![
-            self.header_cell("Timestamp"),
-            self.header_cell("Type"),
-            self.header_cell("Description"),
-            self.header_cell("Source"),
-        ])]);
-
-        for event in &report.timeline {
-            let ts = event.timestamp.format("%Y-%m-%d %H:%M:%S").to_string();
-            table = table.add_row(TableRow::new(vec![
-                self.data_cell(&ts),
-                self.data_cell(&event.timestamp_type),
-                self.data_cell(&event.description),
-                self.data_cell(&event.source),
-            ]));
+        let mut docx = self.add_section_header(docx, "Timeline of Events");
+        for fact in super::details::timeline(report) {
+            docx = docx.add_paragraph(
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text(fact.title).size(19).bold()),
+            );
+            for line in fact.lines {
+                docx = docx
+                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(line).size(18)));
+            }
         }
-
-        docx.add_table(table).add_paragraph(Paragraph::new())
+        docx
     }
 
     fn add_hash_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
-        let docx = self.add_section_header(docx, "Hash Verification");
-
-        let include_source = report.hash_records.iter().any(|record| {
-            record
-                .source_id
-                .as_deref()
-                .is_some_and(|source| !source.is_empty())
-        });
-
-        let mut header = vec![self.header_cell("Item")];
-        if include_source {
-            header.push(self.header_cell("Source"));
-        }
-        header.extend([
-            self.header_cell("Algorithm"),
-            self.header_cell("Hash Value"),
-            self.header_cell("Status"),
-        ]);
-        let mut table = Table::new(vec![TableRow::new(header)]);
-
-        for record in &report.hash_records {
-            let status = match record.verified {
-                Some(true) => "Verified",
-                Some(false) => "Mismatch",
-                None => "Not recorded",
-            };
-
-            let mut row = vec![self.data_cell(&record.item)];
-            if include_source {
-                row.push(self.data_cell(record.source_id.as_deref().unwrap_or("-")));
+        let mut docx = self.add_section_header(docx, "Hash Verification");
+        for fact in super::details::hashes(report) {
+            docx = docx.add_paragraph(
+                Paragraph::new()
+                    .keep_next(true)
+                    .add_run(Run::new().add_text(fact.title).size(19).bold()),
+            );
+            for line in fact.lines {
+                docx = docx
+                    .add_paragraph(Paragraph::new().add_run(Run::new().add_text(line).size(18)));
             }
-            row.extend([
-                self.data_cell(record.algorithm.as_str()),
-                self.data_cell(&record.value),
-                self.data_cell(status),
-            ]);
-            table = table.add_row(TableRow::new(row));
         }
-
-        docx.add_table(table).add_paragraph(Paragraph::new())
+        docx
     }
 
     fn add_tools_section(&self, docx: Docx, report: &ForensicReport) -> Docx {
@@ -635,11 +574,7 @@ impl DocxGenerator {
                 ("Name", signature.name.clone()),
                 (
                     "Status",
-                    match (signature.certified, signature.signature.is_some()) {
-                        (Some(true), _) => "Digitally certified".to_string(),
-                        (_, true) => "Signature captured".to_string(),
-                        _ => "Pending signature".to_string(),
-                    },
+                    super::details::signature_status(signature).to_string(),
                 ),
             ];
 

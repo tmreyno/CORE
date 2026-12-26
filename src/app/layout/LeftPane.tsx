@@ -13,6 +13,7 @@ import { IndexControls } from "@/features/search/components/IndexControls";
 import { LeftPanelContent } from "@/components";
 import { FileReview, Resume, Timeline } from "@/features/workspace/components/investigation/Workspace";
 import { getBasename } from "@/utils/pathUtils";
+import { savedFocus } from "@/features/examination/components/navigation";
 import { isFullEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
 import type { AppShellState } from "../useAppShell";
@@ -30,7 +31,7 @@ export function LeftPane(props: { shell: AppShellState }) {
     showPanel, activityView, setActivityView, bookmarkNotesTab, setBookmarkNotesTab, setReportsVisible,
     setOverview, reviewedSources, availability, getSearchSnapshot, restoredWorkspace,
     setReviewedSources, findingsFilter, pendingOnly, setFindingsFilter, setPendingOnly, setRevision,
-    setSelectedFindings, setInitialReportType,
+    setSelectedFindings, setInitialReportType, evidenceEventRequest, requestEvidenceEvents,
   } = workspace;
   const { treeExpansionState, setTreeExpansionState } = workspace.views;
   const { caseDocumentsPath, caseDocuments, setCaseDocuments } = workspace.project;
@@ -44,7 +45,7 @@ export function LeftPane(props: { shell: AppShellState }) {
   } = projects;
   const {
     changeLocation, eventTarget, actions, entryNav, openReviewFile, getFileContextMenuItems, reviewList,
-    openFinding,
+    openFinding, timelineEvents,
   } = navigation;
   const { centerPaneTabs } = tabs;
   const { activityProgressItems, openJobs, failedActivities, jobErrors, stableCaseDocsPath } = progress;
@@ -86,7 +87,7 @@ export function LeftPane(props: { shell: AppShellState }) {
               }</For>
             </div>
             <Show when={activityView()==="Timeline"}>
-              <Timeline events={projectManager.project()?.activity_log??[]} canOpen={e=>!!eventTarget(e)} open={e=>eventTarget(e)?.()} />
+              <Timeline evidenceRequest={evidenceEventRequest()} onRequestHandled={() => requestEvidenceEvents(0)} events={timelineEvents()} canOpen={e=>!!eventTarget(e)} open={e=>eventTarget(e)?.()} />
             </Show>
             <Show when={activityView() === "Running"}>
               <RunningJobs jobs={activityProgressItems()} index={searchIndex} />
@@ -146,6 +147,7 @@ export function LeftPane(props: { shell: AppShellState }) {
             busy={fileManager.busy}
             onSelectContainer={file => { setReportsVisible(false); setOverview(false); entryNav.handleSelectEvidenceFile(file); }}
             onSelectEntry={openReviewFile}
+            onOpenFinding={(entry, context) => openReviewFile(entry, savedFocus(context))}
             typeFilter={fileManager.typeFilter}
             onToggleTypeFilter={(type) => fileManager.toggleTypeFilter(type)}
             onClearTypeFilter={() => fileManager.setTypeFilter(null)}

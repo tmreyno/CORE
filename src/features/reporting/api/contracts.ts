@@ -79,6 +79,7 @@ export interface EvidenceItem {
   received_date?: string;
   submitted_by?: string;
   acquisition_hashes: HashRecord[];
+  verification_hashes?: HashRecord[];
   image_info?: ImageInfo;
   notes?: string;
 }

@@ -13,6 +13,7 @@ it("preserves the keyboard target across progress updates and shows stopped cove
   const retry = vi.fn();
   const index = {
     indexing: active,
+    indexProgress: () => ({ phase: progress() === 100 ? "committing" : "extractingContent" }),
     paused: () => false,
     stopping: () => false,
     changing: () => false,
@@ -43,6 +44,12 @@ it("preserves the keyboard target across progress updates and shows stopped cove
     expect(document.activeElement).toBe(pause);
     pause.click();
     expect(control).toHaveBeenCalledWith("pause");
+    setProgress(100);
+    expect(pause.disabled).toBe(true);
+    const stop = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Stop indexing")!;
+    expect(stop.disabled).toBe(true);
+    stop.click();
+    expect(control).toHaveBeenCalledOnce();
     setActive(false);
     expect(host.textContent).toContain("Incomplete index");
     host.querySelector("button")!.click();

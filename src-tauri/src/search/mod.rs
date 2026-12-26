@@ -17,8 +17,15 @@
 pub mod coverage;
 pub mod export;
 mod extract;
+pub mod forensic;
 pub mod indexer;
 pub(crate) mod inventory;
+mod legacy;
+#[cfg(feature = "mod-viewers")]
+pub mod mail_store;
+pub mod ocr;
+#[cfg(feature = "flavor-review")]
+pub mod page_search;
 pub mod query;
 
 use std::collections::HashMap;
@@ -375,25 +382,40 @@ impl SearchIndex {
     }
 
     fn commit_with_inventory(&self, inventory: Option<&str>) -> Result<(), String> {
+        self.commit_checked(inventory, || Ok(()))
+    }
+
+    // Preparing a large segment can take time. Validate the source as close
+    // as possible to publication. The staging worker rolls back on any error.
+    fn commit_checked(
+        &self,
+        inventory: Option<&str>,
+        validate: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut writer_guard = self
             .writer
             .lock()
             .map_err(|e| format!("Writer lock poisoned: {}", e))?;
-        if let Some(ref mut writer) = *writer_guard {
-            let mut commit = writer
-                .prepare_commit()
-                .map_err(|e| format!("Failed to prepare search index: {e}"))?;
-            if let Some(stamp) = inventory {
-                commit.set_payload(stamp);
-            }
-            commit
-                .commit()
-                .map_err(|e| format!("Failed to commit index: {}", e))?;
-            // A search immediately after indexing must see this commit.
-            self.reader
-                .reload()
-                .map_err(|e| format!("Failed to refresh search index: {e}"))?;
+        let writer = writer_guard
+            .as_mut()
+            .ok_or("Index writer has been closed")?;
+        let mut commit = writer
+            .prepare_commit()
+            .map_err(|e| format!("Failed to prepare search index: {e}"))?;
+        if let Some(stamp) = inventory {
+            commit.set_payload(stamp);
         }
+        validate()?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err("Index writer has been closed".into());
+        }
+        commit
+            .commit()
+            .map_err(|e| format!("Failed to commit index: {}", e))?;
+        // A search immediately after indexing must see this commit.
+        self.reader
+            .reload()
+            .map_err(|e| format!("Failed to refresh search index: {e}"))?;
         Ok(())
     }
 
@@ -468,6 +490,7 @@ impl SearchIndex {
 
         let mut total_indexed_bytes = 0u64;
         let mut content_docs = 0u64;
+        let mut by_source = std::collections::BTreeMap::new();
         let mut category_counts = HashMap::new();
         let mut container_type_counts = HashMap::new();
         let mut extension_counts = HashMap::new();
@@ -478,6 +501,7 @@ impl SearchIndex {
         for segment in searcher.segment_readers() {
             let sizes = segment.fast_fields().u64("size")?;
             let has_content = content_flags(segment, &self.fields)?;
+            coverage::add_source_counts(&mut by_source, &self.fields, segment, &has_content)?;
             for doc in segment.doc_ids_alive() {
                 total_indexed_bytes =
                     total_indexed_bytes.saturating_add(sizes.first(doc).unwrap_or_default());
@@ -520,11 +544,14 @@ impl SearchIndex {
             }
         }
 
+        by_source.retain(|_, row| !row.counts.is_empty());
         let meta = self.index.load_metas()?;
         let content_requested = inventory::saved_mode(meta.payload.as_deref()).or(self
             .legacy_content_requested
             .filter(|_| meta.opstamp == 0 && num_docs == 0));
         Ok(IndexStats {
+            checkpoint_files: indexer::checkpoint::saved(self),
+            by_source,
             content_requested,
             num_docs,
             num_segments,
@@ -544,6 +571,8 @@ impl SearchIndex {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexStats {
+    pub checkpoint_files: u64,
+    pub by_source: std::collections::BTreeMap<String, coverage::SourceCoverage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_requested: Option<bool>,
     pub num_docs: u64,
@@ -600,7 +629,15 @@ fn content_flags(segment: &SegmentReader, fields: &SearchFields) -> tantivy::Res
         .collect();
     let coverage = segment.inverted_index(fields.coverage)?;
     let store = segment.get_store_reader(1)?;
-    for status in ["extracted", "partial", "unknown"] {
+    for status in [
+        "extracted",
+        "partial",
+        "unknown",
+        "forensic",
+        "mail",
+        "legacy",
+        "ocr",
+    ] {
         let term = Term::from_field_text(fields.coverage, status);
         let Some(mut postings) = coverage.read_postings(&term, IndexRecordOption::Basic)? else {
             continue;
@@ -1759,6 +1796,9 @@ mod tests {
         set_search_index(label, idx.clone());
         remove_search_index(label);
         assert!(idx.closed.load(Ordering::Acquire));
+        // A late successful return here would discard the worker's checkpoint.
+        assert!(idx.commit_with_inventory(Some("replacement")).is_err());
+        assert!(idx.commit().is_err());
         assert!(idx.matches_inventory("completed"));
         // A worker can still hold an Arc when the same case is opened again.
         let reopened = SearchIndex::open_or_create(tmp.path()).unwrap();

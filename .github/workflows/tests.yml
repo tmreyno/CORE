@@ -119,6 +119,10 @@ jobs:
       - name: Run workspace unit, integration and documentation tests
         run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
 
+      - name: Verify report packages, source changes and interrupted publication
+        if: runner.os == 'macOS' || runner.os == 'Linux'
+        run: python3 scripts/check_evidence_reports.py target/debug/core-ffx
+
       - name: Test storage exhaustion on Linux and macOS and device readback on macOS
         if: runner.os == 'macOS' || runner.os == 'Linux'
         run: bash .github/scripts/storage-tests.sh

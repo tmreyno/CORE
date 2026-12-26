@@ -55,10 +55,10 @@ export function createBookmarkManager(
   };
 
   /**
-   * Update a bookmark's name, color, tags, or notes
+   * Update a bookmark's annotations or examination context
    */
-  const updateBookmark = (bookmarkId: string, updates: Partial<Pick<ProjectBookmark, 'name' | 'color' | 'tags' | 'notes'>>) => {
-    log.debug(`updateBookmark: id=${bookmarkId}, updates=${JSON.stringify(updates)}`);
+  const updateBookmark: BookmarkManager["updateBookmark"] = (bookmarkId, updates) => {
+    log.debug(`updateBookmark: id=${bookmarkId}, fields=${Object.keys(updates).join(",")}`);
     const proj = signals.project();
     if (!proj) return;
 

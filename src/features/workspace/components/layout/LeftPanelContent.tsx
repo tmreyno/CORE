@@ -55,6 +55,7 @@ export interface LeftPanelContentProps {
   busy: Accessor<boolean>;
   onSelectContainer: (file: DiscoveredFile) => void;
   onSelectEntry: (entry: SelectedEntry) => void;
+  onOpenFinding?: (entry: SelectedEntry, context?: Record<string, unknown>) => void;
   typeFilter: Accessor<string | null>;
   onToggleTypeFilter: (type: string) => void;
   onClearTypeFilter: () => void;
@@ -149,7 +150,8 @@ export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
 
   const navigate = (item: import("@/types/project").ProjectBookmark | import("@/types/project").ProjectNote) => {
     const entry = resolveEntry(item,props.discoveredFiles());
-    if (entry) props.onSelectEntry(entry);
+    if (entry && props.onOpenFinding) props.onOpenFinding(entry, "context" in item ? item.context : undefined);
+    else if (entry) props.onSelectEntry(entry);
     else openSavedTarget(item.target_type,item.target_path);
   };
   return (

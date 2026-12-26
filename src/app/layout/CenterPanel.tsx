@@ -8,6 +8,8 @@ import { For, Show, lazy, Suspense } from "solid-js";
 import { EmptyStateProjectActive } from "@/features/workspace/components/layout/center-pane/EmptyStateProjectActive";
 import { ReportHistory } from "@/features/reporting/components/report/ReportHistory";
 import { type DetailViewType } from "@/hooks";
+import { ExaminationView } from "@/features/examination/components/ExaminationView";
+import { isTauri } from "@/utils/platform";
 import { DetailPanel, ContainerEntryViewer, CenterPane, ExportPanel } from "@/components";
 import { HelpPanel } from "@/features/onboarding/components/HelpPanel";
 import { ViewerContext } from "@/features/workspace/components/investigation/viewerMemory";
@@ -38,7 +40,7 @@ export function CenterPanel(props: { shell: AppShellState }) {
     entryContentViewMode, setEntryContentViewMode, setCurrentViewMode, setRequestViewMode,
   } = workspace.views;
   const { setCollapsed: setRightCollapsed } = workspace.panels.right;
-  const { applyLayout, saveLayout, actions, parentFileForEntry, reviewEntry, assess } = navigation;
+  const { applyLayout, saveLayout, actions, parentFileForEntry, reviewEntry, assess, focusFor, saveExamination } = navigation;
   const {
     centerPaneTabs, adjacent, travel, activateTab, closeInvestigationTab, textPositions, reviewModes,
     setActiveViewerMetadata,
@@ -173,21 +175,32 @@ export function CenterPanel(props: { shell: AppShellState }) {
 
                 {/* Container entry tabs - show ContainerEntryViewer */}
                 <Show when={tab().type === "entry" && tab().entry}>
-                  <ContainerEntryViewer
+                  <ExaminationView
                     entry={tab().entry!}
-                    textPositions={textPositions}
-                    viewMode={entryContentViewMode()}
-                    onBack={() => closeInvestigationTab(tab().id)}
-                    onViewModeChange={mode => {
-                      reviewModes.set(tab().id, mode);
-                      setEntryContentViewMode(mode);
-                    }}
-                    onMetadata={setActiveViewerMetadata}
-                    onBookmarkEntry={projectManager.hasProject() ? setBookmarkEntry : undefined}
-                    onBookmarkSelection={handleBookmarkSelection}
-                    onNoteFromSelection={handleNoteFromSelection}
-                    onSearchSelection={handleSearchSelection}
-                  />
+                    enabled={isFullEdition() && isTauri && projectManager.hasProject()}
+                    projectPath={projectManager.projectPath() ?? undefined}
+                    initialId={focusFor(tab().entry!)?.initialId}
+                    query={focusFor(tab().entry!)?.query}
+                    coverage={focusFor(tab().entry!)?.coverage}
+                    onBookmark={item => saveExamination(tab().entry!, item)}
+                    onTimeline={item => saveExamination(tab().entry!, item, true)}
+                  >
+                    <ContainerEntryViewer
+                      entry={tab().entry!}
+                      textPositions={textPositions}
+                      viewMode={entryContentViewMode()}
+                      onBack={() => closeInvestigationTab(tab().id)}
+                      onViewModeChange={mode => {
+                        reviewModes.set(tab().id, mode);
+                        setEntryContentViewMode(mode);
+                      }}
+                      onMetadata={setActiveViewerMetadata}
+                      onBookmarkEntry={projectManager.hasProject() ? setBookmarkEntry : undefined}
+                      onBookmarkSelection={handleBookmarkSelection}
+                      onNoteFromSelection={handleNoteFromSelection}
+                      onSearchSelection={handleSearchSelection}
+                    />
+                  </ExaminationView>
                 </Show>
 
                 {/* Processed database tabs */}

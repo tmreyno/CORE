@@ -10,7 +10,9 @@ Paths below are relative to [src-tauri/src](../../src-tauri/src).
 
 | Task | Implementation |
 | --- | --- |
-| Start the executable | `main.rs` initializes logging and calls `run()` in `lib.rs` |
+| Start the executable | `main.rs` dispatches evidence CLI requests before desktop logging and `run()` |
+| Handle evidence CLI requests | `report/integrity.rs`, `commands/project_db/artifacts/timeline.rs` and the recovery module in `ffx-ewf` |
+| Examine artifacts, email and scanned PDFs | `search/forensic.rs`, `search/mail_store.rs`, `search/ocr.rs` and `search/page_search.rs` |
 | Add a plugin or native menu | `app/mod.rs` and `app/menu.rs` |
 | Change setup, window cleanup or macOS reopen | `app/bootstrap.rs` |
 | Register a desktop command | `app/full.rs` and, if shared, `app/acquire.rs` |

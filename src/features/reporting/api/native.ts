@@ -27,3 +27,7 @@ export function previewReport({ report }: { report: unknown }) {
 export function projectDbGetReports<T>() {
   return invoke<T>("project_db_get_reports");
 }
+
+export function writeReportPackage({ outputPath, content }: { outputPath: string; content: string }) {
+  return invoke<string>("write_report_package", { outputPath, content });
+}

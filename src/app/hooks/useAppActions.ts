@@ -12,6 +12,7 @@
  * - Context menu item builders (getFileContextMenuItems, getSaveContextMenuItems)
  */
 
+import type { ExaminationFocus } from "@/features/examination/components/navigation";
 import { getContainerBrowserMode } from "@/features/evidence/components/EvidenceTree/containerDetection";
 import type { Accessor, Setter } from "solid-js";
 import type { EvidencePageRequest } from "@/features/search/types";
@@ -73,7 +74,7 @@ export interface AppActionsDeps {
 // =============================================================================
 
 type EvidenceOpenDeps = {
-  onOpenEntry?: (entry: import("@/features/evidence/components/EvidenceTree/types").SelectedEntry) => void;
+  onOpenEntry?: (entry: import("@/features/evidence/components/EvidenceTree/types").SelectedEntry, focus?: ExaminationFocus) => void;
   onOpenEvidenceFile?: (file: DiscoveredFile) => void;
 };
 
@@ -105,6 +106,7 @@ export function searchEntry(result: SearchResult, containerFile: DiscoveredFile)
     ...(itemAddr && addresses.every(Number.isSafeInteger)
       ? { itemAddr, dataAddr: dataAddr || null, metadataAddr: metadataAddr || null }
       : {}),
+    ...(result.pageNumber && mode === "ad1" ? result.pageAddress : {}),
     containerPath: containerFile.path, entryPath: result.path,
     name: result.name, size: result.size, isDir: false,
     containerType: containerFile.container_type,
@@ -173,7 +175,8 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
             score: Math.round(hit.score * 100),
             containerPath: hit.containerPath || undefined,
             containerType: hit.containerType || undefined,
-            matchType: hit.contentMatch ? "content" : hit.artifactMatch ? "artifact" : "name",
+            matchType: hit.contentMatch ? "content" : hit.artifactMatch ? "artifact"
+              : hit.snippet && query === 'coverage:' + hit.coverage ? "preview" : "name",
             coverage: hit.coverage,
           });
         }
@@ -248,7 +251,7 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
   /**
    * Handle search result selection - navigates to file or container entry.
    */
-  const handleSearchResultSelect = (result: SearchResult) => {
+  const handleSearchResultSelect = (result: SearchResult, focus?: ExaminationFocus) => {
     // FTS cross-entity result — notify with match info
     if (result.id.startsWith("fts:")) {
       const source = result.matchType || "unknown";
@@ -263,7 +266,9 @@ export function createSearchHandlers(deps: Pick<AppActionsDeps, 'fileManager' | 
         const mode = getContainerBrowserMode(containerFile.container_type);
         if (deps.onOpenEntry && !result.isDir && result.path && result.path !== containerFile.path &&
             (mode === "ad1" || mode === "vfs" || mode === "archive")) {
-          deps.onOpenEntry(searchEntry(result, containerFile));
+          const entry = searchEntry(result, containerFile);
+          if (focus) deps.onOpenEntry(entry, focus);
+          else deps.onOpenEntry(entry);
         } else {
           openEvidenceAfterSelection(fileManager.selectAndViewFile, containerFile, onOpenEvidenceFile);
         }

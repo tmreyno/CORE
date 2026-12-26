@@ -9,6 +9,7 @@ export function IndexControls(props: {
   onRetry?: () => void;
 }) {
   const task = props.index;
+  const busy = () => task.changing() || ["committing", "done"].includes(task.indexProgress()?.phase ?? "");
   return (
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <Show
@@ -34,7 +35,7 @@ export function IndexControls(props: {
         >
           <button
             class="btn btn-secondary btn-sm"
-            disabled={task.changing()}
+            disabled={busy()}
             onClick={() =>
               void task.control(task.paused() ? "resume" : "pause")
             }
@@ -43,7 +44,7 @@ export function IndexControls(props: {
           </button>
           <button
             class="btn btn-secondary btn-sm"
-            disabled={task.changing()}
+            disabled={busy()}
             onClick={() => void task.control("cancel")}
           >
             Stop indexing
@@ -62,7 +63,9 @@ export function IndexControls(props: {
 export function indexingLabel(progress: IndexProgress | null) {
   const name = progress?.containerPath?.split(/[\\/]/).pop() || "evidence";
   if (!progress || progress.phase === "done") return "Updating search index…";
+  if (progress.phase === "committing") return "Saving search index…";
   if (progress.phase === "scanning") {
+    if (progress.currentFile === "Checking existing index") return "Checking saved index…";
     const found = progress.filesIndexed;
     return `Scanning ${name}… ${found > 0 ? found.toLocaleString() + " entries indexed" : ""}`;
   }
@@ -78,5 +81,7 @@ export function indexingLabel(progress: IndexProgress | null) {
   const text = progress.phase === "extractingContent"
     ? ` · ${progress.contentExtracted.toLocaleString()} with text`
     : "";
-  return `${action} · ${name} · ${progress.filesIndexed.toLocaleString()}${total} entries${text}`;
+  const reuse = progress.resumed ? ` · ${progress.resumed.toLocaleString()} restored` : "";
+  const warning = progress.checkpointError ? " · Cannot save checkpoints" : "";
+  return `${action} · ${name} · ${progress.filesIndexed.toLocaleString()}${total} entries${text}${reuse}${warning}`;
 }

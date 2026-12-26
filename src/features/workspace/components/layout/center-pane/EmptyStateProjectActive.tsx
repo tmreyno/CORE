@@ -26,7 +26,7 @@ export function EmptyStateProjectActive(props: EmptyStateProjectActiveProps) {
   });
 
   return (
-    <div class="w-full min-w-0 max-w-xl m-auto p-5 space-y-5">
+    <div class="w-full min-w-0 max-w-3xl m-auto p-5 space-y-5">
       <header>
         <p class="text-xs text-accent font-semibold">Current project</p>
         <h2 class="text-txt font-semibold text-xl break-words">{props.projectName?.() || "Project ready"}</h2>
@@ -53,6 +53,7 @@ export function EmptyStateProjectActive(props: EmptyStateProjectActiveProps) {
               </Show>
             </div>
           }>
+            <Show when={!props.actions?.coverage} fallback={props.actions?.coverage?.()}>
             <input type="search" class="w-full bg-bg-secondary text-txt border border-border rounded-md px-3 py-2"
               aria-label="Find evidence by name or path" placeholder="Filter container names and paths"
               value={query()} onInput={event => setQuery(event.currentTarget.value)} />
@@ -73,6 +74,7 @@ export function EmptyStateProjectActive(props: EmptyStateProjectActiveProps) {
             </div>
             <Show when={matches().length > 5}>
               <p class="text-xs">Showing 5 of {matches().length}. Refine your search or browse all evidence.</p>
+            </Show>
             </Show>
           </Show>
         </section>

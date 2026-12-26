@@ -30,7 +30,7 @@ export function useAppShell() {
   const sources = useExportNavigation({ services, workspace, acquisition, tabs });
   const progress = useAppStatus({ services, workspace, acquisition });
   const viewer = useViewerActions({
-    services, workspace, acquisition, tabs, openReviewFile: entry => navigation.openReviewFile(entry),
+    services, workspace, acquisition, tabs, openReviewFile: (entry, focus) => navigation.openReviewFile(entry, focus),
     addSources: paths => projects.addSources(paths),
   });
   const projects = useProjectWorkflow({ services, workspace, closeUi, acquisition, tabs, progress, viewer });

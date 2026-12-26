@@ -73,23 +73,10 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
     })
 }
 
-fn default_import_label(prefix: &str, id: &str) -> String {
-    let short_id = id.get(..8).unwrap_or(id);
-    format!("{}-{}", prefix, short_id)
-}
-
 fn normalize_collection_status(status: &str) -> String {
     match status.trim() {
         "complete" => "complete".to_string(),
         "locked" => "locked".to_string(),
-        _ => "draft".to_string(),
-    }
-}
-
-fn normalize_coc_status(status: &str) -> String {
-    match status.trim() {
-        "locked" => "locked".to_string(),
-        "voided" => "voided".to_string(),
         _ => "draft".to_string(),
     }
 }
@@ -573,8 +560,8 @@ impl ProjectDatabase {
         &self,
         package: &ImportedEvidenceCollectionPackage,
     ) -> SqlResult<EvidenceCollectionPackageImportSummary> {
-        let conn = self.conn.lock();
-        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let mut lock = self.conn.lock();
+        let conn = lock.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let now = chrono::Utc::now().to_rfc3339();
         let result = (|| -> SqlResult<EvidenceCollectionPackageImportSummary> {
@@ -585,7 +572,15 @@ impl ProjectDatabase {
 
             let mut coc_id_map = HashMap::with_capacity(package.coc_items.len());
             for entry in &package.coc_items {
-                coc_id_map.insert(entry.item.id.clone(), uuid::Uuid::new_v4().to_string());
+                if entry.item.id.trim().is_empty()
+                    || coc_id_map
+                        .insert(entry.item.id.clone(), uuid::Uuid::new_v4().to_string())
+                        .is_some()
+                {
+                    return Err(collection_validation_error(
+                        "Missing or duplicate package custody ID".into(),
+                    ));
+                }
             }
 
             let mut imported_collections = 0i64;
@@ -594,39 +589,23 @@ impl ProjectDatabase {
             let mut dropped_evidence_file_links = 0i64;
             let mut dropped_coc_links = 0i64;
 
+            let mut transfer_ids = HashSet::new();
+            let mut amendment_ids = HashSet::new();
+            let mut audit_ids = HashSet::new();
             for entry in &package.coc_items {
-                let mapped_coc_id = coc_id_map
-                    .get(&entry.item.id)
-                    .cloned()
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-
+                let mapped_coc_id = &coc_id_map[&entry.item.id];
                 let mut item = entry.item.clone();
                 item.id = mapped_coc_id.clone();
+                // Only case-level metadata has a documented fallback. Unknown
+                // receipt dates, parties and identifiers remain unknown.
                 item.case_number = non_empty_or(&item.case_number, &package.source_case_number);
-                item.coc_number = non_empty_or(
-                    &item.coc_number,
-                    &default_import_label("COC", &mapped_coc_id),
-                );
-                item.evidence_id = non_empty_or(
-                    &item.evidence_id,
-                    &default_import_label("EVID", &mapped_coc_id),
-                );
-                item.description = non_empty_or(&item.description, "Imported evidence item");
-                item.item_type = non_empty_or(&item.item_type, "Evidence");
                 item.case_title =
                     optional_non_empty_or(&item.case_title, &package.source_case_title);
-                item.submitted_by = non_empty_or(&item.submitted_by, &package.source_examiner_name);
-                item.received_by = non_empty_or(&item.received_by, &item.submitted_by);
-                item.condition = non_empty_or(&item.condition, "Unknown");
-                item.storage_class = normalize_optional_text(item.storage_class.take());
-                item.storage_location_detail =
-                    normalize_optional_text(item.storage_location_detail.take());
-                item.created_at = non_empty_or(&item.created_at, &now);
-                item.modified_at = non_empty_or(&item.modified_at, &item.created_at);
-                item.acquisition_date = non_empty_or(&item.acquisition_date, &item.created_at);
-                item.entered_custody_date =
-                    non_empty_or(&item.entered_custody_date, &item.acquisition_date);
-                item.status = normalize_coc_status(&item.status);
+                if !matches!(item.status.as_str(), "draft" | "locked" | "voided") {
+                    return Err(collection_validation_error(
+                        "Unknown package custody state".into(),
+                    ));
+                }
                 item.evidence_file_id = resolve_evidence_file_link(
                     &item.evidence_file_id,
                     &existing_evidence_file_ids,
@@ -635,71 +614,80 @@ impl ProjectDatabase {
 
                 insert_coc_item_row(&conn, &item)?;
 
-                for transfer_entry in &entry.transfers {
-                    let mut transfer = transfer_entry.clone();
+                // Keep source history verbatim. The import event records old-to-new
+                // identities, including IDs referenced inside historical details.
+                let mut transfer_map = HashMap::new();
+                let mut amendment_map = HashMap::new();
+                let mut audit_map = HashMap::new();
+                for original in &entry.transfers {
+                    if original.coc_item_id != entry.item.id
+                        || original.id.trim().is_empty()
+                        || !transfer_ids.insert(&original.id)
+                    {
+                        return Err(collection_validation_error(
+                            "Invalid or duplicate package transfer link".into(),
+                        ));
+                    }
+                    let mut transfer = original.clone();
                     transfer.id = uuid::Uuid::new_v4().to_string();
                     transfer.coc_item_id = mapped_coc_id.clone();
-                    transfer.timestamp = non_empty_or(&transfer.timestamp, &item.modified_at);
-                    transfer.released_by = non_empty_or(&transfer.released_by, &item.submitted_by);
-                    transfer.received_by = non_empty_or(&transfer.received_by, &item.received_by);
-                    transfer.purpose = non_empty_or(&transfer.purpose, "Imported transfer");
-                    transfer.storage_class = normalize_optional_text(transfer.storage_class.take());
-                    transfer.storage_location_detail =
-                        normalize_optional_text(transfer.storage_location_detail.take());
+                    transfer_map.insert(&original.id, transfer.id.clone());
                     insert_coc_transfer_row(&conn, &transfer)?;
                 }
-
-                for amendment_entry in &entry.amendments {
-                    let mut amendment = amendment_entry.clone();
+                for original in &entry.amendments {
+                    if original.coc_item_id != entry.item.id
+                        || original.id.trim().is_empty()
+                        || !amendment_ids.insert(&original.id)
+                    {
+                        return Err(collection_validation_error(
+                            "Invalid or duplicate package amendment link".into(),
+                        ));
+                    }
+                    let mut amendment = original.clone();
                     amendment.id = uuid::Uuid::new_v4().to_string();
                     amendment.coc_item_id = mapped_coc_id.clone();
-                    amendment.field_name = non_empty_or(&amendment.field_name, "notes");
-                    amendment.old_value = amendment.old_value.trim().to_string();
-                    amendment.new_value = amendment.new_value.trim().to_string();
-                    amendment.amended_by_initials =
-                        non_empty_or(&amendment.amended_by_initials, "IMP");
-                    amendment.amended_at = non_empty_or(&amendment.amended_at, &item.modified_at);
+                    amendment_map.insert(&original.id, amendment.id.clone());
                     insert_coc_amendment_row(&conn, &amendment)?;
                 }
-
-                if entry.audit_log.is_empty() {
-                    let audit = DbCocAuditEntry {
-                        id: uuid::Uuid::new_v4().to_string(),
-                        coc_item_id: Some(mapped_coc_id.clone()),
-                        action: "imported".to_string(),
-                        performed_by: item.submitted_by.clone(),
-                        performed_at: now.clone(),
-                        summary: format!(
-                            "Imported from {} evidence collection package",
-                            package.source_app
-                        ),
-                        details_json: Some(
-                            serde_json::json!({
-                                "sourceCaseNumber": package.source_case_number,
-                                "originalCocItemId": entry.item.id,
-                            })
-                            .to_string(),
-                        ),
-                    };
-                    insert_coc_audit_row(&conn, &audit)?;
-                } else {
-                    for audit_entry in &entry.audit_log {
-                        let mut audit = audit_entry.clone();
-                        audit.id = uuid::Uuid::new_v4().to_string();
-                        audit.coc_item_id = Some(mapped_coc_id.clone());
-                        audit.action = non_empty_or(&audit.action, "imported");
-                        audit.performed_by = non_empty_or(&audit.performed_by, &item.submitted_by);
-                        audit.performed_at = non_empty_or(&audit.performed_at, &item.modified_at);
-                        audit.summary = non_empty_or(
-                            &audit.summary,
-                            &format!(
-                                "Imported from {} evidence collection package",
-                                package.source_app
-                            ),
-                        );
-                        insert_coc_audit_row(&conn, &audit)?;
+                for original in &entry.audit_log {
+                    if original.coc_item_id.as_deref() != Some(entry.item.id.as_str())
+                        || original.id.trim().is_empty()
+                        || !audit_ids.insert(&original.id)
+                    {
+                        return Err(collection_validation_error(
+                            "Invalid or duplicate package audit link".into(),
+                        ));
                     }
+                    let mut audit = original.clone();
+                    audit.id = uuid::Uuid::new_v4().to_string();
+                    audit.coc_item_id = Some(mapped_coc_id.clone());
+                    audit_map.insert(&original.id, audit.id.clone());
+                    insert_coc_audit_row(&conn, &audit)?;
                 }
+                let audit = DbCocAuditEntry {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    coc_item_id: Some(mapped_coc_id.clone()),
+                    action: "imported".into(),
+                    performed_by: "CORE".into(),
+                    performed_at: now.clone(),
+                    summary: format!(
+                        "Imported from {} evidence collection package",
+                        package.source_app
+                    ),
+                    details_json: Some(
+                        serde_json::json!({
+                            "sourceCaseNumber":package.source_case_number,
+                            "originalCocItemId":entry.item.id,
+                            "originalEvidenceFileId":entry.item.evidence_file_id,
+                            "evidenceFileId":item.evidence_file_id,
+                            "transferIds":transfer_map,
+                            "amendmentIds":amendment_map,
+                            "auditIds":audit_map,
+                        })
+                        .to_string(),
+                    ),
+                };
+                insert_coc_audit_row(&conn, &audit)?;
 
                 imported_coc_items += 1;
             }
@@ -765,16 +753,9 @@ impl ProjectDatabase {
             })
         })();
 
-        match result {
-            Ok(summary) => {
-                conn.execute_batch("COMMIT")?;
-                Ok(summary)
-            }
-            Err(error) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                Err(error)
-            }
-        }
+        let summary = result?;
+        conn.commit()?;
+        Ok(summary)
     }
 
     // ========================================================================

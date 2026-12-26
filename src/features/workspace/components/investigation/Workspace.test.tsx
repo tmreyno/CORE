@@ -40,7 +40,7 @@ it("keeps identical filenames in distinct sources separate and reopens the right
  }finally{dispose();host.remove();}
 });
 it("shows latest decisions first, filters by event group and keeps the full history intact",()=>{
- const events=[{timestamp:"2026-01-02",description:"First",category:"hash",action:"verify"},{timestamp:"2026-01-03",description:"Second",category:"export",action:"report"}] as ActivityLogEntry[];
+ const events=[{timestamp:"2026-01-02T00:00:00Z",description:"First",category:"hash",action:"verify"},{timestamp:"2026-01-03T00:00:00Z",description:"Second",category:"export",action:"report"}] as ActivityLogEntry[];
  const host=document.createElement("div");
  const dispose=render(()=><Timeline events={events} open={vi.fn()} canOpen={()=>false}/>,host);
  try{
@@ -83,4 +83,29 @@ it("round trips document scrolling through a fresh viewer memory",async()=>{
  const next=new ViewerMemory(vi.fn());next.restore(JSON.parse(JSON.stringify(memory.snapshot())));
  expect(next.get("one")?.top).toBe(380);
  }finally{dispose();host.remove();}
+});
+
+it("orders evidence at its source precision and leaves unresolved timestamps last", () => {
+  const events: ActivityLogEntry[] = [
+    "2026-02-30T01:00:00Z",
+    "2026-01-02T01:00:00.0000001+01:00",
+    "2026-01-02T00:00:00.0000002Z",
+    "2026-01-02T00:00:00",
+  ].map((timestamp, i) => ({
+    id: String(i), timestamp, category: "file", action: "evidence_event",
+    user: "Evidence", description: "Item " + i,
+  }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <Timeline events={events} open={vi.fn()} canOpen={() => false}/>, host);
+  const rows = () => Array.from(host.querySelectorAll("article"), e => e.textContent?.match(/Item (\d)/)?.[1]);
+  try {
+    expect(rows()).toEqual(["2", "1", "0", "3"]);
+    expect(host.textContent).toContain("Unresolved time");
+    host.querySelector("button")!.click();
+    expect(rows()).toEqual(["1", "2", "0", "3"]);
+  } finally {
+    dispose();
+    host.remove();
+  }
 });

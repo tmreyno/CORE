@@ -50,12 +50,12 @@ export function ChainOfCustodySection() {
             <div class="p-4 bg-surface/50 border border-border/30 rounded-xl">
               <div class="grid grid-cols-4 gap-3">
                 <div>
-                  <label class="block text-xs text-txt/50 mb-1.5">Date/Time</label>
+                  <label class="block text-xs text-txt/50 mb-1.5">Date/time with offset</label>
                   <input
-                    type="datetime-local"
+                    type="text" placeholder="YYYY-MM-DDThh:mm:ssZ"
                     class="w-full px-2.5 py-2 bg-bg-panel border border-border/50 rounded-lg text-sm focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-all"
-                    value={record.timestamp.slice(0, 16)}
-                    onInput={(e) => ctx.updateCustodyRecord(index(), { timestamp: new Date(e.currentTarget.value).toISOString() })}
+                    value={record.timestamp}
+                    onInput={(e) => ctx.updateCustodyRecord(index(), { timestamp: e.currentTarget.value })}
                   />
                 </div>
                 <div>
@@ -65,6 +65,7 @@ export function ChainOfCustodySection() {
                     value={record.action}
                     onChange={(e) => ctx.updateCustodyRecord(index(), { action: e.currentTarget.value })}
                   >
+                    <option value="">Choose action</option>
                     <option value="Received">Received</option>
                     <option value="Transferred">Transferred</option>
                     <option value="Imaged">Imaged</option>
@@ -95,6 +96,25 @@ export function ChainOfCustodySection() {
                     placeholder="Storage location"
                   />
                 </div>
+              </div>
+              <div class="mt-3 grid grid-cols-3 gap-3">
+                <label class="text-xs">Evidence
+                  <select class="input-sm" value={record.source_path || ""}
+                    onChange={e => ctx.updateCustodyRecord(index(), { source_path: e.currentTarget.value || undefined, evidence_id: undefined })}>
+                    <option value="">Choose evidence</option>
+                    <For each={ctx.groupedEvidence().filter(g => ctx.selectedEvidence().has(g.primaryFile.path))}>
+                      {group => <option value={group.primaryFile.path}>{group.primaryFile.path}</option>}
+                    </For>
+                  </select>
+                </label>
+                <label class="text-xs">Released by
+                  <input class="input-sm" value={record.released_by || ""}
+                    onInput={e => ctx.updateCustodyRecord(index(), { released_by: e.currentTarget.value })} />
+                </label>
+                <label class="text-xs">Received by
+                  <input class="input-sm" value={record.received_by || ""}
+                    onInput={e => ctx.updateCustodyRecord(index(), { received_by: e.currentTarget.value })} />
+                </label>
               </div>
               <div class="mt-3 flex gap-2">
                 <input

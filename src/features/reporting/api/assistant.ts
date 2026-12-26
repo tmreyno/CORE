@@ -5,6 +5,7 @@
 // =============================================================================
 
 import type { EvidenceItem } from "./contracts";
+import { verifiedComparison } from "./generator";
 import { invoke } from "@/infrastructure/tauri/invoke";
 import { formatBytes } from "@/utils";
 import { isTauri } from "@/utils/platform";
@@ -120,12 +121,19 @@ export function buildEvidenceContext(evidenceItems: EvidenceItem[]): string {
       }
     }
 
-    if (item.acquisition_hashes.length > 0) {
-      lines.push("Hash Values:");
-      for (const hash of item.acquisition_hashes) {
-        const verified = hash.verified ? " (verified)" : "";
-        lines.push(`  ${hash.algorithm}: ${hash.value}${verified}`);
-      }
+    for (const hash of item.acquisition_hashes) {
+      lines.push(`Stored ${hash.algorithm}: ${hash.value} [${hash.source_id || hash.item}]`);
+    }
+    for (const hash of item.verification_hashes ?? []) {
+      const refs = item.acquisition_hashes.filter(stored =>
+        stored.algorithm.toUpperCase().replace("-", "") === hash.algorithm.toUpperCase().replace("-", "") &&
+        (stored.source_id && hash.source_id ? stored.source_id === hash.source_id : stored.item === hash.item)
+      );
+      const status = verifiedComparison({ algorithm: hash.algorithm, hash: hash.value, verified: hash.verified },
+        refs.map(ref => ref.value));
+      const result = status === true ? "verified" : status === false ? "mismatch" : "unverified";
+      lines.push(`Computed ${hash.algorithm}: ${hash.value} [${hash.source_id || hash.item}] (${result})`);
+      if (hash.computed_at) lines.push(`Computed at: ${hash.computed_at}`);
     }
 
     if (item.notes) lines.push(`Notes: ${item.notes}`);

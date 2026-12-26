@@ -23,6 +23,7 @@ export function Dialogs(props: { shell: AppShellState }) {
   const { projectManager, toast, preferences, searchIndex, fileManager, hashManager } = services;
   const {
     setBookmarkNotesTab, showPanel, restoredWorkspace, registerSearch, setLastResult, setReportsVisible,
+    searchInitialSource, setSearchInitialSource, getSearchSnapshot,
     setOverview, searchInitialQuery, setSearchInitialQuery, caseIdentity, revision, selectedFindings,
     availability, setRevision, setSelectedFindings, setIssued, initialReportType, setInitialReportType,
   } = workspace;
@@ -95,7 +96,10 @@ export function Dialogs(props: { shell: AppShellState }) {
             const file = fileManager.discoveredFiles().find(f => f.path === (hit.containerPath || hit.path));
             if (!file || hit.isDir || hit.id.startsWith("fts:")) continue;
             const target = entryTarget(searchEntry(hit, file));
-            projectManager.addBookmark({ target_type: "file", name: hit.name, ...target, context: {...target.context, searchQuery: query} });
+            projectManager.addBookmark({
+              target_type: "file", name: hit.name, ...target,
+              context: { ...target.context, searchQuery: query, coverage: hit.coverage, matchType: hit.matchType },
+            });
             added++;
           }
           toast.info("Findings", `${added} of ${hits.length} results bookmarked`);
@@ -109,10 +113,17 @@ export function Dialogs(props: { shell: AppShellState }) {
             setBookmarkNotesTab(note ? "notes" : "bookmarks");
             showPanel(note || hit.matchType?.includes("bookmark") ? "bookmarks" : "activity");
             toast.info("Project record", hit.name);
-          } else handleSearchResultSelect(hit);
+          } else {
+            handleSearchResultSelect(hit, {
+              initialId: hit.pageNumber ? "page:" + hit.pageNumber : undefined,
+              query: hit.matchType === "content" ? getSearchSnapshot()?.query : undefined,
+              coverage: hit.coverage,
+            });
+          }
         }}
         searchInitialQuery={searchInitialQuery}
-        onSearchInitialQueryConsumed={() => setSearchInitialQuery(undefined)}
+        searchInitialSource={searchInitialSource}
+        onSearchInitialQueryConsumed={() => { setSearchInitialQuery(undefined); setSearchInitialSource(undefined); }}
         showDedupPanel={showDedupPanel}
         setShowDedupPanel={setShowDedupPanel}
         fileContextMenu={fileContextMenu}

@@ -42,7 +42,7 @@ export function ExportStep() {
                     : 'border-border/30 hover:border-accent/30 opacity-50 cursor-not-allowed'
               }`}
               onClick={() => format.supported && ctx.setSelectedFormat(format.format)}
-              disabled={!format.supported}
+              disabled={ctx.exporting() || !format.supported}
             >
               <div class="flex items-center gap-1.5 mb-0.5">
                 <HiOutlineDocument class="w-4 h-4" />
@@ -66,6 +66,8 @@ export function ExportStep() {
 
       {/* Signature & Approval Section */}
       <SignatureSection />
+
+      <p class="text-xs text-txt/70">Choose a new filename. Existing files are protected from replacement.</p>
 
       {/* Export Button */}
       <div class="pt-5 border-t border-border/30">
@@ -123,7 +125,7 @@ function SignatureSection() {
               class="text-xs px-2 py-1 text-accent bg-accent/10 rounded-md hover:bg-accent/20 transition-colors"
               onClick={() => {
                 ctx.setExaminerSignature(ctx.examiner().name);
-                ctx.setExaminerSignedDate(new Date().toISOString().slice(0, 16));
+                ctx.setExaminerSignedDate(new Date().toISOString());
               }}
             >
               Auto-fill
@@ -144,7 +146,7 @@ function SignatureSection() {
           <div>
             <label class="label">Date Signed</label>
             <input
-              type="datetime-local"
+              type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset"
               class="input-sm"
               value={ctx.examinerSignedDate()}
               onInput={(e) => ctx.setExaminerSignedDate(e.currentTarget.value)}
@@ -184,7 +186,7 @@ function SignatureSection() {
           <div>
             <label class="label">Date Approved</label>
             <input
-              type="datetime-local"
+              type="text" placeholder="YYYY-MM-DDThh:mm:ssZ or with offset"
               class="input-sm"
               value={ctx.supervisorSignedDate()}
               onInput={(e) => ctx.setSupervisorSignedDate(e.currentTarget.value)}

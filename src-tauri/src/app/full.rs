@@ -6,7 +6,7 @@
 
 use super::bootstrap::{common_run_event, common_setup, common_window_event};
 use super::menu;
-use crate::{commands, processed, report, viewer};
+use crate::{commands, processed, report, search, viewer};
 use tracing::info;
 
 pub(crate) fn run_full(context: tauri::Context) {
@@ -246,6 +246,7 @@ pub(crate) fn run_full(context: tauri::Context) {
             // Project database — COC items
             commands::project_db_insert_coc_item,
             commands::project_db_upsert_coc_item,
+            commands::project_db_sync_coc_items,
             commands::project_db_get_coc_items,
             commands::project_db_delete_coc_item,
             // Project database — COC immutability
@@ -360,6 +361,14 @@ pub(crate) fn run_full(context: tauri::Context) {
             commands::search_rebuild_index,
             commands::search_query,
             commands::search_export_results,
+            search::mail_store::examine_mail,
+            search::forensic::examine_artifact,
+            search::ocr::pdf_page_open,
+            search::ocr::pdf_page_recognize,
+            search::ocr::pdf_page_cancel,
+            search::ocr::pdf_page_status,
+            search::ocr::pdf_page_text,
+            search::page_search::search_recognized_pages,
             // Deduplication commands
             commands::dedup_analyze,
             commands::dedup_enrich_hashes,
@@ -393,6 +402,7 @@ pub(crate) fn run_full(context: tauri::Context) {
             commands::project_check_health,
             // Report generation commands
             report::commands::generate_report,
+            report::commands::write_report_package,
             report::commands::preview_report,
             report::commands::get_output_formats,
             report::commands::export_report_json,

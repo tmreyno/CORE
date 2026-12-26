@@ -4,8 +4,13 @@ use super::SearchIndex;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-// Refresh older text indexes once for Windows manifests and error reports.
-const INVENTORY_VERSION: &str = "core-image-index-v6";
+// Native recognition changes which sources can produce text, even for the
+// same app revision. A copied index must not masquerade as a local OCR pass.
+pub(super) const INVENTORY_VERSION: &str = if cfg!(all(target_os = "macos", core_macos_ocr)) {
+    "core-image-index-v7-vision"
+} else {
+    "core-image-index-v7"
+};
 
 fn header(payload: Option<&str>) -> Option<(&str, bool)> {
     let (version, content, entries): (&str, bool, Vec<serde::de::IgnoredAny>) =
@@ -24,7 +29,9 @@ pub(super) fn saved_mode(payload: Option<&str>) -> Option<bool> {
     let (version, content) = header(payload)?;
     matches!(
         version,
-        INVENTORY_VERSION
+        "core-image-index-v7-vision"
+            | "core-image-index-v7"
+            | "core-image-index-v6"
             | "core-image-index-v2"
             | "core-image-index-v3"
             | "core-image-index-v4"
@@ -102,7 +109,7 @@ pub(crate) fn inventory(paths: &[String], content: bool) -> Option<String> {
 
 // Discovery order can change between sessions. Compare the exact recorded
 // metadata for every path without depending on the order of the containers.
-fn same_inventory(saved: &str, current: &str) -> bool {
+pub(super) fn same_inventory(saved: &str, current: &str) -> bool {
     if saved == current {
         return true;
     }
@@ -126,24 +133,47 @@ impl SearchIndex {
         })
     }
 
-    // A normal write replaces the payload. Never mark interrupted or incomplete
-    // crawls as reusable. File read failures remain recorded as unreadable.
+    /// Older inventories may stage a replacement when every part is still
+    /// identical. They cannot be reused as a completed current extraction.
+    pub(super) fn can_stage_previous(&self, stamp: &str) -> bool {
+        self.index.load_metas().is_ok_and(|meta| {
+            let Some(saved) = meta.payload.as_deref() else {
+                return false;
+            };
+            let Some((version, _)) = header(Some(saved)) else {
+                return false;
+            };
+            saved_mode(Some(saved)).is_some()
+                && same_inventory(saved, &stamp.replacen(INVENTORY_VERSION, version, 1))
+        })
+    }
+
+    // Validate even when salvaging a partial traversal. Only a complete
+    // traversal may receive a reusable stamp. The caller rolls back on error.
     pub(crate) fn finish_inventory(
         &self,
-        before: Option<String>,
+        before: Option<&str>,
         paths: &[String],
         content: bool,
+        complete: bool,
+        state: &super::indexer::IndexingState,
     ) -> Result<(), String> {
-        let Some(stamp) = before else {
-            return Ok(());
-        };
-        if inventory(paths, content).as_ref() != Some(&stamp) {
-            return Err(
-                "Evidence changed during indexing. Rescan the evidence and rebuild the index."
-                    .into(),
-            );
+        if state.is_cancelled() {
+            return Err("Indexing cancelled".into());
         }
-        self.commit_with_inventory(Some(&stamp))
+        self.commit_checked(before.filter(|_| complete), || {
+            if before.is_some() && inventory(paths, content).as_deref() != before {
+                return Err(
+                    "Evidence changed during indexing. Rescan the evidence and rebuild the index."
+                        .into(),
+                );
+            }
+            // Do not wait on pause with the writer locked.
+            if state.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("Indexing cancelled".into());
+            }
+            Ok(())
+        })
     }
 }
 
@@ -207,6 +237,7 @@ mod tests {
             ("ad1", "core-image-index-v3"),
             ("e01", "core-image-index-v4"),
             ("AD1", "core-image-index-v5"),
+            ("E01", "core-image-index-v6"),
         ] {
             let part = dir.path().join(format!("source.{ext}"));
             std::fs::write(&part, b"original").unwrap();

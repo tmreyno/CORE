@@ -1,7 +1,7 @@
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { SearchPanel } from "./SearchPanelComponent";
-import { coverageDescription } from "./EvidenceCoverage";
+import { coverageDescription, EvidenceCoverage } from "./EvidenceCoverage";
 import type { SearchPanelProps } from "../types";
 import { save } from "@tauri-apps/plugin-dialog";
 import { exportSearchResults } from "../api/search";
@@ -274,6 +274,49 @@ it("searches project records while evidence indexing is in progress", async () =
     expect(host.textContent).toContain("Updating search index");
     expect(host.textContent).not.toContain("No results found");
     expect(run).toHaveBeenCalledTimes(1);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("lets an investigator distinguish sampled text from failed or unavailable OCR", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const inspect = vi.fn();
+  const counts = {
+    forensic: 1,
+    legacy: 2,
+    mail: 3,
+    ocr: 4,
+    ocr_empty: 5,
+    ocr_unavailable: 6,
+    ocr_failed: 7,
+    ocr_skipped: 8,
+  };
+  const dispose = render(
+    () => (
+      <EvidenceCoverage
+        coverage={{ status: "partial", counts, limited: 36 }}
+        onInspect={inspect}
+      />
+    ),
+    host,
+  );
+  try {
+    expect(host.textContent).toContain("Verify OCR against the original");
+    expect(host.textContent).toContain("Selected fields only");
+    for (const key of Object.keys(counts)) {
+      const details = host.querySelector("details")!;
+      details.open = true;
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[title$="coverage:' + key + '"]',
+        )!
+        .click();
+      expect(inspect).toHaveBeenLastCalledWith(key);
+      expect(details.open).toBe(false);
+    }
   } finally {
     dispose();
     host.remove();

@@ -5,6 +5,8 @@
 // =============================================================================
 
 import type { ContainerInfo, DiscoveredFile } from "@/types";
+import type { FileHashInfo } from "@/types/hash";
+import { sourceHashes, storedReferences, verifiedComparison } from "./generator";
 import type { StoredHashInput, ContainerInfoInput, EvidenceItem, ProjectDbReportEvidence } from "./contracts";
 import { invoke } from "@/infrastructure/tauri/invoke";
 import { isTauri } from "@/utils/platform";
@@ -19,37 +21,19 @@ import { isTauri } from "@/utils/platform";
 export function containerToInput(
   file: DiscoveredFile,
   info: ContainerInfo | undefined,
-  hashInfo:
-    { algorithm: string; hash: string; verified?: boolean | null } | undefined,
+  hashInfo: FileHashInfo | undefined,
 ): ContainerInfoInput {
   // Extract data from various container types
   const ewfInfo = info?.e01 || info?.l01;
   const ad1Info = info?.ad1;
   const ufedInfo = info?.ufed;
 
-  // Get stored hashes from container
-  const storedHashes: StoredHashInput[] = [];
-
-  if (ewfInfo?.stored_hashes) {
-    for (const h of ewfInfo.stored_hashes) {
-      storedHashes.push({
-        algorithm: h.algorithm,
-        hash: h.hash,
-        verified: h.verified ?? undefined,
-      });
-    }
-  }
-
-  if (ad1Info?.companion_log) {
-    const log = ad1Info.companion_log;
-    if (log.md5_hash) {
-      storedHashes.push({ algorithm: "MD5", hash: log.md5_hash });
-    }
-    if (log.sha1_hash) {
-      storedHashes.push({ algorithm: "SHA1", hash: log.sha1_hash });
-    }
-  }
-
+  // The lightweight native schema accepts only container-level references.
+  // Preserve the original reference separately from the current comparison.
+  const storedHashes: StoredHashInput[] = storedReferences(info)
+    .filter(hash => !hash.filename)
+    .map(({ algorithm, hash }) => ({ algorithm, hash }));
+  const computed = sourceHashes(file, info, hashInfo).find(hash => hash.computedHash);
   return {
     container_type: file.container_type,
     path: file.path,
@@ -85,13 +69,9 @@ export function containerToInput(
     total_size:
       ewfInfo?.total_size ?? ad1Info?.total_size ?? ufedInfo?.size ?? undefined,
     stored_hashes: storedHashes.length > 0 ? storedHashes : undefined,
-    computed_hash: hashInfo
-      ? {
-          algorithm: hashInfo.algorithm,
-          hash: hashInfo.hash,
-          verified: hashInfo.verified ?? undefined,
-        }
-      : undefined,
+    computed_hash: computed && hashInfo ? {
+      algorithm: hashInfo.algorithm, hash: hashInfo.hash, verified: computed.verified ?? undefined,
+    } : undefined,
   };
 }
 
@@ -101,10 +81,7 @@ export function containerToInput(
 export function containersToInputs(
   files: DiscoveredFile[],
   fileInfoMap: Map<string, ContainerInfo>,
-  fileHashMap: Map<
-    string,
-    { algorithm: string; hash: string; verified?: boolean | null }
-  >,
+  fileHashMap: Map<string, FileHashInfo>,
 ): ContainerInfoInput[] {
   return files.map((file) =>
     containerToInput(
@@ -118,6 +95,20 @@ export function containersToInputs(
 // =============================================================================
 // API Commands
 // =============================================================================
+
+// Callers can supply raw container inputs without using containerToInput.
+function checkedContainer(input: ContainerInfoInput): ContainerInfoInput {
+  const stored = input.stored_hashes?.map(({ algorithm, hash }) => ({ algorithm, hash }));
+  const computed = input.computed_hash;
+  const key = (name: string) => name.toUpperCase().replace("-", "");
+  const references = stored?.filter(h => computed && key(h.algorithm) === key(computed.algorithm)) ?? [];
+  return {
+    ...input, stored_hashes: stored,
+    computed_hash: computed && {
+      ...computed, verified: verifiedComparison(computed, references.map(h => h.hash)) ?? undefined,
+    },
+  };
+}
 
 /**
  * Extract evidence items from container info
@@ -134,7 +125,7 @@ export async function extractEvidenceFromContainers(
   }
 
   return invoke<EvidenceItem[]>("extract_evidence_from_containers", {
-    containers,
+    containers: containers.map(checkedContainer),
   });
 }
 
@@ -168,6 +159,7 @@ function emptyProjectDbReportEvidence(): ProjectDbReportEvidence {
     annotations: [],
   };
 }
+
 /**
  * Create a single evidence item from container info
  */
@@ -182,7 +174,7 @@ export async function createEvidenceFromContainer(
   }
 
   return invoke<EvidenceItem>("create_evidence_from_container", {
-    container,
+    container: checkedContainer(container),
     evidenceId,
   });
 }
@@ -195,10 +187,7 @@ export async function createEvidenceFromContainer(
 export async function generateEvidenceFromFiles(
   files: DiscoveredFile[],
   fileInfoMap: Map<string, ContainerInfo>,
-  fileHashMap: Map<
-    string,
-    { algorithm: string; hash: string; verified?: boolean | null }
-  >,
+  fileHashMap: Map<string, FileHashInfo>,
 ): Promise<EvidenceItem[]> {
   const containers = containersToInputs(files, fileInfoMap, fileHashMap);
   return extractEvidenceFromContainers(containers);

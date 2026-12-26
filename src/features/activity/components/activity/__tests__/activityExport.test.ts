@@ -36,6 +36,13 @@ const ENTRY_NEWLINE: ActivityLogEntry = {
 };
 
 describe("activitiesToCsv", () => {
+  it("escapes carriage returns and commas in timestamps, actions and paths", () => {
+    const csv = activitiesToCsv([{
+      ...ENTRY_1, timestamp: "bad,stamp", action: 'op"en\r', file_path: "/test\rfile",
+    }]);
+    expect(csv.split("\n")[1]).toBe('"bad,stamp",file,"op""en\r",Opened evidence file,John Doe,"/test\rfile"');
+  });
+
   it("returns header for empty entries", () => {
     const csv = activitiesToCsv([]);
     expect(csv).toBe("Timestamp,Category,Action,Description,User,File Path");

@@ -5,6 +5,7 @@
 // =============================================================================
 
 import { createSignal, createEffect, createMemo, on } from "solid-js";
+import type { ExaminationFocus } from "@/features/examination/components/navigation";
 import { readWorkspace, type SearchResume } from "@/features/projects/state/reviewWorkspace";
 import { useEvidenceAvailability } from "@/features/evidence/hooks/useEvidenceAvailability";
 import { useAppState } from "@/hooks";
@@ -37,6 +38,9 @@ export function useWorkspace({ services, reviewChanged }: {
   const [selectedFindings,setSelectedFindings] = createSignal<import("@/features/reporting/components/report/types").Finding[]>();
   const [revision, setRevision] = createSignal<import("@/features/reporting/components/report/wizard/revision").Revision>();
   const [issued, setIssued] = createSignal<import("@/types/project").ProjectReportRecord>();
+  const [evidenceEventRequest, requestEvidenceEvents] = createSignal(0);
+  const [searchInitialSource, setSearchInitialSource] = createSignal<string>();
+  const [inspection, setInspection] = createSignal<{ key: string; focus: ExaminationFocus }>();
   const [activityView, setActivityView] = createSignal<"Timeline" | "History" | "Running" | "Errors">("Timeline");
   const [lastResult, setLastResult] = createSignal("");
   const [overview, setOverview] = createSignal(false);
@@ -67,6 +71,8 @@ export function useWorkspace({ services, reviewChanged }: {
     setReviewedSources(new Set(saved?.reviewedSources));
     setLeftPanelMode(saved?.panelMode ?? "tabs");
     setLastResult(saved?.lastResult ?? "");
+    setInspection(undefined);
+    setSearchInitialSource(undefined);
     setSearchInitialQuery(undefined);
     setShowSearchPanel(false);
     setActivityView(saved?.timeline===false?"History":"Timeline");
@@ -105,7 +111,8 @@ export function useWorkspace({ services, reviewChanged }: {
     setRecords, setPendingOnly, setFindingsFilter, setLayout, setPresets, panels, registerSearch,
     setLastResult, searchInitialQuery, revision, selectedFindings, availability, setRevision,
     setSelectedFindings, setIssued, initialReportType, setInitialReportType, setReviewedSources, issued,
-    viewerMetadata, linkedDataNodes,
+    viewerMetadata, linkedDataNodes, inspection, setInspection, evidenceEventRequest, requestEvidenceEvents,
+    searchInitialSource, setSearchInitialSource,
   };
 }
 

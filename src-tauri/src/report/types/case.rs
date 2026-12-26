@@ -89,12 +89,11 @@ pub struct EvidenceItem {
     /// Condition when received
     #[serde(default)]
     pub condition: Option<String>,
-    /// Date received (also accepts acquisition_date from frontend)
-    #[serde(
-        default,
-        alias = "acquisition_date",
-        deserialize_with = "deserialize_datetime_opt"
-    )]
+    /// Original acquisition clock, which may be a local EWF date without a zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquisition_date: Option<String>,
+    /// Date received into custody
+    #[serde(default, deserialize_with = "deserialize_datetime_opt")]
     pub received_date: Option<DateTime<Utc>>,
     /// Who submitted the evidence
     #[serde(default)]
@@ -130,6 +129,7 @@ impl Default for EvidenceItem {
             serial_number: None,
             capacity: None,
             condition: None,
+            acquisition_date: None,
             received_date: None,
             submitted_by: None,
             acquisition_hashes: Vec::new(),

@@ -157,10 +157,68 @@ fn bounded_bookmark(mut bookmark: DbBookmark) -> DbBookmark {
     bookmark.notes = bookmark
         .notes
         .map(|value| truncate_workflow_text(&value, MAX_WORKFLOW_BODY_CHARS));
-    bookmark.context = bookmark
-        .context
-        .map(|value| truncate_workflow_text(&value, MAX_WORKFLOW_BODY_CHARS));
+    bookmark.context = bookmark.context.and_then(bounded_bookmark_context);
     bookmark
+}
+
+/// Context is serialized JSON. Cutting a string mid-object loses the entry
+/// address, record ID and timeline flag, even if those keys came first.
+fn bounded_bookmark_context(raw: String) -> Option<String> {
+    let fits = |s: &str| s.chars().nth(MAX_WORKFLOW_BODY_CHARS).is_none();
+    if fits(&raw) {
+        return Some(raw);
+    }
+    let mut value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let context = value.as_object_mut()?;
+    // Keep the original representation for ordinary inputs and discard only
+    // redundant fields from oversized snapshots. The project retains the
+    // full context, and the bookmark also has its own notes and name.
+    context.insert("contextTruncated".into(), true.into());
+    if let Some(entry) = context.get_mut("entry").and_then(|v| v.as_object_mut()) {
+        entry.remove("metadata");
+        entry.remove("ntfs");
+    }
+    let compact = serde_json::to_string(context).ok()?;
+    if fits(&compact) {
+        return Some(compact);
+    }
+    if let Some(item) = context
+        .get_mut("examination")
+        .and_then(|v| v.as_object_mut())
+    {
+        item.retain(|name, _| matches!(name.as_str(), "id" | "title" | "timestamp" | "kind"));
+    }
+    context.retain(|name, _| {
+        matches!(
+            name.as_str(),
+            "entry"
+                | "examination"
+                | "timeline"
+                | "coverage"
+                | "matchType"
+                | "searchQuery"
+                | "contextTruncated"
+        )
+    });
+    let compact = serde_json::to_string(context).ok()?;
+    if fits(&compact) {
+        return Some(compact);
+    }
+    // Never abbreviate a source locator, record identifier or search term.
+    if context.remove("searchQuery").is_some() {
+        let compact = serde_json::to_string(context).ok()?;
+        if fits(&compact) {
+            return Some(compact);
+        }
+    }
+    if let Some(item) = context
+        .get_mut("examination")
+        .and_then(|v| v.as_object_mut())
+    {
+        item.remove("title");
+    }
+    let compact = serde_json::to_string(context).ok()?;
+    fits(&compact).then_some(compact)
 }
 
 fn bounded_note(mut note: DbNote) -> DbNote {
@@ -236,7 +294,9 @@ mod tests {
             created_at: "2026-02-16T10:00:00Z".to_string(),
             color: Some("#38bdf8".to_string()),
             notes: Some("n".repeat(MAX_WORKFLOW_BODY_CHARS + 32)),
-            context: Some("c".repeat(MAX_WORKFLOW_BODY_CHARS + 32)),
+            context: Some(serde_json::json!({
+                "entry": {"dataAddr": 2048, "metadata": "c".repeat(MAX_WORKFLOW_BODY_CHARS + 32)}
+            }).to_string()),
         };
 
         let bounded = bounded_bookmark(bookmark);
@@ -250,10 +310,58 @@ mod tests {
             bounded.notes.as_deref().unwrap().chars().count(),
             MAX_WORKFLOW_BODY_CHARS
         );
-        assert_eq!(
-            bounded.context.as_deref().unwrap().chars().count(),
-            MAX_WORKFLOW_BODY_CHARS
-        );
+        let context = bounded.context.unwrap();
+        assert!(context.chars().count() <= MAX_WORKFLOW_BODY_CHARS);
+        let json: serde_json::Value = serde_json::from_str(&context).unwrap();
+        assert_eq!(json["entry"]["dataAddr"], 2048);
+        assert_eq!(json["contextTruncated"], true);
+    }
+
+    #[test]
+    fn ordinary_bookmark_context_is_byte_identical() {
+        let raw = r#"{ "searchQuery": "résumé", "custom": [1, 2], "timeline": true }"#;
+        assert_eq!(bounded_bookmark_context(raw.into()).as_deref(), Some(raw));
+    }
+
+    #[test]
+    fn oversized_context_retains_record_and_source_for_reopening() {
+        let original = serde_json::json!({
+            "entry": {
+                "containerPath": "/case/image.ad1", "entryPath": "/nested/mail.ost",
+                "name": "mail.ost", "size": 16818176, "isDir": false,
+                "itemAddr": 1234, "dataAddr": 5678
+            },
+            "examination": {
+                "id": "mapi-00200604", "timestamp": "2015-03-23T18:44:31.719Z",
+                "title": "Réponse", "kind": "message", "description": "🌍".repeat(MAX_WORKFLOW_BODY_CHARS)
+            },
+            "timeline": true, "coverage": "mail", "searchQuery": "secured"
+        });
+        let raw = bounded_bookmark_context(original.to_string()).unwrap();
+        assert!(raw.chars().count() <= MAX_WORKFLOW_BODY_CHARS);
+        let saved: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for key in ["entry", "timeline", "coverage", "searchQuery"] {
+            assert_eq!(saved[key], original[key]);
+        }
+        for key in ["id", "timestamp", "kind", "title"] {
+            assert_eq!(saved["examination"][key], original["examination"][key]);
+        }
+        assert_eq!(bounded_bookmark_context(raw.clone()), Some(raw));
+    }
+
+    #[test]
+    fn oversized_search_terms_are_omitted_without_changing_locator() {
+        let raw = serde_json::json!({
+            "entry": {"entryPath": "Mail/Inbox"}, "examination": {"id": "mime-12", "title": "Reply"},
+            "searchQuery": "x".repeat(MAX_WORKFLOW_BODY_CHARS)
+        })
+        .to_string();
+        let result = bounded_bookmark_context(raw).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(value["examination"]["id"], "mime-12");
+        assert_eq!(value["examination"]["title"], "Reply");
+        assert!(value.get("searchQuery").is_none());
+        assert!(bounded_bookmark_context("bad".repeat(MAX_WORKFLOW_BODY_CHARS)).is_none());
     }
 
     #[test]

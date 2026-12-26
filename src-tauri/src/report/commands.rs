@@ -83,6 +83,21 @@ pub async fn generate_report(
     Ok(output_path)
 }
 
+/// Publish the wizard's portable JSON package without overwriting an existing file.
+#[tauri::command]
+pub fn write_report_package(output_path: String, content: String) -> Result<String, String> {
+    let package: serde_json::Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+    if !package.is_object() {
+        return Err("Expected a report object".into());
+    }
+    super::integrity::publish(std::path::Path::new(&output_path), |stage| {
+        std::fs::write(stage, content.as_bytes())?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(output_path)
+}
+
 /// Generate a report preview (HTML)
 #[tauri::command]
 pub async fn preview_report(
@@ -91,6 +106,7 @@ pub async fn preview_report(
 ) -> Result<String, String> {
     let generator = state.generator.lock();
 
+    super::integrity::validate(&report).map_err(|e| e.to_string())?;
     Ok(generator.render_preview_html(&report))
 }
 
@@ -375,34 +391,31 @@ pub fn extract_evidence_from_containers(
             _ => EvidenceType::Other,
         };
 
-        // Build hash records from stored and computed
-        let mut acquisition_hashes = Vec::new();
-
-        if let Some(ref hashes) = container.stored_hashes {
-            for h in hashes {
-                acquisition_hashes.push(HashRecord {
-                    item: container.filename.clone(),
-                    algorithm: parse_hash_algorithm(&h.algorithm),
-                    value: h.hash.clone(),
-                    computed_at: None,
-                    verified: h.verified,
-                    source_id: None,
-                    source_ref: None,
-                });
-            }
-        }
-
-        if let Some(ref h) = container.computed_hash {
-            acquisition_hashes.push(HashRecord {
+        // Import comparisons as recorded, without assigning the export time to the hash.
+        let convert = |h: &StoredHashInput| -> Result<HashRecord, String> {
+            Ok(HashRecord {
                 item: container.filename.clone(),
-                algorithm: parse_hash_algorithm(&h.algorithm),
+                algorithm: parse_hash_algorithm(&h.algorithm).map_err(|e| e.to_string())?,
                 value: h.hash.clone(),
-                computed_at: Some(chrono::Utc::now()),
+                computed_at: None,
                 verified: h.verified,
-                source_id: None,
-                source_ref: None,
-            });
-        }
+                source_id: Some(container.path.clone()),
+                source_ref: Some(
+                    serde_json::json!({"container_path":container.path,"evidence_number":container.evidence_number}),
+                ),
+            })
+        };
+        let acquisition_hashes = container
+            .stored_hashes
+            .iter()
+            .flatten()
+            .map(convert)
+            .collect::<Result<Vec<_>, _>>()?;
+        let verification_hashes = container
+            .computed_hash
+            .iter()
+            .map(convert)
+            .collect::<Result<Vec<_>, _>>()?;
 
         // Build image info
         let image_info = Some(ImageInfo {
@@ -411,7 +424,7 @@ pub fn extract_evidence_from_containers(
             total_size: container.total_size.unwrap_or(container.size),
             segments: None,
             compression: None,
-            acquisition_tool: Some("FFX - Forensic File Xplorer".to_string()),
+            acquisition_tool: None,
             acquisition_date: container.acquiry_date.as_ref().and_then(|d| {
                 chrono::DateTime::parse_from_rfc3339(d)
                     .ok()
@@ -435,10 +448,11 @@ pub fn extract_evidence_from_containers(
                 .or(Some(container.size))
                 .map(format_size_compact),
             condition: None,
+            acquisition_date: container.acquiry_date.clone(),
             received_date: None,
             submitted_by: None,
             acquisition_hashes,
-            verification_hashes: Vec::new(),
+            verification_hashes,
             image_info,
             notes: container.notes.clone(),
             acquisition_method: None,
@@ -460,7 +474,12 @@ pub fn extract_report_evidence_from_project_db(
 }
 
 fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectDbReportEvidence> {
-    let files = db.get_evidence_files_limited(Some(MAX_REPORT_DB_DETAIL_ROWS))?;
+    let files = db.get_evidence_files_limited(Some(MAX_REPORT_DB_DETAIL_ROWS + 1))?;
+    if files.len() > MAX_REPORT_DB_DETAIL_ROWS as usize {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Too many evidence items for a complete report".into(),
+        ));
+    }
     let mut evidence_items = Vec::with_capacity(files.len());
     let mut hash_records = Vec::new();
     let artifacts = db.list_artifacts(Some(MAX_REPORT_DB_DETAIL_ROWS))?;
@@ -499,7 +518,7 @@ fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectD
         .summarize_hashes_by_algorithm()?
         .iter()
         .map(report_hash_algorithm_summary_from_project_db)
-        .collect();
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let verification_result_summaries = db
         .summarize_verifications_by_result()?
         .iter()
@@ -522,26 +541,22 @@ fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectD
         .collect();
 
     let verification_results = db.latest_verification_results()?;
-    for (index, file) in files.iter().enumerate() {
+    for file in &files {
         let hashes = db.get_hashes_for_file(&file.id)?;
         let file_artifacts = db.list_artifacts_for_evidence(&file.id)?;
-
-        evidence_items.push(evidence_item_from_project_db(
-            index,
+        let item = evidence_item_from_project_db(
             file,
             &hashes,
             file_artifacts.len(),
-        ));
-
-        hash_records.extend(hashes.iter().map(|hash| {
-            let mut record = hash_record_from_project_db(&file.filename, hash);
-            record.verified = match verification_results.get(&hash.id).map(String::as_str) {
-                Some("match") => Some(true),
-                Some("mismatch") => Some(false),
-                _ => None,
-            };
-            record
-        }));
+            &verification_results,
+        )?;
+        hash_records.extend(
+            item.acquisition_hashes
+                .iter()
+                .chain(&item.verification_hashes)
+                .cloned(),
+        );
+        evidence_items.push(item);
     }
 
     Ok(ProjectDbReportEvidence {
@@ -741,17 +756,32 @@ fn bounded_json_value(value: serde_json::Value, depth: usize) -> serde_json::Val
 }
 
 fn evidence_item_from_project_db(
-    index: usize,
     file: &DbEvidenceFile,
     hashes: &[DbProjectHash],
     artifact_count: usize,
-) -> EvidenceItem {
-    let total_size = u64::try_from(file.total_size).unwrap_or(0);
+    results: &std::collections::HashMap<String, String>,
+) -> rusqlite::Result<EvidenceItem> {
+    let total_size = u64::try_from(file.total_size)
+        .map_err(|_| rusqlite::Error::InvalidParameterName("Negative evidence size".into()))?;
     let capacity = format_signed_byte_count(file.total_size, "evidence total size");
-    let acquisition_hashes = hashes
-        .iter()
-        .map(|hash| hash_record_from_project_db(&file.filename, hash))
-        .collect();
+    let mut acquisition_hashes = Vec::new();
+    let mut verification_hashes = Vec::new();
+    for hash in hashes {
+        let mut record = hash_record_from_project_db(&file.filename, hash)?;
+        record.verified = match results.get(&hash.id).map(String::as_str) {
+            Some("match") => Some(true),
+            Some("mismatch") => Some(false),
+            _ => None,
+        };
+        if matches!(
+            hash.source.to_ascii_lowercase().as_str(),
+            "stored" | "acquisition"
+        ) {
+            acquisition_hashes.push(record);
+        } else {
+            verification_hashes.push(record);
+        }
+    }
 
     let notes = if artifact_count > 0 {
         Some(format!("{artifact_count} normalized artifact(s) extracted"))
@@ -759,8 +789,8 @@ fn evidence_item_from_project_db(
         None
     };
 
-    EvidenceItem {
-        evidence_id: format!("E{:03}", index + 1),
+    Ok(EvidenceItem {
+        evidence_id: file.id.clone(),
         description: file.filename.clone(),
         evidence_type: evidence_type_from_container(&file.container_type),
         make: None,
@@ -768,53 +798,71 @@ fn evidence_item_from_project_db(
         serial_number: None,
         capacity: Some(capacity),
         condition: None,
-        received_date: parse_project_datetime(file.created.as_deref()),
+        acquisition_date: None,
+        received_date: None,
         submitted_by: None,
         acquisition_hashes,
-        verification_hashes: Vec::new(),
+        verification_hashes,
         image_info: Some(ImageInfo {
             format: file.container_type.clone(),
             file_names: vec![file.filename.clone()],
             total_size,
             segments: u32::try_from(file.segment_count).ok(),
             compression: None,
-            acquisition_tool: Some("FFX - Forensic File Xplorer".to_string()),
-            acquisition_date: parse_project_datetime(file.created.as_deref()),
+            acquisition_tool: None,
+            acquisition_date: None,
         }),
         notes,
         acquisition_method: None,
-        acquisition_tool: Some("FFX - Forensic File Xplorer".to_string()),
-    }
+        acquisition_tool: None,
+    })
 }
 
-fn hash_record_from_project_db(item: &str, hash: &DbProjectHash) -> HashRecord {
-    HashRecord {
-        item: item.to_string(),
-        algorithm: parse_hash_algorithm(&hash.algorithm),
+fn hash_record_from_project_db(item: &str, hash: &DbProjectHash) -> rusqlite::Result<HashRecord> {
+    let source_ref = hash
+        .source_ref_json
+        .as_deref()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .transpose()
+        .map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?;
+    let computed_at = parse_project_datetime(Some(&hash.computed_at)).ok_or_else(|| {
+        rusqlite::Error::InvalidParameterName(
+            "Hash timestamp requires an explicit UTC offset".into(),
+        )
+    })?;
+    Ok(HashRecord {
+        item: hash
+            .segment_name
+            .clone()
+            .unwrap_or_else(|| item.to_string()),
+        algorithm: parse_hash_algorithm(&hash.algorithm)?,
         value: hash.hash_value.clone(),
-        computed_at: parse_project_datetime(Some(&hash.computed_at)),
+        computed_at: Some(computed_at),
         verified: None,
-        source_id: hash.source_id.clone(),
-        source_ref: hash
-            .source_ref_json
-            .as_deref()
-            .and_then(parse_artifact_source_ref),
-    }
+        source_id: Some(
+            hash.source_id
+                .clone()
+                .unwrap_or_else(|| hash.file_id.clone()),
+        ),
+        source_ref,
+    })
 }
 
 fn report_hash_algorithm_summary_from_project_db(
     summary: &DbHashAlgorithmSummary,
-) -> ReportHashAlgorithmSummary {
-    let algorithm = parse_hash_algorithm(&summary.algorithm);
+) -> rusqlite::Result<ReportHashAlgorithmSummary> {
+    let algorithm = parse_hash_algorithm(&summary.algorithm)?;
     let algorithm_label = algorithm.as_str().to_string();
-    ReportHashAlgorithmSummary {
+    Ok(ReportHashAlgorithmSummary {
         algorithm,
         algorithm_label,
         count: summary.count,
         evidence_file_count: summary.evidence_file_count,
         source_count: summary.source_count,
         latest_computed_at: summary.latest_computed_at.clone(),
-    }
+    })
 }
 
 fn report_verification_result_summary_from_project_db(
@@ -1090,16 +1138,8 @@ fn parse_project_datetime(value: Option<&str>) -> Option<chrono::DateTime<chrono
 }
 
 /// Parse hash algorithm string to enum
-fn parse_hash_algorithm(s: &str) -> HashAlgorithm {
-    match s.to_lowercase().as_str() {
-        "md5" => HashAlgorithm::MD5,
-        "sha1" | "sha-1" => HashAlgorithm::SHA1,
-        "sha256" | "sha-256" => HashAlgorithm::SHA256,
-        "sha512" | "sha-512" => HashAlgorithm::SHA512,
-        "blake2" | "blake2b" => HashAlgorithm::Blake2b,
-        "blake3" => HashAlgorithm::Blake3,
-        _ => HashAlgorithm::SHA256, // Default to SHA256
-    }
+fn parse_hash_algorithm(s: &str) -> rusqlite::Result<HashAlgorithm> {
+    super::integrity::algorithm(s).map_err(rusqlite::Error::InvalidParameterName)
 }
 
 /// Create evidence item from a single container
@@ -1124,48 +1164,10 @@ pub fn get_report_template(investigation_type: String) -> ForensicReport {
 
     // Add type-specific methodology
     let methodology = match investigation_type.as_str() {
-        "computer" => {
-            r#"The examination was conducted using forensically sound practices and industry-standard tools. The evidence was acquired using write-blocking hardware to prevent any modification to the original media. A forensic image was created and verified using cryptographic hash values.
-
-The examination process included:
-1. Physical inspection of evidence items
-2. Forensic imaging with hash verification
-3. File system analysis
-4. Artifact extraction and analysis
-5. Timeline analysis
-6. Documentation of findings"#
-        }
-        "mobile" => {
-            r#"The mobile device examination was conducted using forensically sound practices. The device was placed in airplane mode or a faraday bag to prevent remote modification. Data was extracted using industry-standard mobile forensic tools.
-
-The examination process included:
-1. Device identification and photography
-2. Logical and/or physical extraction
-3. Application data analysis
-4. Communication analysis (calls, messages)
-5. Location data analysis
-6. Media file examination
-7. Documentation of findings"#
-        }
-        "network" => {
-            r#"The network forensic examination was conducted using industry-standard analysis tools. Network captures were analyzed for relevant traffic patterns and communications.
-
-The examination process included:
-1. Packet capture analysis
-2. Protocol analysis
-3. Traffic pattern identification
-4. Communication reconstruction
-5. Malware traffic analysis
-6. Documentation of findings"#
-        }
-        _ => {
-            r#"The examination was conducted using forensically sound practices and industry-standard tools. Evidence integrity was maintained throughout the process using cryptographic hash verification.
-
-The examination process included:
-1. Evidence acquisition with verification
-2. Data analysis using appropriate tools
-3. Documentation of findings"#
-        }
+        "computer" => "Describe the computer examination. Record the write-blocking method, imaging tools, hash comparisons, failures and any limits on the analysis.",
+        "mobile" => "Describe the mobile device examination. Record whether airplane mode or another isolation method was used, the extraction type and any gaps.",
+        "network" => "Describe the network forensic examination. Packet capture details should include sources, time bases, coverage gaps and the analysis performed.",
+        _ => "Describe the evidence received, methods used, integrity checks performed, results and limitations.",
     };
 
     builder = builder.methodology(methodology);
@@ -1351,21 +1353,27 @@ pub async fn export_evidence_collection(
 ) -> Result<String, String> {
     match format.to_lowercase().as_str() {
         "csv" => {
-            super::evidence_collection_export::export_csv(&data, &output_path)
-                .map_err(|e| e.to_string())?;
+            super::integrity::publish(std::path::Path::new(&output_path), |stage| {
+                super::evidence_collection_export::export_csv(&data, stage)
+            })
+            .map_err(|e| e.to_string())?;
         }
         "xlsx" => {
-            super::evidence_collection_export::export_xlsx(&data, &case_number, &output_path)
-                .map_err(|e| e.to_string())?;
+            super::integrity::publish(std::path::Path::new(&output_path), |stage| {
+                super::evidence_collection_export::export_xlsx(&data, &case_number, stage)
+            })
+            .map_err(|e| e.to_string())?;
         }
         "html" => {
-            super::evidence_collection_export::export_html(&data, &case_number, &output_path)
-                .map_err(|e| e.to_string())?;
+            super::integrity::publish(std::path::Path::new(&output_path), |stage| {
+                super::evidence_collection_export::export_html(&data, &case_number, stage)
+            })
+            .map_err(|e| e.to_string())?;
         }
         "json" => {
             let package = build_evidence_collection_package(&data, &case_number, "CORE-FFX")?;
             let json = serde_json::to_string_pretty(&package).map_err(|e| e.to_string())?;
-            std::fs::write(&output_path, json).map_err(|e| format!("Failed to write file: {e}"))?;
+            write_report_package(output_path.clone(), json)?;
         }
         "pdf" => {
             // Build a minimal ForensicReport to feed the PDF renderer
@@ -1629,29 +1637,44 @@ mod tests {
 
     #[test]
     fn test_parse_hash_algorithm_md5() {
-        assert!(matches!(parse_hash_algorithm("md5"), HashAlgorithm::MD5));
-        assert!(matches!(parse_hash_algorithm("MD5"), HashAlgorithm::MD5));
+        assert!(matches!(
+            parse_hash_algorithm("md5").unwrap(),
+            HashAlgorithm::MD5
+        ));
+        assert!(matches!(
+            parse_hash_algorithm("MD5").unwrap(),
+            HashAlgorithm::MD5
+        ));
     }
 
     #[test]
     fn test_parse_hash_algorithm_sha1() {
-        assert!(matches!(parse_hash_algorithm("sha1"), HashAlgorithm::SHA1));
-        assert!(matches!(parse_hash_algorithm("SHA-1"), HashAlgorithm::SHA1));
-        assert!(matches!(parse_hash_algorithm("sha-1"), HashAlgorithm::SHA1));
+        assert!(matches!(
+            parse_hash_algorithm("sha1").unwrap(),
+            HashAlgorithm::SHA1
+        ));
+        assert!(matches!(
+            parse_hash_algorithm("SHA-1").unwrap(),
+            HashAlgorithm::SHA1
+        ));
+        assert!(matches!(
+            parse_hash_algorithm("sha-1").unwrap(),
+            HashAlgorithm::SHA1
+        ));
     }
 
     #[test]
     fn test_parse_hash_algorithm_sha256() {
         assert!(matches!(
-            parse_hash_algorithm("sha256"),
+            parse_hash_algorithm("sha256").unwrap(),
             HashAlgorithm::SHA256
         ));
         assert!(matches!(
-            parse_hash_algorithm("SHA-256"),
+            parse_hash_algorithm("SHA-256").unwrap(),
             HashAlgorithm::SHA256
         ));
         assert!(matches!(
-            parse_hash_algorithm("sha-256"),
+            parse_hash_algorithm("sha-256").unwrap(),
             HashAlgorithm::SHA256
         ));
     }
@@ -1659,11 +1682,11 @@ mod tests {
     #[test]
     fn test_parse_hash_algorithm_sha512() {
         assert!(matches!(
-            parse_hash_algorithm("sha512"),
+            parse_hash_algorithm("sha512").unwrap(),
             HashAlgorithm::SHA512
         ));
         assert!(matches!(
-            parse_hash_algorithm("SHA-512"),
+            parse_hash_algorithm("SHA-512").unwrap(),
             HashAlgorithm::SHA512
         ));
     }
@@ -1671,29 +1694,25 @@ mod tests {
     #[test]
     fn test_parse_hash_algorithm_blake() {
         assert!(matches!(
-            parse_hash_algorithm("blake2"),
+            parse_hash_algorithm("blake2").unwrap(),
             HashAlgorithm::Blake2b
         ));
         assert!(matches!(
-            parse_hash_algorithm("blake2b"),
+            parse_hash_algorithm("blake2b").unwrap(),
             HashAlgorithm::Blake2b
         ));
         assert!(matches!(
-            parse_hash_algorithm("blake3"),
+            parse_hash_algorithm("blake3").unwrap(),
             HashAlgorithm::Blake3
         ));
     }
 
     #[test]
-    fn test_parse_hash_algorithm_unknown_defaults_to_sha256() {
-        assert!(matches!(
-            parse_hash_algorithm("unknown"),
-            HashAlgorithm::SHA256
-        ));
-        assert!(matches!(
-            parse_hash_algorithm("crc32"),
-            HashAlgorithm::SHA256
-        ));
+    fn test_parse_hash_algorithm_unknown_is_rejected() {
+        assert!(parse_hash_algorithm("unknown").is_err());
+        assert!(parse_hash_algorithm("crc32").is_err());
+        assert_eq!(parse_hash_algorithm("XXH3").unwrap(), HashAlgorithm::XXH3);
+        assert_eq!(parse_hash_algorithm("XXH64").unwrap(), HashAlgorithm::XXH64);
     }
 
     // =========================================================================
@@ -1801,9 +1820,10 @@ mod tests {
         });
 
         let items = extract_evidence_from_containers(vec![container]).unwrap();
-        assert_eq!(items[0].acquisition_hashes.len(), 1);
-        assert_eq!(items[0].acquisition_hashes[0].value, "abcdef1234567890");
-        assert!(items[0].acquisition_hashes[0].computed_at.is_some());
+        assert!(items[0].acquisition_hashes.is_empty());
+        assert_eq!(items[0].verification_hashes.len(), 1);
+        assert_eq!(items[0].verification_hashes[0].value, "abcdef1234567890");
+        assert!(items[0].verification_hashes[0].computed_at.is_none());
     }
 
     #[test]
@@ -1832,12 +1852,12 @@ mod tests {
             source: "computed".to_string(),
         }];
 
-        let item = evidence_item_from_project_db(0, &file, &hashes, 3);
+        let item = evidence_item_from_project_db(&file, &hashes, 3, &Default::default()).unwrap();
 
-        assert_eq!(item.evidence_id, "E001");
+        assert_eq!(item.evidence_id, file.id);
         assert!(matches!(item.evidence_type, EvidenceType::ForensicImage));
-        assert_eq!(item.acquisition_hashes.len(), 1);
-        assert_eq!(item.acquisition_hashes[0].value, "abcdef123456");
+        assert_eq!(item.verification_hashes.len(), 1);
+        assert_eq!(item.verification_hashes[0].value, "abcdef123456");
         assert_eq!(
             item.notes.as_deref(),
             Some("3 normalized artifact(s) extracted")
@@ -1846,7 +1866,7 @@ mod tests {
     }
 
     #[test]
-    fn test_project_db_evidence_item_marks_negative_size_capacity_invalid() {
+    fn test_project_db_evidence_item_rejects_negative_size() {
         let file = DbEvidenceFile {
             id: "ev_1".to_string(),
             path: "/case/evidence/disk.E01".to_string(),
@@ -1859,13 +1879,7 @@ mod tests {
             modified: None,
         };
 
-        let item = evidence_item_from_project_db(0, &file, &[], 0);
-
-        assert_eq!(
-            item.capacity.as_deref(),
-            Some("invalid evidence total size: -1 bytes")
-        );
-        assert_eq!(item.image_info.as_ref().unwrap().total_size, 0);
+        assert!(evidence_item_from_project_db(&file, &[], 0, &Default::default()).is_err());
     }
 
     #[test]
@@ -1886,7 +1900,7 @@ mod tests {
             source: "computed".to_string(),
         };
 
-        let record = hash_record_from_project_db("disk.E01", &hash);
+        let record = hash_record_from_project_db("disk.E01", &hash).unwrap();
 
         assert_eq!(record.item, "disk.E01");
         assert!(matches!(record.algorithm, HashAlgorithm::Blake3));
@@ -1915,7 +1929,7 @@ mod tests {
             latest_computed_at: Some("2026-02-16T10:04:00Z".to_string()),
         };
 
-        let summary = report_hash_algorithm_summary_from_project_db(&db_summary);
+        let summary = report_hash_algorithm_summary_from_project_db(&db_summary).unwrap();
 
         assert!(matches!(summary.algorithm, HashAlgorithm::SHA256));
         assert_eq!(summary.algorithm_label, "SHA-256");
@@ -2621,10 +2635,7 @@ mod tests {
         assert_eq!(info.format, "e01");
         assert_eq!(info.file_names, vec!["disk.E01"]);
         assert_eq!(info.total_size, 500_000_000_000);
-        assert_eq!(
-            info.acquisition_tool.as_deref(),
-            Some("FFX - Forensic File Xplorer")
-        );
+        assert_eq!(info.acquisition_tool.as_deref(), None);
     }
 
     // =========================================================================
@@ -2649,7 +2660,8 @@ mod tests {
     fn test_get_report_template_computer() {
         let report = get_report_template("computer".to_string());
         let methodology = report.methodology.unwrap();
-        assert!(methodology.contains("forensically sound"));
+        assert!(!methodology.contains("was conducted"));
+        assert!(methodology.starts_with("Describe"));
         assert!(methodology.contains("write-blocking"));
     }
 
@@ -2673,7 +2685,8 @@ mod tests {
     fn test_get_report_template_unknown_type_uses_generic() {
         let report = get_report_template("other".to_string());
         let methodology = report.methodology.unwrap();
-        assert!(methodology.contains("forensically sound"));
+        assert!(!methodology.contains("was conducted"));
+        assert!(methodology.starts_with("Describe"));
         assert!(!methodology.contains("write-blocking"));
         assert!(!methodology.contains("mobile device"));
     }

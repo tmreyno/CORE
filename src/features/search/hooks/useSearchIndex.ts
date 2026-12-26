@@ -76,7 +76,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   let wantsContent = false;
   const unreadable = () => stats()?.coverage?.counts?.unreadable ?? 0;
   const shouldIndexContent = () =>
-    wantsContent || (stats()?.contentRequested ?? (!!stats()?.contentIndexedDocs || unreadable() > 0));
+    wantsContent || !!stats()?.checkpointFiles || (stats()?.contentRequested ?? (!!stats()?.contentIndexedDocs || unreadable() > 0));
   const restoreReadWarning = () => {
     const count = unreadable();
     if (count && !indexError()) {
@@ -211,6 +211,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       const message = String(err);
       if (current === binding) {
         setIndexError(message.startsWith("Partial index.") || message.startsWith("Evidence changed during indexing.")
+          || message.startsWith("Inconsistent search records.")
           ? message : "Indexing failed. Check evidence access and retry.");
       }
     } finally {
@@ -220,6 +221,9 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
           setIndexError(stats()?.coverage?.inventoryRecorded
             ? "Indexing stopped. The previous search index is still available. Retry to finish indexing."
             : "Indexing stopped. Results may be incomplete. Retry to rebuild coverage.");
+        }
+        if (stopped && stats()?.checkpointFiles) {
+          setIndexError(`Indexing stopped. Saved extraction work for ${stats()!.checkpointFiles!.toLocaleString()} files. Retry or reopen to resume after checking the evidence.`);
         }
         restoreReadWarning();
         resetControls();
@@ -265,11 +269,9 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     const paths = deps.discoveredFilePaths();
     if (!paths.length && deps.scanSucceeded?.() === false) return;
     const content = shouldIndexContent();
-    // Retry must reread evidence after read failures or cancellation even
-    // when the previous completed index still matches the image inventory.
-    if (paths.length && (unreadable() || stats()?.coverage?.inventoryRecorded)) {
-      return rebuildIndex(content);
-    }
+    // An explicit retry must bypass both inventory reuse and a failed
+    // selective upgrade, even when the old inventory is unconfirmed.
+    if (paths.length) return rebuildIndex(content);
     return runIndex(() => indexAllContainers(paths, content), content, true);
   };
 

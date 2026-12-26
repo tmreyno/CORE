@@ -4,6 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
+import { CoverageDashboard } from "@/features/projects/components/project-dashboard/CoverageDashboard";
 import { useKeyboardHandler, createCommandPaletteActions } from "@/hooks";
 import { isAcquireEdition, isFullEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
@@ -25,13 +26,13 @@ export function useShortcuts({ services, workspace, acquisition, tabs, sources, 
   sources: ExportNavigation;
   tabs: ReviewTabs;
 }) {
-  const { actions, entryNav, handleHashActive, activeHashEntry } = navigation;
+  const { actions, entryNav, handleHashActive, activeHashEntry, reviewList } = navigation;
   const {
     setShowCommandPalette, setShowSettingsPanel, setShowSearchPanel, setShowPerformancePanel,
     setShowShortcutsModal, setShowProjectWizard, setShowReportWizard, showCommandPalette,
     showShortcutsModal, setShowMergeWizard, setShowImportWizard,
   } = workspace.modals;
-  const { showPanel, setBookmarkNotesTab } = workspace;
+  const { showPanel, setBookmarkNotesTab, setSearchInitialSource, setSearchInitialQuery, availability } = workspace;
   const { setCurrentViewMode } = workspace.views;
   const { setCollapsed: setLeftCollapsed } = workspace.panels.left;
   const { setCollapsed: setRightCollapsed } = workspace.panels.right;
@@ -39,7 +40,7 @@ export function useShortcuts({ services, workspace, acquisition, tabs, sources, 
     handleLoadProject, handleNewProject, handleOpenDirectory, getSaveOptions, handleSaveProject,
     handleSaveProjectAs, handleScanEvidence, handleCloseProject,
   } = projects;
-  const { history, toast, projectManager, fileManager, hashManager, themeActions } = services;
+  const { history, toast, projectManager, fileManager, hashManager, themeActions, searchIndex } = services;
   const { acquireView, setAcquireView, isAcquireBrowse } = acquisition;
   const { openGuide } = sources;
   const { setShowQuickActions, centerPaneTabs, closeInvestigationTab } = tabs;
@@ -77,6 +78,17 @@ export function useShortcuts({ services, workspace, acquisition, tabs, sources, 
 
   // Command palette actions - uses extracted factory
   const projectActionsForHome: import("@/features/workspace/components/layout/center-pane/types").ProjectActions = {
+              coverage: isFullEdition() && isTauri ? () => (
+                <CoverageDashboard files={fileManager.discoveredFiles()} index={searchIndex}
+                  reviews={reviewList()} hashes={hashManager.fileHashMap()} errors={hashManager.verificationErrors()}
+                  offline={availability.offline()}
+                  open={file => { showPanel("evidence"); void entryNav.handleSelectEvidenceFile(file); }}
+                  inspect={(path, key) => {
+                    setSearchInitialSource(path);
+                    setSearchInitialQuery("coverage:" + key);
+                    setShowSearchPanel(true);
+                  }}/>
+              ) : undefined,
               files: fileManager.discoveredFiles,
               busy: fileManager.busy,
               scanDir: fileManager.scanDir,

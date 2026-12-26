@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree/types";
 import type { DiscoveredFile } from "@/types";
 import type {
@@ -9,6 +9,7 @@ import type {
 import { entryTarget, resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
 import { sourceKey } from "@/features/projects/state/reviewWorkspace";
 import { getSourceKey } from "@/features/evidence/hooks/useEntrySource";
+import { orderTimeline, timelineInstant } from "@/features/timeline/timelineOrder";
 import { getBasename } from "@/utils/pathUtils";
 
 export const verdicts = [
@@ -286,6 +287,7 @@ export function timelineEntry(
 }
 
 export function eventGroup(event: ActivityLogEntry) {
+  if (event.action === "evidence_event") return "Evidence events";
   if (event.category === "hash") return "Verification";
   if (event.category === "bookmark" || event.category === "note")
     return "Findings";
@@ -296,6 +298,8 @@ export function eventGroup(event: ActivityLogEntry) {
   return "Project";
 }
 export function Timeline(props: {
+  evidenceRequest?: number;
+  onRequestHandled?: () => void;
   events: ActivityLogEntry[];
   open: (event: ActivityLogEntry) => void;
   canOpen: (event: ActivityLogEntry) => boolean;
@@ -304,25 +308,31 @@ export function Timeline(props: {
   const [query, setQuery] = createSignal("");
   const [limit, setLimit] = createSignal(60);
   const [ascending, setAscending] = createSignal(false);
-  const filtered = createMemo(() =>
-    props.events
-      .filter(
-        (e) =>
-          (kind() === "All" || kind() === eventGroup(e)) &&
-          [e.description, e.file_path, e.action, e.user].some((x) =>
-            x?.toLowerCase().includes(query().trim().toLowerCase()),
-          ),
-      )
-      .sort(
-        (a, b) =>
-          (Date.parse(a.timestamp) - Date.parse(b.timestamp)) *
-          (ascending() ? 1 : -1),
-      ),
-  );
+  createEffect(() => {
+    if (!props.evidenceRequest) return;
+    setKind("Evidence events");
+    setQuery("");
+    setLimit(60);
+    props.onRequestHandled?.();
+  });
+  const filtered = createMemo(() => {
+    const matches = props.events.filter(
+      (e) =>
+        (kind() === "All" || kind() === eventGroup(e)) &&
+        [e.description, e.file_path, e.action, e.user].some((x) =>
+          x?.toLowerCase().includes(query().trim().toLowerCase()),
+        ),
+    );
+    return orderTimeline(matches, { newestFirst: !ascending() }).events;
+  });
+  const localTime = (e: ActivityLogEntry) => {
+    const instant = timelineInstant(e.timestamp);
+    return instant ? new Date(instant.second * 1000) : undefined;
+  };
   const day = (e: ActivityLogEntry) =>
-    new Date(e.timestamp).toLocaleDateString(undefined, {
+    localTime(e)?.toLocaleDateString(undefined, {
       dateStyle: "medium",
-    });
+    }) ?? "Unresolved time";
   return (
     <section
       class="flex flex-col min-h-0 text-xs p-3 gap-2"
@@ -334,6 +344,7 @@ export function Timeline(props: {
         type="search"
         aria-label="Filter timeline"
         placeholder="Search events, people or paths"
+        value={query()}
         onInput={(e) => setQuery(e.currentTarget.value)}
       />
       <div class="flex gap-2 items-center">
@@ -345,6 +356,7 @@ export function Timeline(props: {
           <For
             each={[
               "All",
+              "Evidence events",
               "Examination",
               "Verification",
               "Findings",
@@ -352,7 +364,7 @@ export function Timeline(props: {
               "Project",
             ]}
           >
-            {(k) => <option>{k}</option>}
+            {(k) => <option selected={kind() === k}>{k}</option>}
           </For>
         </select>
         <button class="text-accent" onClick={() => setAscending((a) => !a)}>
@@ -360,7 +372,7 @@ export function Timeline(props: {
         </button>
       </div>
       <p class="text-txt-muted">
-        {filtered().length} recorded events · local time
+        {filtered().length} recorded {filtered().length === 1 ? "event" : "events"} · local time
       </p>
       <div class="overflow-auto min-h-0 pr-1">
         <For
@@ -379,7 +391,7 @@ export function Timeline(props: {
               </Show>
               <article class="border-l-2 border-accent/50 pl-2 py-2 space-y-1">
                 <p class="text-txt-muted">
-                  {new Date(e.timestamp).toLocaleTimeString()} · {eventGroup(e)}{" "}
+                  <span title={e.timestamp}>{localTime(e)?.toLocaleTimeString() ?? e.timestamp}</span> · {eventGroup(e)}{" "}
                   · {e.user}
                 </p>
                 <p class="break-words">{e.description}</p>

@@ -24,7 +24,7 @@ pub fn project_db_insert_activity(
     window: tauri::Window,
     entry: DbActivityEntry,
 ) -> Result<(), String> {
-    let entry = bounded_activity_entry(entry);
+    validate_activity(&entry)?;
     with_project_db(window.label(), |db| db.insert_activity(&entry))
 }
 
@@ -34,16 +34,10 @@ pub fn project_db_query_activities(
     window: tauri::Window,
     query: ActivityQuery,
 ) -> Result<Vec<DbActivityEntry>, String> {
-    let query = bounded_activity_query(query);
-    with_project_db(window.label(), |db| {
-        db.query_activities(&query).map(|entries| {
-            entries
-                .into_iter()
-                .take(MAX_ACTIVITY_RESPONSE_ROWS as usize)
-                .map(bounded_activity_entry)
-                .collect()
-        })
-    })
+    let query = checked_query(query)?;
+    let entries = with_project_db(window.label(), |db| db.query_activities(&query))?;
+    entries.iter().try_for_each(validate_activity)?;
+    Ok(entries)
 }
 
 /// Get total activity count, optionally filtered by category.
@@ -52,7 +46,10 @@ pub fn project_db_count_activities(
     window: tauri::Window,
     category: Option<String>,
 ) -> Result<i64, String> {
-    let category = category.map(|value| truncate_activity_text(&value, MAX_ACTIVITY_FIELD_CHARS));
+    check_activity_text(
+        category.as_deref().unwrap_or_default(),
+        MAX_ACTIVITY_FIELD_CHARS,
+    )?;
     with_project_db(window.label(), |db| {
         db.count_activities(category.as_deref())
     })
@@ -125,49 +122,61 @@ pub fn project_db_get_users(window: tauri::Window) -> Result<Vec<DbProjectUser>,
     })
 }
 
-fn bounded_activity_query(mut query: ActivityQuery) -> ActivityQuery {
-    query.category = query
-        .category
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_FIELD_CHARS));
-    query.user = query
-        .user
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_FIELD_CHARS));
-    query.since = query
-        .since
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_FIELD_CHARS));
-    query.until = query
-        .until
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_FIELD_CHARS));
-    query.file_path = query
-        .file_path
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_DETAILS_CHARS));
-    query.search = query
-        .search
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_FIELD_CHARS));
+fn check_activity_text(value: &str, limit: usize) -> Result<(), String> {
+    if value.chars().nth(limit).is_some() {
+        return Err(format!("Activity field exceeds {limit} characters"));
+    }
+    Ok(())
+}
+
+fn checked_query(mut query: ActivityQuery) -> Result<ActivityQuery, String> {
+    for value in [
+        &query.category,
+        &query.user,
+        &query.since,
+        &query.until,
+        &query.search,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        check_activity_text(value, MAX_ACTIVITY_FIELD_CHARS)?;
+    }
+    check_activity_text(
+        query.file_path.as_deref().unwrap_or_default(),
+        MAX_ACTIVITY_DETAILS_CHARS,
+    )?;
     query.limit = Some(
         query
             .limit
             .unwrap_or(MAX_ACTIVITY_RESPONSE_ROWS)
             .clamp(0, MAX_ACTIVITY_RESPONSE_ROWS),
     );
-    query.offset = query.offset.map(|offset| offset.max(0));
-    query
+    query.offset = query.offset.map(|value| value.max(0));
+    Ok(query)
 }
 
-fn bounded_activity_entry(mut entry: DbActivityEntry) -> DbActivityEntry {
-    entry.id = truncate_activity_text(&entry.id, MAX_ACTIVITY_FIELD_CHARS);
-    entry.timestamp = truncate_activity_text(&entry.timestamp, MAX_ACTIVITY_FIELD_CHARS);
-    entry.user = truncate_activity_text(&entry.user, MAX_ACTIVITY_FIELD_CHARS);
-    entry.category = truncate_activity_text(&entry.category, MAX_ACTIVITY_FIELD_CHARS);
-    entry.action = truncate_activity_text(&entry.action, MAX_ACTIVITY_FIELD_CHARS);
-    entry.description = truncate_activity_text(&entry.description, MAX_ACTIVITY_DETAILS_CHARS);
-    entry.file_path = entry
-        .file_path
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_DETAILS_CHARS));
-    entry.details = entry
-        .details
-        .map(|value| truncate_activity_text(&value, MAX_ACTIVITY_DETAILS_CHARS));
-    entry
+fn validate_activity(entry: &DbActivityEntry) -> Result<(), String> {
+    for value in [
+        &entry.id,
+        &entry.timestamp,
+        &entry.user,
+        &entry.category,
+        &entry.action,
+    ] {
+        check_activity_text(value, MAX_ACTIVITY_FIELD_CHARS)?;
+    }
+    for value in [
+        Some(&entry.description),
+        entry.file_path.as_ref(),
+        entry.details.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        check_activity_text(value, MAX_ACTIVITY_DETAILS_CHARS)?;
+    }
+    Ok(())
 }
 
 fn bounded_project_session(mut session: DbProjectSession) -> DbProjectSession {
@@ -220,63 +229,40 @@ mod tests {
     }
 
     #[test]
-    fn bounded_activity_query_caps_limit_offset_and_filter_text() {
-        let query = bounded_activity_query(ActivityQuery {
-            category: Some(repeated(MAX_ACTIVITY_FIELD_CHARS + 8)),
-            user: Some(repeated(MAX_ACTIVITY_FIELD_CHARS + 8)),
-            since: None,
-            until: None,
-            file_path: Some(repeated(MAX_ACTIVITY_DETAILS_CHARS + 8)),
-            search: Some(repeated(MAX_ACTIVITY_FIELD_CHARS + 8)),
+    fn activity_query_caps_paging_but_rejects_overlong_filters() {
+        let mut query = checked_query(ActivityQuery {
             limit: Some(MAX_ACTIVITY_RESPONSE_ROWS + 1),
             offset: Some(-20),
-        });
-
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(query.limit, Some(MAX_ACTIVITY_RESPONSE_ROWS));
         assert_eq!(query.offset, Some(0));
-        assert_eq!(
-            query.category.unwrap().chars().count(),
-            MAX_ACTIVITY_FIELD_CHARS
-        );
-        assert_eq!(
-            query.file_path.unwrap().chars().count(),
-            MAX_ACTIVITY_DETAILS_CHARS
-        );
-        assert!(query.search.unwrap().ends_with(ACTIVITY_TRUNCATED_SUFFIX));
+        query.file_path = Some(repeated(MAX_ACTIVITY_DETAILS_CHARS + 1));
+        assert!(checked_query(query).is_err());
+        let default_query = checked_query(ActivityQuery::default()).unwrap();
+        assert_eq!(default_query.limit, Some(MAX_ACTIVITY_RESPONSE_ROWS));
+        assert_eq!(default_query.offset, None);
     }
 
     #[test]
-    fn bounded_activity_query_defaults_missing_limit() {
-        let query = bounded_activity_query(ActivityQuery::default());
-
-        assert_eq!(query.limit, Some(MAX_ACTIVITY_RESPONSE_ROWS));
-        assert_eq!(query.offset, None);
-    }
-
-    #[test]
-    fn bounded_activity_entry_caps_audit_payloads() {
-        let entry = bounded_activity_entry(DbActivityEntry {
-            id: repeated(MAX_ACTIVITY_FIELD_CHARS + 8),
-            timestamp: "2026-02-16T10:00:00Z".to_string(),
-            user: repeated(MAX_ACTIVITY_FIELD_CHARS + 8),
-            category: "analysis".to_string(),
-            action: "extract".to_string(),
-            description: repeated(MAX_ACTIVITY_DETAILS_CHARS + 8),
-            file_path: Some(repeated(MAX_ACTIVITY_DETAILS_CHARS + 8)),
-            details: Some(repeated(MAX_ACTIVITY_DETAILS_CHARS + 8)),
-        });
-
-        assert_eq!(entry.id.chars().count(), MAX_ACTIVITY_FIELD_CHARS);
-        assert_eq!(entry.user.chars().count(), MAX_ACTIVITY_FIELD_CHARS);
-        assert_eq!(
-            entry.description.chars().count(),
-            MAX_ACTIVITY_DETAILS_CHARS
-        );
-        assert_eq!(
-            entry.file_path.unwrap().chars().count(),
-            MAX_ACTIVITY_DETAILS_CHARS
-        );
-        assert!(entry.details.unwrap().ends_with(ACTIVITY_TRUNCATED_SUFFIX));
+    fn refuses_to_clip_immutable_activity() {
+        let mut entry = DbActivityEntry {
+            id: "id".into(),
+            user: "examiner".into(),
+            timestamp: "2026-02-16T10:00:00Z".into(),
+            category: "analysis".into(),
+            action: "extract".into(),
+            description: "file".into(),
+            file_path: Some(repeated(MAX_ACTIVITY_DETAILS_CHARS)),
+            details: None,
+        };
+        validate_activity(&entry).unwrap();
+        entry.details = Some(repeated(MAX_ACTIVITY_DETAILS_CHARS + 1));
+        assert!(validate_activity(&entry).is_err());
+        entry.details = None;
+        entry.user = repeated(MAX_ACTIVITY_FIELD_CHARS + 1);
+        assert!(validate_activity(&entry).is_err());
     }
 
     #[test]

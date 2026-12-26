@@ -5,6 +5,13 @@
 // =============================================================================
 
 import { describe, it, expect, vi } from "vitest";
+import { nativeReport } from "../nativeReport";
+import { reportAlgorithm } from "../reportHash";
+import { reportTimeline } from "../reportTimeline";
+import { validateReport } from "../reportValidation";
+import { prefillCocFromContainer, overlayCocFromCollection } from "../cocPrefill";
+import type { ActivityLogEntry } from "@/types/project";
+import type { ContainerInfo } from "@/types";
 import { buildForensicReport } from "../reportBuilder";
 import { groupEvidenceFiles, reportErrors } from "../evidenceUtils";
 import type { ReportBuilderParams } from "../reportBuilder";
@@ -136,12 +143,12 @@ describe("buildForensicReport", () => {
     expect(report.evidence_items).toEqual(expect.arrayContaining([
       expect.objectContaining({
         description: disk.filename, capacity: undefined,
-        notes: "4 segments. Evidence warning — Missing segment 3",
+        notes: expect.stringContaining("4 segments. Evidence warning — Missing segment 3"),
       }),
-      expect.objectContaining({ description: logical.filename, notes: "5 segments. Evidence warning — Hash mismatch" }),
+      expect.objectContaining({ description: logical.filename, notes: expect.stringContaining("5 segments. Evidence warning — Hash mismatch") }),
     ]));
     expect(report.hash_records).toEqual([
-      expect.objectContaining({ item_reference: logical.filename, verified: false }),
+      expect.objectContaining({ item_reference: logical.path, verified: false }),
     ]);
   });
 
@@ -185,7 +192,8 @@ describe("buildForensicReport", () => {
       fileHashMap: new Map([[file.path, digest], ["/case/other.ad1", digest]]),
     }));
     expect(report.hash_records).toEqual([{
-      item_reference: file.filename, algorithm: "MD5", value: digest.hash, verified: undefined,
+      item_reference: file.path, timestamp: digest.computedAt, source_id: "EV001",
+      source_ref: { evidence_id: "EV001", container_path: file.path }, algorithm: "MD5", value: digest.hash, verified: undefined,
     }]);
   });
   describe("basic report generation", () => {
@@ -460,5 +468,134 @@ describe("buildForensicReport", () => {
       const report = buildForensicReport(makeMinimalParams());
       expect(report.signatures).toBeUndefined();
     });
+  });
+});
+
+describe("evidence, comparison and custody attribution", () => {
+  const files = ["/a/disk.E01", "/a/disk.E02", "/b/disk.E01", "/b/disk.E02"].map(path => ({
+    path, filename: path.slice(3), container_type: "E01", size: 100,
+  }));
+  const groups = groupEvidenceFiles(files);
+  const selected = new Set([files[2].path]);
+  const path = files[2].path;
+  const computedAt = "2026-04-01T10:50:03.123456-08:00";
+  const digest = {
+    algorithm: "SHA-256", hash: "a".repeat(64), verified: false, computedAt,
+    verifiedAgainst: "b".repeat(64), comparisonSource: "stored" as const,
+  };
+  const info = { e01: { evidence_number: "Tag 12", examiner_name: "Acquirer",
+    acquiry_date: "2024-9-01 4:19:10", description: "Acquisition",
+    stored_hashes: [{ algorithm: "unrecognized", hash: "aabb" }], total_size: 85899345920,
+  }} as unknown as ContainerInfo;
+  const params = () => makeMinimalParams({
+    groupedEvidence: () => groups, selectedEvidence: () => selected,
+    fileHashMap: new Map([[path, digest]]), fileInfoMap: new Map([[path, info]]),
+  });
+
+  it("binds a second-segment finding and event to the selected source, preserving IDs and instants", () => {
+    const input = params();
+    input.findings = () => files.map((file, index) => ({
+      id: "finding-bm-" + index, title: "Deleted file", severity: "High" as const, category: "DeletedData",
+      description: "Partial recovery only", timestamps: [computedAt], artifact_paths: [file.path + "::/item.txt"],
+      analysis: "Truncated", evidence_refs: [],
+    }));
+    input.projectTimeline = () => reportTimeline(files.map((file): ActivityLogEntry => ({
+      id: file.path, user: "Examiner", description: "Read", timestamp: computedAt,
+      file_path: file.path, category: "file", action: "open",
+    })), groups, selected, true);
+    input.chainOfCustody = () => [{ timestamp: computedAt, handler: "AA", action: "Analyzed", source_path: path }];
+    const report = buildForensicReport(input);
+    validateReport(report, selected);
+    const native = nativeReport(report);
+    expect(native.findings.map(f => f.finding_id)).toEqual(["finding-bm-2", "finding-bm-3"]);
+    expect(native.findings[1]).toMatchObject({
+      description: "Partial recovery only", related_files: ["/b/disk.E02::/item.txt"],
+      supporting_evidence: ["EV002"], notes: "Truncated",
+    });
+    expect(native.timeline.map(event => event.evidence_id)).toEqual(["EV002", "EV002"]);
+    expect(native.chain_of_custody[0]).toMatchObject({
+      evidence_id: "EV002", purpose: "Activity only — Analyzed — AA", released_by: "", received_by: "",
+    });
+    expect(native.evidence_items?.[0]).not.toHaveProperty("acquisition_date");
+    expect(native.evidence_items?.[0].notes).toContain("2024-9-01 4:19:10");
+    expect(report.evidence_items[0].acquisition_hashes[0].value).toBe(digest.verifiedAgainst);
+    expect(report.evidence_items[0].verification_hashes[0]).toMatchObject({ value: digest.hash, verified: false, computed_at: computedAt });
+    expect(report.hash_records[0]).toMatchObject({
+      item_reference: path, source_id: "EV002", timestamp: computedAt, verified: false,
+      source_ref: { evidence_id: "EV002", comparison_source: "stored", expected_hash: digest.verifiedAgainst },
+    });
+    expect(JSON.stringify(report)).not.toContain("/a/disk");
+  });
+
+  it("rejects contradictory timeline links and dangling finding references", () => {
+    const input = params();
+    input.findings = () => [{
+      id: "f", title: "Finding", category: "Other", severity: "Low", description: "test",
+      timestamps: [], evidence_refs: ["EV999"], artifact_paths: [], analysis: "",
+    }];
+    expect(() => validateReport(buildForensicReport(input), selected)).toThrow(/Unknown/);
+    expect(() => reportTimeline([{
+      id: "conflict", user: "Examiner", description: "Read", category: "file", action: "open",
+      timestamp: computedAt, file_path: files[0].path, details: { containerPath: path },
+    }], groups, selected, true)).toThrow(/Conflicting/);
+  });
+
+  it("checks all digest widths using the native writer algorithm names", () => {
+    const lengths = { MD5: 32, SHA1: 40, SHA256: 64, SHA512: 128, Blake2b: 128, Blake3: 64, XXH3: 32, XXH64: 16 };
+    for (const [algorithm, width] of Object.entries(lengths)) {
+      expect(reportAlgorithm(algorithm, "F".repeat(width))).toBe(algorithm);
+      expect(() => reportAlgorithm(algorithm, "F".repeat(width - 1))).toThrow();
+      expect(() => reportAlgorithm(algorithm, "z".repeat(width))).toThrow();
+    }
+  });
+
+  it("does not promote a history match to verified acquisition", () => {
+    const input = params();
+    input.fileHashMap.set(path, { ...digest, verified: true, verifiedAgainst: digest.hash, comparisonSource: "history" });
+    const report = buildForensicReport(input);
+    expect(report.hash_records[0].verified).toBeUndefined();
+    expect(report.evidence_items[0].acquisition_hashes).toEqual([]);
+    expect(report.evidence_items[0].notes).toContain("Matches prior computation only");
+  });
+
+  it("suppresses cached results after a failed or offline secondary segment or an explicit gap", () => {
+    const input = params();
+    input.fileStatusMap = new Map([[files[3].path, { status: "error" }]]);
+    expect(buildForensicReport(input).hash_records).toEqual([]);
+    input.fileStatusMap = undefined;
+    input.unavailable = [files[3].path];
+    expect(buildForensicReport(input).hash_records).toEqual([]);
+    input.unavailable = [];
+    input.groupedEvidence = () => groupEvidenceFiles([files[2], { ...files[3], filename: "disk.E03", path: "/b/disk.E03" }]);
+    expect(buildForensicReport(input).hash_records).toEqual([]);
+  });
+
+  it("rejects conflicting comparisons, invalid algorithms, duplicate IDs and impossible dates", () => {
+    const input = params();
+    input.fileHashMap.set(path, { ...digest, verified: true });
+    expect(() => buildForensicReport(input)).toThrow(/Conflicting/);
+    input.fileHashMap.set(path, { ...digest, algorithm: "unknown" });
+    expect(() => buildForensicReport(input)).toThrow(/unsupported/);
+    const report = buildForensicReport(params());
+    report.evidence_items.push(report.evidence_items[0]);
+    expect(() => validateReport(report, selected)).toThrow(/duplicate/);
+    report.evidence_items.pop();
+    report.timeline.push({ timestamp: "2025-02-29T12:00:00Z", event_type: "event", source: path, description: "" });
+    expect(() => validateReport(report, selected)).toThrow(/Timeline event/);
+  });
+
+  it("keeps header and collection facts separate from custody and intake", () => {
+    const item = prefillCocFromContainer(groups[1], info, "CASE-001", "Reviewer");
+    expect(item).toMatchObject({
+      source: path, acquisition_date: "2024-9-01 4:19:10", evidence_id: "Tag 12", item_type: "ForensicImage",
+      capacity: "80.0 GiB", submitted_by: "", received_by: "", entered_custody_date: "", condition: "", intake_hashes: [],
+    });
+    expect(item.notes).toContain("Container examiner: Acquirer");
+    expect(item.notes).toContain("unrecognized");
+    expect(item.collected_date).toBeUndefined();
+    const updated = overlayCocFromCollection(item, {
+      collection_date: "2024-08-31", collecting_officer: "Collector",
+    } as Parameters<typeof overlayCocFromCollection>[1]);
+    expect(updated).toMatchObject({ collected_date: "2024-08-31", submitted_by: "", entered_custody_date: "" });
   });
 });

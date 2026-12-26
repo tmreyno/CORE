@@ -16,6 +16,7 @@ This keeps a call to a data API from loading the entire viewer or wizard.
 | discovery | `discovery.ts` |
 | documents | `components/CaseDocumentsPanel.tsx` |
 | evidence | `components/EvidenceTree.tsx`, `model/evidenceSourceInput.ts` and `hooks/useFileManager.ts` |
+| examination | `components/ExaminationView.tsx` routes artifacts, email and PDF pages. `components/navigation.ts` handles navigation and `api/` contains the three native interfaces |
 | export | `components/ExportPanel.tsx`, `hooks/useExportState.ts` and format-specific APIs |
 | hashing | `hooks/useHashManager.ts`, `hashBatch.ts` and `hashResults.ts` under hooks |
 | notes | `components/notes/index.ts` |
@@ -23,10 +24,10 @@ This keeps a call to a data API from loading the entire viewer or wizard.
 | processed | `components/ProcessedDatabasePanel.tsx` and `hooks/useProcessedDatabases.ts` |
 | projects | `state/index.ts` composes the case lifecycle. `state/projectOpen.ts`, `projectSave.ts` and `projectSerialization.ts` handle file operations. Database adapters live in `api` |
 | reporting | `components/report` hosts the wizard. `api/index.ts` exposes report generation and appendices |
-| search | `index.ts` for the panel, `api/search.ts` for headless queries |
+| search | `index.ts` for the panel, `api/search.ts` for headless queries, `api/recognizedPages.ts` for recognized PDF text |
 | settings | `components/settings`, `components/preferences.ts` and `hooks/useTheme.ts` |
 | tags | `useTagManager.ts` maintains project tag definitions |
-| timeline | `timelineExport.ts` and `hooks/useActivityTimeline.ts` |
+| timeline | `timelineOrder.ts`, `timelineExport.ts` and `hooks/useActivityTimeline.ts` |
 | triage | `api/triage.ts` |
 | verification | `index.ts` contains pure comparison rules for stored hashes and history |
 | viewers | `components/container-viewer/lazyViewers.ts` and viewer-specific folders |
