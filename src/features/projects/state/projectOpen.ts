@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { batch } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { open } from "@tauri-apps/plugin-dialog";
 import { logAuditAction } from "@/utils/telemetry";
 import { logger as appLogger } from "@/utils/logger";
@@ -98,7 +98,7 @@ export function createProjectOpener({
       // Load via Tauri
       log.debug(`loadProject: Invoking project_load for ${loadPath}`);
       const tLoad = performance.now();
-      const result = await invoke<ProjectLoadResult>("project_load", {
+      const result = await native.projectLoad<ProjectLoadResult>({
         path: loadPath,
       });
       log.info(`loadProject: project_load invoke took ${(performance.now() - tLoad).toFixed(1)}ms`);
@@ -115,7 +115,7 @@ export function createProjectOpener({
         // 500ms delays, causing a visible load stall.
         try {
           const t1 = performance.now();
-          const dbMsg = await invoke<string>("project_db_open", {
+          const dbMsg = await native.projectDbOpen({
             cffxPath: loadPath,
           });
           log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
@@ -140,7 +140,7 @@ export function createProjectOpener({
           setters.setError(null);
         });
         if (isTauri) {
-          invoke("set_project_menu_state", { hasProject: true }).catch(() => {});
+          native.setProjectMenuState({ hasProject: true }).catch(() => {});
         }
         log.info(`loadProject: batch signal setters took ${(performance.now() - t0).toFixed(1)}ms`);
 

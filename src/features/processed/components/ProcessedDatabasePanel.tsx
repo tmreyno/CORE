@@ -6,7 +6,8 @@
 
 import { Component, createSignal, For, Show } from 'solid-js';
 import { CoreSpinner } from "@core-suite/icons";
-import { invoke } from '@tauri-apps/api/core';
+import * as native from "../api/native";
+import * as commonNative from "@/api/native";
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   HiOutlineExclamationTriangle,
@@ -83,12 +84,12 @@ export const ProcessedDatabasePanel: Component<ProcessedDatabasePanelProps> = (p
     
     try {
       // Load case info
-      const caseInfo = await invoke<AxiomCaseInfo>('get_axiom_case_info', { path: db.path });
+      const caseInfo = await native.getAxiomCaseInfo<AxiomCaseInfo>({ path: db.path });
       if (epoch !== localDetailsEpoch || !localDatabases().some(item => item.path === db.path)) return;
       setLocalAxiomCaseInfo({ ...axiomCaseInfo(), [db.path]: caseInfo });
       
       // Load artifact categories
-      const categories = await invoke<ArtifactCategorySummary[]>('get_axiom_artifact_categories', { path: db.path });
+      const categories = await native.getAxiomArtifactCategories<ArtifactCategorySummary[]>({ path: db.path });
       if (epoch !== localDetailsEpoch || !localDatabases().some(item => item.path === db.path)) return;
       setLocalArtifactCategories({ ...localArtifactCategories(), [db.path]: categories });
     } catch (err) {
@@ -129,7 +130,7 @@ export const ProcessedDatabasePanel: Component<ProcessedDatabasePanelProps> = (p
       setLoading(true);
       setError(null);
 
-      const results = await invoke<ProcessedDatabase[]>('scan_processed_databases', {
+      const results = await commonNative.scanProcessedDatabases<ProcessedDatabase[]>({
         path: selected,
         recursive: true,
       });
@@ -190,7 +191,7 @@ export const ProcessedDatabasePanel: Component<ProcessedDatabasePanelProps> = (p
       
       for (const path of paths) {
         try {
-          const dbInfo = await invoke<ProcessedDatabase | null>('get_processed_db_details', {
+          const dbInfo = await native.getProcessedDbDetails<ProcessedDatabase | null>({
             path,
           });
 

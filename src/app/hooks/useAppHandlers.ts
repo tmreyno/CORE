@@ -15,7 +15,7 @@
  */
 
 import type { Setter } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import type { ProcessedDatabase } from "@/types/processed";
 import type { useFileManager } from "@/features/evidence/hooks/useFileManager";
 import type { useHashManager } from "@/features/hashing/hooks/useHashManager";
@@ -112,9 +112,7 @@ export function useAppHandlers(deps: UseAppHandlersDeps) {
       const projectId = projectManager.project()?.project_id;
       log.info(`Scanning for processed databases at: ${path}`);
       try {
-        const results = await invoke<ProcessedDatabase[]>(
-          "scan_processed_databases",
-          { path, recursive: true }
+        const results = await native.scanProcessedDatabases<ProcessedDatabase[]>({ path, recursive: true }
         );
 
         if (projectId !== projectManager.project()?.project_id) return;

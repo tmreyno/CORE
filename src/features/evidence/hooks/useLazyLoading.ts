@@ -38,7 +38,7 @@
  */
 
 import { createSignal, createEffect } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/evidence/api/native";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 import type { 
@@ -171,7 +171,7 @@ export function useLazyLoading(
 
     try {
       setError(null);
-      const result = await invoke<ContainerSummary>("lazy_get_container_summary", {
+      const result = await native.lazyGetContainerSummary<ContainerSummary>({
         containerPath: path,
       });
       if (!isCurrentLoad(epoch, path)) return result;
@@ -211,7 +211,7 @@ export function useLazyLoading(
       setIsLoadingRoot(true);
       options.onLoadStart?.();
 
-      const result = await invoke<LazyLoadResult>("lazy_get_root_children", {
+      const result = await native.lazyGetRootChildren<LazyLoadResult>({
         containerPath: path,
         offset: offset ?? 0,
         limit: limit ?? config().batch_size,
@@ -282,7 +282,7 @@ export function useLazyLoading(
         return next;
       });
 
-      const result = await invoke<LazyLoadResult>("lazy_get_children", {
+      const result = await native.lazyGetChildren<LazyLoadResult>({
         containerPath: path,
         parentPath,
         offset: offset ?? 0,
@@ -366,7 +366,7 @@ export function useLazyLoading(
     }
 
     try {
-      const result = await invoke<LazyLoadConfig>("lazy_update_settings", {
+      const result = await native.lazyUpdateSettings<LazyLoadConfig>({
         batchSize: settings.batch_size,
         largeContainerThreshold: settings.large_container_threshold,
         paginationThreshold: settings.pagination_threshold,
@@ -388,7 +388,7 @@ export function useLazyLoading(
     }
 
     try {
-      const result = await invoke<LazyLoadConfig>("lazy_get_settings");
+      const result = await native.lazyGetSettings<LazyLoadConfig>();
       setConfig(result);
       return result;
     } catch (err) {
@@ -461,7 +461,7 @@ export async function getContainerSummary(
     throw new Error(BROWSER_LAZY_LOADING_MESSAGE);
   }
 
-  return invoke<ContainerSummary>("lazy_get_container_summary", {
+  return native.lazyGetContainerSummary<ContainerSummary>({
     containerPath,
   });
 }
@@ -478,7 +478,7 @@ export async function getRootChildren(
     throw new Error(BROWSER_LAZY_LOADING_MESSAGE);
   }
 
-  return invoke<LazyLoadResult>("lazy_get_root_children", {
+  return native.lazyGetRootChildren<LazyLoadResult>({
     containerPath,
     offset,
     limit,
@@ -498,7 +498,7 @@ export async function getChildren(
     throw new Error(BROWSER_LAZY_LOADING_MESSAGE);
   }
 
-  return invoke<LazyLoadResult>("lazy_get_children", {
+  return native.lazyGetChildren<LazyLoadResult>({
     containerPath,
     parentPath,
     offset,
@@ -514,7 +514,7 @@ export async function getLazyLoadSettings(): Promise<LazyLoadConfig> {
     throw new Error(BROWSER_LAZY_LOADING_MESSAGE);
   }
 
-  return invoke<LazyLoadConfig>("lazy_get_settings");
+  return native.lazyGetSettings<LazyLoadConfig>();
 }
 
 /**
@@ -531,7 +531,7 @@ export async function updateLazyLoadSettings(
     throw new Error(BROWSER_LAZY_LOADING_MESSAGE);
   }
 
-  return invoke<LazyLoadConfig>("lazy_update_settings", settings);
+  return native.updatePartialSettings<LazyLoadConfig>(settings);
 }
 
 export default useLazyLoading;

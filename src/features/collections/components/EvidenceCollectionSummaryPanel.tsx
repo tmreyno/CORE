@@ -25,7 +25,7 @@ import {
   on,
   type Accessor,
 } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   CORE_BASELINE_EVIDENCE_POLICY_PACK,
@@ -92,10 +92,10 @@ export function EvidenceCollectionSummaryPanel(props: EvidenceCollectionSummaryP
     setLoading(true);
     try {
       const [cols, items] = await Promise.all([
-        invoke<DbEvidenceCollection[]>("project_db_get_evidence_collections", {
+        native.projectDbGetEvidenceCollections<DbEvidenceCollection[]>({
           caseNumber: null,
         }),
-        invoke<DbCollectedItem[]>("project_db_get_all_collected_items"),
+        native.projectDbGetAllCollectedItems<DbCollectedItem[]>(),
       ]);
       setCollections(cols);
       setAllItems(items);
@@ -188,7 +188,7 @@ export function EvidenceCollectionSummaryPanel(props: EvidenceCollectionSummaryP
         ? buildHtmlDocument(cols, items, itemsByCollection(), filename)
         : buildTextDocument(cols, items, itemsByCollection(), filename);
 
-      await invoke("write_text_file", { path, content });
+      await native.writeTextFile({ path, content });
       toast.success("Document Saved", `Collection summary saved successfully`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -225,7 +225,7 @@ export function EvidenceCollectionSummaryPanel(props: EvidenceCollectionSummaryP
       if (!path) return;
 
       const content = buildCsvSpreadsheet(cols, items);
-      await invoke("write_text_file", { path, content });
+      await native.writeTextFile({ path, content });
       toast.success(
         "Spreadsheet Exported",
         `${items.length} items across ${cols.length} collections exported`,

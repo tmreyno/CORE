@@ -24,7 +24,7 @@ import {
   onCleanup,
   type Accessor,
 } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CoreProgressBar } from "@core-suite/icons";
@@ -285,13 +285,13 @@ const AcquireVerifyView: Component<AcquireVerifyViewProps> = (props) => {
         containerType: getContainerType(f.path),
       }));
 
-      const results = await invoke<Array<{
+      const results = await native.batchHash<Array<{
         path: string;
         hash: string | null;
         error: string | null;
         durationMs: number | null;
         throughputMbs: number | null;
-      }>>("batch_hash", { files: batchFiles, algorithm: algo });
+      }>>({ files: batchFiles, algorithm: algo });
 
       // Apply results for any files that didn't get terminal progress events
       for (const result of results) {

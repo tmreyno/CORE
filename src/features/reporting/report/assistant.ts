@@ -5,7 +5,7 @@
 // =============================================================================
 
 import type { EvidenceItem } from "./contracts";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { formatBytes } from "@/utils";
 import { isTauri } from "@/utils/platform";
 

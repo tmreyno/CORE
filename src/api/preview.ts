@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import type { HashSourceInput, ExifMetadata, SourceAnalysisOptions, ViewerBinaryInfo, ViewerBinaryBase64Chunk, ViewerTextChunk, SourceAnalysis } from "./contracts";
 import type { FileTypeInfo, ParsedMetadata } from "../types/viewer";
 

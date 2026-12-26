@@ -1,5 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import * as native from "@/features/evidence/api/native";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { VfsEntry } from "@/types/vfs";
 
@@ -69,7 +70,7 @@ export function VerifiedExportDialog() {
       return;
     }
     if (!directory || !modal) return;
-    const result = await invoke<string>("vfs_export_status", { directory }).catch(() => "unknown");
+    const result = await native.vfsExportStatus({ directory }).catch(() => "unknown");
     if (modal.open || busy()) return;
     select(undefined);
     change(result === "incomplete" || result === "complete" ? result : "unknown");
@@ -94,7 +95,7 @@ export function VerifiedExportDialog() {
     change("running");
     notify("");
     try {
-      const result = await invoke<Status>("vfs_export_verified", {
+      const result = await native.vfsExportVerified<Status>({
         containerPath: source.containerPath,
         root: source.entry.path,
         destination: destination(),
@@ -112,7 +113,7 @@ export function VerifiedExportDialog() {
       change(reason === "Export cancelled" ? "cancelled" : "failed");
       notify(reason);
       if (tracked) {
-        const remaining = await invoke<string>("vfs_export_status", {
+        const remaining = await native.vfsExportStatus({
           directory: status()?.directory,
         }).catch(() => "unknown");
         if (operationId === id && remaining === "unknown" && reason === "Export cancelled") remember();
@@ -123,7 +124,7 @@ export function VerifiedExportDialog() {
     if (phase() !== "running") return;
     change("cancelling");
     try {
-      const accepted = await invoke<boolean>("cancel_export", { operationId });
+      const accepted = await native.cancelExport({ operationId });
       if (!accepted && phase() === "cancelling") change("running");
     } catch (error) {
       if (phase() === "cancelling") {

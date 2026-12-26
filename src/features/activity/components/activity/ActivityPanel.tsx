@@ -31,7 +31,7 @@ import {
   HiOutlineChevronRight,
 } from "@/shared/components/icons";
 import { save } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { useToast } from "@/shared/components/Toast";
 import { buildFullTimeline, timelineToCsv, timelineToJson } from "@/utils/timelineExport";
 import type { ActivityPanelProps, ActivityFilter, SortDirection } from "./types";
@@ -141,7 +141,7 @@ export const ActivityPanel: Component<ActivityPanelProps> = (props) => {
       if (!path) return;
 
       const content = format === "csv" ? activitiesToCsv(entries) : activitiesToJson(entries);
-      await invoke("write_text_file", { path, content });
+      await native.writeTextFile({ path, content });
       toast.success("Export Complete", `Activity log saved to ${getBasename(path) || path}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -172,7 +172,7 @@ export const ActivityPanel: Component<ActivityPanelProps> = (props) => {
 
       const timeline = buildFullTimeline(project, project.sessions?.[0]?.user || "examiner");
       const content = format === "csv" ? timelineToCsv(timeline) : timelineToJson(timeline);
-      await invoke("write_text_file", { path, content });
+      await native.writeTextFile({ path, content });
       toast.success(
         "Timeline Exported",
         `${timeline.metadata.total_events} events saved to ${getBasename(path) || path}`

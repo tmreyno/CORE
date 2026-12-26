@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { createSignal } from 'solid-js';
-import { invoke } from '@tauri-apps/api/core';
+import * as native from "../api/native";
 import { getBasename } from '@/utils';
 import { logger } from '@/utils/logger';
 import { isTauri } from '@/utils/platform';
@@ -68,12 +68,12 @@ export function useProcessedDatabases() {
     
     try {
       // Load case info
-      const caseInfo = await invoke<AxiomCaseInfo>('get_axiom_case_info', { path: db.path });
+      const caseInfo = await native.getAxiomCaseInfo<AxiomCaseInfo>({ path: db.path });
       if (epoch !== detailsEpoch || !hasActiveDatabasePath(db.path)) return;
       setAxiomCaseInfo(prev => ({ ...prev, [db.path]: caseInfo }));
       
       // Load artifact categories
-      const categories = await invoke<ArtifactCategorySummary[]>('get_axiom_artifact_categories', { path: db.path });
+      const categories = await native.getAxiomArtifactCategories<ArtifactCategorySummary[]>({ path: db.path });
       if (epoch !== detailsEpoch || !hasActiveDatabasePath(db.path)) return;
       setArtifactCategories(prev => ({ ...prev, [db.path]: categories }));
     } catch (err) {

@@ -14,7 +14,8 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/acquisition/api/native";
 import { logger } from "@/utils/logger";
 import { addRecentProject } from "@/features/settings/components/preferences";
 import { getBasename } from "@/utils/pathUtils";
@@ -108,7 +109,7 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
     const updated = { ...s, modifiedAt: new Date().toISOString() };
     setSession(updated);
     const content = JSON.stringify(updated, null, 2);
-    const write = writes.then(() => invoke<void>("write_text_file", { path, content }));
+    const write = writes.then(() => commonNative.writeTextFile<void>({ path, content }));
     writes = write.catch((err) => log.warn("Session save failed:", err));
     return write;
   }
@@ -140,9 +141,9 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
       // Gather system info at session creation
       try {
         log.info(`invoke get_hostname (+${(performance.now() - t0).toFixed(0)}ms)`);
-        const hostname = await invoke<string>("get_hostname").catch(() => "");
+        const hostname = await commonNative.getHostname().catch(() => "");
         log.info(`get_hostname done (+${(performance.now() - t0).toFixed(0)}ms)`);
-        const username = await invoke<string>("get_current_username").catch(() => "");
+        const username = await commonNative.getCurrentUsername().catch(() => "");
         log.info(`get_current_username done (+${(performance.now() - t0).toFixed(0)}ms)`);
         newSession.system.hostname = hostname;
         newSession.system.username = username;
@@ -161,7 +162,7 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
       // Write initial file
       const json = JSON.stringify(newSession, null, 2);
       log.info(`invoke write_text_file (+${(performance.now() - t0).toFixed(0)}ms)`);
-      await invoke("write_text_file", { path: filePath, content: json });
+      await commonNative.writeTextFile({ path: filePath, content: json });
       log.info(`write_text_file done (+${(performance.now() - t0).toFixed(0)}ms)`);
     } else {
       log.info("Browser preview acquisition session created in memory");
@@ -173,7 +174,7 @@ export function useAcquisitionSession(): AcquisitionSessionManager {
   }
 
   async function load(path: string): Promise<void> {
-    const content = await invoke<string>("read_text_file", { path });
+    const content = await native.readTextFile({ path });
     const parsed = JSON.parse(content) as AcquisitionSession;
     loadParsed(parsed, path);
   }

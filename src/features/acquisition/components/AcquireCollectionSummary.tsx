@@ -21,7 +21,7 @@ import {
   on,
   type Accessor,
 } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import {
   HiOutlineArchiveBoxArrowDown,
   HiOutlineChevronDown,
@@ -103,10 +103,10 @@ const AcquireCollectionSummary: Component<AcquireCollectionSummaryProps> = (prop
     setLoading(true);
     try {
       const [cols, items] = await Promise.all([
-        invoke<DbEvidenceCollection[]>("project_db_get_evidence_collections", {
+        native.projectDbGetEvidenceCollections<DbEvidenceCollection[]>({
           caseNumber: null,
         }),
-        invoke<DbCollectedItem[]>("project_db_get_all_collected_items"),
+        native.projectDbGetAllCollectedItems<DbCollectedItem[]>(),
       ]);
       setCollections(cols);
       setAllItems(items);

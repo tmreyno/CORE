@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { isTauri } from "@/utils/platform";
 import type { DiscoveredFile } from "@/types";
 
@@ -29,7 +29,7 @@ export function useEvidenceAvailability(
       for (let n = 0; n < paths.length; n += 8) {
         const batch = paths.slice(n, n + 8);
         const found = await Promise.all(
-          batch.map((path) => invoke<boolean>("path_exists", { path })),
+          batch.map((path) => native.pathExists({ path })),
         );
         if (id !== generation) return;
         batch.forEach((path, i) => {

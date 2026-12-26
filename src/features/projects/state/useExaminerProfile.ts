@@ -15,7 +15,7 @@
  */
 
 import { createSignal } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { dbSync } from "./useProjectDbSync";
 import type { FormValue } from "@/templates/types";
 import { isTauri } from "@/utils/platform";
@@ -50,7 +50,7 @@ export async function loadExaminerProfile(): Promise<ExaminerProfile> {
   }
 
   try {
-    const json = await invoke<string | null>("project_db_get_ui_state", { key: UI_STATE_KEY });
+    const json = await native.projectDbGetUiState<string | null>({ key: UI_STATE_KEY });
     if (json) {
       return { ...EMPTY_PROFILE, ...JSON.parse(json) };
     }

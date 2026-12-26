@@ -12,7 +12,8 @@
  */
 
 import { createSignal, Accessor } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/evidence/api/native";
 import type { TreeEntry, Ad1ContainerSummary } from "@/types";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -119,7 +120,7 @@ export function useAd1Tree(): UseAd1TreeReturn {
     }
 
     try {
-      const status = await invoke<ContainerStatus>("container_get_status_v2", {
+      const status = await native.containerGetStatusV2<ContainerStatus>({
         containerPath,
       });
       log.debug(`Container status loaded - complete: ${status.isComplete}, segments: ${status.availableSegments}/${status.expectedSegments}`);
@@ -156,13 +157,13 @@ export function useAd1Tree(): UseAd1TreeReturn {
     }
 
     try {
-      const info = await invoke<{
+      const info = await native.containerGetInfoV2<{
         total_items: number;
         total_size: number;
         file_count: number;
         dir_count: number;
         logical_header: { data_source_name: string };
-      }>("container_get_info_v2", {
+      }>({
         containerPath,
         includeTree: false,
       });
@@ -222,7 +223,7 @@ export function useAd1Tree(): UseAd1TreeReturn {
     const loadPromise = (async () => {
       log.debug(`loadRootChildren - invoking container_get_root_children_v2...`);
       const invokeStart = performance.now();
-      const children = await invoke<TreeEntry[]>("container_get_root_children_v2", {
+      const children = await commonNative.containerGetRootChildrenV2<TreeEntry[]>({
         containerPath,
       });
       
@@ -294,7 +295,7 @@ export function useAd1Tree(): UseAd1TreeReturn {
     if (inFlight) return inFlight;
     
     const loadPromise = (async () => {
-      const children = await invoke<TreeEntry[]>("container_get_children_at_addr_v2", {
+      const children = await commonNative.containerGetChildrenAtAddrV2<TreeEntry[]>({
         containerPath,
         addr,
         parentPath,
@@ -482,7 +483,7 @@ export function useAd1Tree(): UseAd1TreeReturn {
     if (inFlight) return inFlight;
 
     const loadPromise = (async () => {
-      const metadata = await invoke<ItemMetadata>("container_get_item_metadata_v2", {
+      const metadata = await native.containerGetItemMetadataV2<ItemMetadata>({
         containerPath,
         itemAddr,
       });
@@ -530,7 +531,7 @@ export function useAd1Tree(): UseAd1TreeReturn {
     }
 
     try {
-      const results = await invoke<ItemMetadata[]>("container_get_items_metadata_v2", {
+      const results = await native.containerGetItemsMetadataV2<ItemMetadata[]>({
         containerPath,
         itemAddrs: uncachedAddrs,
       });

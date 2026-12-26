@@ -20,7 +20,7 @@
  */
 
 import { onMount, onCleanup, createSignal, createEffect } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { useWindowTitle, useCloseConfirmation } from "@/hooks/index";
 import { logger } from "@/utils/logger";
@@ -128,7 +128,7 @@ export function useAppLifecycle(deps: UseAppLifecycleDeps) {
     }
 
     activeWalCheckpointTimer = setInterval(() => {
-      invoke("project_db_wal_checkpoint", { mode: "passive" }).catch((e) => {
+      native.checkpointWithMode({ mode: "passive" }).catch((e) => {
         log.debug(`Periodic passive WAL checkpoint skipped (non-fatal): ${e}`);
       });
     }, ACTIVE_SESSION_WAL_CHECKPOINT_MS);
@@ -145,7 +145,7 @@ export function useAppLifecycle(deps: UseAppLifecycleDeps) {
 
     // mark_startup_ready kept as no-op for forward compatibility
     if (isTauri) {
-      invoke("mark_startup_ready").catch(() => {});
+      native.markStartupReady().catch(() => {});
     }
 
     // System stats listener (non-blocking — stats arrive via 2s monitor events)

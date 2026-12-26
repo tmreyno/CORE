@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import type { DiscoveredFile } from "@/types";
 import { getDirname } from "@/utils/pathUtils";
 
@@ -7,7 +7,7 @@ export async function resolveEvidenceSources(paths: string[]) {
   const folders = new Set<string>();
   const images = new Map<string, Set<string>>();
   for (const path of new Set(paths)) {
-    if (await invoke<boolean>("path_is_directory", { path })) folders.add(path);
+    if (await native.pathIsDirectory({ path })) folders.add(path);
     else {
       const parent = getDirname(path);
       if (!parent) throw new Error("Cannot resolve the folder for " + path);
@@ -18,14 +18,12 @@ export async function resolveEvidenceSources(paths: string[]) {
   }
   const files = new Map<string, DiscoveredFile>();
   for (const dirPath of folders) {
-    for (const file of await invoke<DiscoveredFile[]>(
-      "scan_directory_recursive",
-      { dirPath },
+    for (const file of await native.scanDirectoryRecursive<DiscoveredFile[]>({ dirPath },
     ))
       files.set(file.path, file);
   }
   for (const [dirPath, selected] of images) {
-    for (const file of await invoke<DiscoveredFile[]>("scan_directory", {
+    for (const file of await native.scanDirectory<DiscoveredFile[]>({
       dirPath,
     }))
       if (selected.has(file.path)) files.set(file.path, file);

@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/workspace/api/native";
 import { createSignal } from "solid-js";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -190,7 +190,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<ProfileSummary[]>("profile_list");
+      const result = await native.profileList<ProfileSummary[]>();
       setProfiles(result);
       return result;
     } catch (err) {
@@ -215,7 +215,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<WorkspaceProfile>("profile_get", { id });
+      const result = await native.profileGet<WorkspaceProfile>({ id });
       setCurrentProfile(result);
       return result;
     } catch (err) {
@@ -240,7 +240,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<WorkspaceProfile>("profile_get_active");
+      const result = await native.profileGetActive<WorkspaceProfile>();
       setCurrentProfile(result);
       return result;
     } catch (err) {
@@ -268,7 +268,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("profile_set_active", { id });
+      await native.profileSetActive({ id });
       // Refresh current profile and list
       await getActiveProfile();
       await listProfiles();
@@ -294,7 +294,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("profile_add", { profile });
+      await native.profileAdd({ profile });
       await listProfiles();
       return true;
     } catch (err) {
@@ -318,7 +318,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("profile_update", { profile });
+      await native.profileUpdate({ profile });
       await listProfiles();
       if (currentProfile()?.id === profile.id) {
         setCurrentProfile(profile);
@@ -345,7 +345,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("profile_delete", { id });
+      await native.profileDelete({ id });
       await listProfiles();
       if (currentProfile()?.id === id) {
         setCurrentProfile(null);
@@ -372,7 +372,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      const newId = await invoke<string>("profile_clone", { 
+      const newId = await native.profileClone({
         source_id: sourceId, 
         new_name: newName 
       });
@@ -403,7 +403,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      const json = await invoke<string>("profile_export", { id });
+      const json = await native.profileExport({ id });
       return json;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -426,7 +426,7 @@ export function useWorkspaceProfiles() {
     try {
       setLoading(true);
       setError(null);
-      const id = await invoke<string>("profile_import", { json });
+      const id = await native.profileImport({ json });
       await listProfiles();
       return id;
     } catch (err) {

@@ -6,7 +6,7 @@
 
 /** Project controller, session lifetime, creation and shutdown. */
 import { batch } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { logger as appLogger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 import { dbSync } from "./useProjectDbSync";
@@ -133,7 +133,7 @@ export function createProjectIO(
     }
 
     try {
-      return await invoke<string | null>("project_check_exists", { rootPath });
+      return await native.projectCheckExists<string | null>({ rootPath });
     } catch (e) {
       log.warn("Failed to check project:", e);
       return null;
@@ -150,7 +150,7 @@ export function createProjectIO(
       return `${baseName}.cffx`;
     }
 
-    return await invoke<string>("project_get_default_path", { rootPath });
+    return await native.projectGetDefaultPath({ rootPath });
   };
 
   /**
@@ -180,7 +180,7 @@ export function createProjectIO(
       setters.setModified(true);
     });
     if (isTauri) {
-      invoke("set_project_menu_state", { hasProject: true }).catch(() => {});
+      native.setProjectMenuState({ hasProject: true }).catch(() => {});
     }
     log.debug(`createProject: Project created, modified=true, name=${proj.name}`);
 
@@ -235,7 +235,7 @@ export function createProjectIO(
         emitProgress("checkpoint-db", "completed", "Project database checkpoint skipped in browser preview.");
       } else {
         try {
-          await invoke("project_db_wal_checkpoint");
+          await native.projectDbWalCheckpoint();
           emitProgress("checkpoint-db", "completed", "Project database checkpoint completed.");
         } catch (err) {
           emitProgress(
@@ -251,7 +251,7 @@ export function createProjectIO(
         emitProgress("close-db", "completed", "Project database close skipped in browser preview.");
       } else {
         try {
-          await invoke("project_db_close");
+          await native.projectDbClose();
           emitProgress("close-db", "completed", "Project database closed.");
         } catch (err) {
           emitProgress(
@@ -271,7 +271,7 @@ export function createProjectIO(
         setters.setCurrentSessionId(null);
       });
       if (isTauri) {
-        await invoke("set_project_menu_state", { hasProject: false }).catch(() => {});
+        await native.setProjectMenuState({ hasProject: false }).catch(() => {});
       }
       emitProgress("clear-state", "completed", "Project state cleared.");
 

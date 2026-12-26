@@ -6,7 +6,7 @@
 
 import { Show, For, Component, createMemo } from "solid-js";
 import { getDirname } from "@/utils/pathUtils";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/activity/api/native";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 import { ActivityCard } from "./ActivityCard";
@@ -52,7 +52,7 @@ export const SimpleActivityPanelComponent: Component<SimpleActivityPanelProps> =
 
       try {
         const dir = getDirname(path) || path;
-        await invoke("plugin:opener|open_path", { path: dir });
+        await native.pluginOpenerOpenPath({ path: dir });
       } catch (error) {
         log.error("Failed to open destination:", error);
       }

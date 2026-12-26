@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { batch } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { save } from "@tauri-apps/plugin-dialog";
 import { logAuditAction } from "@/utils/telemetry";
 import { logger as appLogger } from "@/utils/logger";
@@ -176,11 +176,7 @@ export function createProjectSaves(
       }
 
       log.debug(`saveProject: Invoking project_save for ${savePath}`);
-      const result = await invoke<ProjectSaveResult>("project_save", {
-        project: proj,
-        path: savePath,
-        ...(copying ? { sourcePath } : {}),
-      });
+      const result = await native.saveProject<ProjectSaveResult>(proj, savePath, copying ? sourcePath : null);
 
       log.debug(`saveProject: Result success=${result.success}, path=${result.path}`);
       if (result.success) {
@@ -209,7 +205,7 @@ export function createProjectSaves(
         // Checkpoint WAL to flush .ffxdb data to main file (best-effort)
         // This ensures the .ffxdb is self-contained (no data only in WAL)
         // which is critical for external volumes and project portability.
-        invoke("project_db_wal_checkpoint").catch((e) => {
+        native.projectDbWalCheckpoint().catch((e) => {
           log.debug(`WAL checkpoint after save (non-fatal): ${e}`);
         });
 

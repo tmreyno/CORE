@@ -12,7 +12,7 @@
  * a drive as a source for E01 / L01 imaging.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { isTauri } from "@/utils/platform";
 
 /** Information about a single disk or volume. */

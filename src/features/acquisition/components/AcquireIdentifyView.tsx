@@ -5,7 +5,8 @@
 // =============================================================================
 
 import { Component, Show, createMemo, createSignal, type Accessor, type Setter } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/acquisition/api/native";
 import { CoreSpinner } from "@core-suite/icons";
 import {
   HiOutlineArrowPath,
@@ -91,7 +92,7 @@ const AcquireIdentifyView: Component<AcquireIdentifyViewProps> = (props) => {
     try {
       const [list, stats] = await Promise.all([
         listDrives(),
-        invoke<SystemStats>("get_system_stats"),
+        commonNative.getSystemStats<SystemStats>(),
       ]);
       props.setSystemDrivesData(list);
       props.setSystemStatsData(stats);
@@ -105,7 +106,7 @@ const AcquireIdentifyView: Component<AcquireIdentifyViewProps> = (props) => {
             props.currentUsername,
           );
           const folderPath = `${props.evidenceBasePath}/${folderName}`;
-          await invoke("create_directory", { path: folderPath });
+          await native.createDirectory({ path: folderPath });
           props.setEvidenceItemFolder(folderPath);
           toast.success("Evidence Folder Created", folderPath.split("/").pop() || folderPath);
         } catch (error) {

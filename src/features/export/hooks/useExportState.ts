@@ -18,7 +18,7 @@
  */
 
 import type { Activity } from "@/types/activity";
-import { invoke } from "@tauri-apps/api/core";
+import * as desktop from "@/api/native";
 import { createSignal } from "solid-js";
 import { useExportCommon } from "./useExportCommon";
 import { useEwfExportState } from "./useEwfExportState";
@@ -210,7 +210,7 @@ export function useExportState(options: UseExportStateOptions) {
   } else if (options.systemStats) {
     // Use pre-collected system stats from Identify phase — only need username
     const stats = options.systemStats;
-    invoke<string>("get_current_username").then((username) => {
+    desktop.getCurrentUsername().then((username) => {
       applySystemInfo(stats.hostname || "", username, stats.systemSerialNumber || "");
     }).catch(() => {
       applySystemInfo(stats.hostname || "", "user", stats.systemSerialNumber || "");
@@ -218,9 +218,9 @@ export function useExportState(options: UseExportStateOptions) {
   } else {
     // No pre-collected stats — fetch everything from backend
     Promise.all([
-      invoke<string>("get_hostname"),
-      invoke<string>("get_current_username"),
-      invoke<{ systemSerialNumber: string }>("get_system_stats"),
+      desktop.getHostname(),
+      desktop.getCurrentUsername(),
+      desktop.getSystemStats<{ systemSerialNumber: string }>(),
     ]).then(([hostname, username, stats]) => {
       applySystemInfo(hostname, username, stats?.systemSerialNumber || "");
     }).catch(() => {});

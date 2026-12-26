@@ -14,7 +14,7 @@
  * Compression levels 0-9 map to Store/Fastest/Fast/Normal/Maximum/Ultra.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { isTauri } from "@/utils/platform";
 
 /** Compression level labels matching LZMA SDK 24.09 defaults */

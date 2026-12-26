@@ -13,7 +13,7 @@
 
 import { createSignal, createEffect, createMemo, Show, For } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { commands } from "@/api/commands";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
@@ -235,7 +235,7 @@ export function SpreadsheetViewerComponent(props: SpreadsheetViewerProps) {
       if (!path) return;
 
       const csv = rowsToCsv(data, headers);
-      await invoke("write_text_file", { path, content: csv });
+      await native.writeTextFile({ path, content: csv });
     } catch (e) {
       log.error("CSV export failed:", e);
     }

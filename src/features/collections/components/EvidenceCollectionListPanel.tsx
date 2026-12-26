@@ -13,7 +13,7 @@
  */
 
 import { createSignal, createMemo, onMount, Show, For, Component } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import {
   HiOutlineArchiveBoxArrowDown,
   HiOutlinePlus,
@@ -147,7 +147,7 @@ export const EvidenceCollectionListPanel: Component<EvidenceCollectionListPanelP
     try {
       const [result, allItems] = await Promise.all([
         loadAllEvidenceCollections(props.caseNumber),
-        invoke<DbCollectedItem[]>("project_db_get_all_collected_items").catch(() => [] as DbCollectedItem[]),
+        native.projectDbGetAllCollectedItems<DbCollectedItem[]>().catch(() => [] as DbCollectedItem[]),
       ]);
       setCollections(result);
 

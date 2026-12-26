@@ -11,7 +11,8 @@
  * including case document and Chain of Custody (COC) form discovery.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/discovery/api/native";
 import type { CaseDocument, DiscoveredFile } from "@/types";
 
 // =============================================================================
@@ -29,7 +30,7 @@ export async function findCaseDocuments(
   dirPath: string,
   recursive: boolean = true
 ): Promise<CaseDocument[]> {
-  return invoke<CaseDocument[]>("find_case_documents", { dirPath, recursive });
+  return native.findCaseDocuments<CaseDocument[]>({ dirPath, recursive });
 }
 
 /**
@@ -43,7 +44,7 @@ export async function findCocForms(
   dirPath: string,
   recursive: boolean = true
 ): Promise<CaseDocument[]> {
-  return invoke<CaseDocument[]>("find_coc_forms", { dirPath, recursive });
+  return native.findCocForms<CaseDocument[]>({ dirPath, recursive });
 }
 
 /**
@@ -58,7 +59,7 @@ export async function findCocForms(
 export async function findCaseDocumentFolders(
   evidencePath: string
 ): Promise<string[]> {
-  return invoke<string[]>("find_case_document_folders", { evidencePath });
+  return native.findCaseDocumentFolders({ evidencePath });
 }
 
 /**
@@ -75,7 +76,7 @@ export async function discoverCaseDocuments(
   evidencePath: string,
   previewOnly: boolean = true
 ): Promise<CaseDocument[]> {
-  return invoke<CaseDocument[]>("discover_case_documents", { evidencePath, previewOnly });
+  return native.discoverCaseDocuments<CaseDocument[]>({ evidencePath, previewOnly });
 }
 
 // =============================================================================
@@ -91,7 +92,7 @@ export async function discoverCaseDocuments(
 export async function scanDirectory(
   dirPath: string
 ): Promise<DiscoveredFile[]> {
-  return invoke<DiscoveredFile[]>("scan_directory", { dirPath });
+  return commonNative.scanDirectory<DiscoveredFile[]>({ dirPath });
 }
 
 /**
@@ -103,7 +104,7 @@ export async function scanDirectory(
 export async function scanDirectoryRecursive(
   dirPath: string
 ): Promise<DiscoveredFile[]> {
-  return invoke<DiscoveredFile[]>("scan_directory_recursive", { dirPath });
+  return commonNative.scanDirectoryRecursive<DiscoveredFile[]>({ dirPath });
 }
 
 /**
@@ -117,21 +118,21 @@ export async function scanDirectoryStreaming(
   dirPath: string,
   recursive: boolean = true
 ): Promise<number> {
-  return invoke<number>("scan_directory_streaming", { dirPath, recursive });
+  return commonNative.scanDirectoryStreaming({ dirPath, recursive });
 }
 
 /**
  * Check if a path exists
  */
 export async function pathExists(path: string): Promise<boolean> {
-  return invoke<boolean>("path_exists", { path });
+  return commonNative.pathExists({ path });
 }
 
 /**
  * Check if a path is a directory
  */
 export async function pathIsDirectory(path: string): Promise<boolean> {
-  return invoke<boolean>("path_is_directory", { path });
+  return commonNative.pathIsDirectory({ path });
 }
 
 // =============================================================================

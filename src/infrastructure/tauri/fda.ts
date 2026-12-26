@@ -12,7 +12,7 @@
  * triage and acquisition operations silently skip these paths.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { isTauri } from "@/utils/platform";
 
 /** Result of probing macOS Full Disk Access status. */
@@ -35,7 +35,7 @@ export async function checkFullDiskAccess(): Promise<FullDiskAccessStatus> {
     };
   }
 
-  return invoke<FullDiskAccessStatus>("check_full_disk_access");
+  return native.checkFullDiskAccess<FullDiskAccessStatus>();
 }
 
 /** Open macOS System Settings → Privacy & Security → Full Disk Access. */
@@ -44,5 +44,5 @@ export async function openFullDiskAccessSettings(): Promise<void> {
     return;
   }
 
-  return invoke<void>("open_full_disk_access_settings");
+  return native.openFullDiskAccessSettings();
 }

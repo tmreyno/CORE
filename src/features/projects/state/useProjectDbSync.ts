@@ -16,7 +16,7 @@
  * the appropriate method after mutating local state.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { logger } from "@/utils/logger";
 import { getBasename } from "@/utils/pathUtils";
 import { isTauri } from "@/utils/platform";

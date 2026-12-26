@@ -9,7 +9,8 @@
  */
 
 import { createSignal } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/projects/api/native";
 import type { FFXProject } from "@/types/project";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -24,7 +25,7 @@ export async function getCurrentUsername(): Promise<string> {
   }
 
   try {
-    const username = await invoke<string>("get_current_username");
+    const username = await commonNative.getCurrentUsername();
     return username;
   } catch {
     return "unknown";
@@ -38,7 +39,7 @@ export async function getAppVersion(): Promise<string> {
   }
 
   try {
-    const version = await invoke<string>("get_app_version");
+    const version = await native.getAppVersion();
     return version;
   } catch {
     return typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "unknown";

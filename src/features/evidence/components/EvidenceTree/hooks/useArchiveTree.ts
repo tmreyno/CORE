@@ -12,7 +12,7 @@
  */
 
 import { createSignal, Accessor } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/evidence/api/native";
 import type { ArchiveTreeEntry } from "@/types";
 import { getContainerType, isContainerFile } from "../containerDetection";
 import { logger } from "@/utils/logger";
@@ -97,7 +97,7 @@ export function useArchiveTree(): UseArchiveTreeReturn {
     
     const loadPromise = (async () => {
       log.debug("loadArchiveMetadata - invoking archive_get_metadata");
-      const meta = await invoke<ArchiveQuickMetadata>('archive_get_metadata', {
+      const meta = await native.archiveGetMetadata<ArchiveQuickMetadata>({
         containerPath,
       });
       
@@ -141,7 +141,7 @@ export function useArchiveTree(): UseArchiveTreeReturn {
     const loadPromise = (async () => {
       log.debug("loadArchiveTree - invoking archive_get_tree...");
       const invokeStart = performance.now();
-      const entries = await invoke<ArchiveTreeEntry[]>("archive_get_tree", {
+      const entries = await native.archiveGetTree<ArchiveTreeEntry[]>({
         containerPath,
       });
       log.debug(`loadArchiveTree - backend returned ${entries.length} entries in ${(performance.now() - invokeStart).toFixed(1)}ms`);
@@ -303,7 +303,7 @@ export function useArchiveTree(): UseArchiveTreeReturn {
     
     const extractPromise = (async () => {
       // Extract the nested container to a temp file
-      const tempPath = await invoke<string>("archive_extract_entry", {
+      const tempPath = await native.archiveExtractEntry({
         containerPath,
         entryPath,
       });

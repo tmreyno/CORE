@@ -12,7 +12,7 @@
  * individual export hooks.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import type { DbExportRecord } from "@/types/projectDb";
 import { isTauri } from "@/utils/platform";
 

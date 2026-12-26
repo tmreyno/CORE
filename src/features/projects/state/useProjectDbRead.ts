@@ -13,7 +13,7 @@
  * Uses fire-and-forget semantics — seeding failures are non-fatal.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { logger } from "@/utils/logger";
 import { dbSync } from "./useProjectDbSync";
 import { generateId } from "@/types/project";

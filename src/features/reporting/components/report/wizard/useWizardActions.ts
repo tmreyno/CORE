@@ -15,7 +15,8 @@
 import { bookmarkFinding } from "./utils/bookmarkFinding";
 import { revisionConfig, restoreRevision } from "./revision";
 import { onMount, untrack } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/reporting/api/native";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   FORENSIC_REPORT_PACKAGE_SCHEMA_VERSION,
@@ -121,7 +122,7 @@ export function useWizardActions(
       }
 
       const report = buildReport();
-      const html = await invoke<string>("preview_report", { report: nativeReport(report) });
+      const html = await native.previewReport({ report: nativeReport(report) });
       state.setPreviewHtml(html);
     } catch (e) {
       log.error("Preview failed:", e);
@@ -161,7 +162,7 @@ export function useWizardActions(
       }
 
       // Generate report
-      const outputPath = await invoke<string>("generate_report", {
+      const outputPath = await native.generateReport({
         report: nativeReport(report),
         format: state.selectedFormat(),
         outputPath: path,
@@ -249,7 +250,7 @@ export function useWizardActions(
         report,
       };
 
-      await invoke("write_text_file", {
+      await commonNative.writeTextFile({
         path,
         content: JSON.stringify(reportPackage, null, 2),
       });
@@ -471,7 +472,7 @@ export function useWizardActions(
 
   onMount(async () => {
     try {
-      const formats = await invoke<OutputFormat[]>("get_output_formats");
+      const formats = await native.getOutputFormats<OutputFormat[]>();
       state.setOutputFormats(formats);
     } catch (e) {
       log.error("Failed to get output formats:", e);

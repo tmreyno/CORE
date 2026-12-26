@@ -1,10 +1,12 @@
+import type { TimelineProject as FFXProject } from "@/types/timelineProject";
+export type { FFXProject };
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
 // Copyright (c) 2024-2026 CORE-FFX Project Contributors
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/activity/api/native";
 import { createSignal } from "solid-js";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -103,23 +105,6 @@ export interface ActivityExportEntry {
   details: unknown;
 }
 
-/**
- * FFXProject interface for timeline commands
- * This matches the backend FFXProject structure
- */
-export interface FFXProject {
-  name: string;
-  path: string;
-  created_at: string;
-  modified_at: string;
-  version: string;
-  bookmarks: unknown[];
-  notes: unknown[];
-  activity_log: unknown[];
-  evidence_items: unknown[];
-  metadata: Record<string, unknown>;
-}
-
 // =============================================================================
 // Hook Implementation
 // =============================================================================
@@ -155,9 +140,7 @@ export function useActivityTimeline() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<TimelineVisualization>(
-        "timeline_compute_visualization",
-        { project }
+      const result = await native.timelineComputeVisualization<TimelineVisualization>({ project }
       );
       setVisualization(result);
       return result;
@@ -184,7 +167,7 @@ export function useActivityTimeline() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<TimelineExport>("timeline_export", {
+      const result = await native.timelineExport<TimelineExport>({
         project,
         exported_by: exportedBy,
       });
@@ -212,7 +195,7 @@ export function useActivityTimeline() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<string>("timeline_export_json", {
+      const result = await native.timelineExportJson({
         project,
         exported_by: exportedBy,
       });

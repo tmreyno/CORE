@@ -10,7 +10,7 @@
  */
 
 import { Component, Show, For, createSignal, createMemo, onMount } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import {
   HiOutlineBookmark,
   HiOutlineDocumentText,
@@ -53,7 +53,7 @@ export const ProjectDashboard: Component<ProjectDashboardProps> = (props) => {
     }
 
     try {
-      const stats = await invoke<ProjectDbStats>("project_db_get_stats");
+      const stats = await native.projectDbGetStats<ProjectDbStats>();
       setDbStats(stats);
     } catch {
       log.debug("Could not load DB stats (db may not be open)");

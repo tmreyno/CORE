@@ -6,7 +6,7 @@
 
 import type { ContainerInfo, DiscoveredFile } from "@/types";
 import type { StoredHashInput, ContainerInfoInput, EvidenceItem, ProjectDbReportEvidence } from "./contracts";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { isTauri } from "@/utils/platform";
 
 // =============================================================================

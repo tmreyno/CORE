@@ -13,7 +13,8 @@
  */
 
 import { additionalAd1References } from "@/utils/ad1References";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/hashing/api/native";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { logger } from "@/utils/logger";
 const log = logger.scope('hashUtils');
@@ -47,11 +48,11 @@ export async function extractEwfStoredHashes(
   }
 
   try {
-    const info = await invoke<{
+    const info = await native.ewfInfo<{
       md5?: string;
       sha1?: string;
       sha256?: string;
-    }>("ewf_info", { path });
+    }>({ path });
 
     const hashes: StoredHashEntry[] = [];
 
@@ -100,12 +101,12 @@ export async function extractAd1StoredHashes(
   }
 
   try {
-    const info = await invoke<{
+    const info = await commonNative.logicalInfo<{
       stored_hash?: {
         algorithm: string;
         hash: string;
       };
-    }>("logical_info", { inputPath: path, includeTree: false });
+    }>({ inputPath: path, includeTree: false });
 
     const hashes: StoredHashEntry[] = [];
 
@@ -140,12 +141,12 @@ export async function extractUfedStoredHashes(
   }
 
   try {
-    const info = await invoke<{
+    const info = await native.ufedInfo<{
       stored_hash?: {
         algorithm: string;
         hash: string;
       };
-    }>("ufed_info", { path });
+    }>({ path });
 
     const hashes: StoredHashEntry[] = [];
 
@@ -248,7 +249,7 @@ async function hashEwfContainer(
     throw new Error("EWF hashing is available in the desktop app.");
   }
 
-  const result = await invoke<string>("e01_v3_verify", {
+  const result = await native.e01V3Verify({
     inputPath: path,
     algorithm,
   });
@@ -272,7 +273,7 @@ async function hashAd1Container(
     throw new Error("AD1 hashing is available in the desktop app.");
   }
 
-  const result = await invoke<string>("ad1_hash_segments", {
+  const result = await native.ad1HashSegments({
     inputPath: path,
     algorithm,
   });
@@ -296,7 +297,7 @@ async function hashFileDirectly(
     throw new Error("File hashing is available in the desktop app.");
   }
 
-  const result = await invoke<string>("raw_verify", {
+  const result = await native.rawVerify({
     inputPath: path,
     algorithm,
   });

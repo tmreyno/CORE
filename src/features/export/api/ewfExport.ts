@@ -16,7 +16,7 @@
  * - Progress tracking with cancellation support
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauri } from "@/utils/platform";
 

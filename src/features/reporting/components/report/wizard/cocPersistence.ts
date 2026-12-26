@@ -7,12 +7,13 @@
 /**
  * DB persistence functions for COC and Evidence Collection records.
  *
- * Uses direct invoke() calls (awaitable) instead of fire-and-forget dbSync,
+ * Uses awaited command calls (awaitable) instead of fire-and-forget dbSync,
  * because forensic chain-of-custody data must confirm the save succeeded
  * before callers proceed to status transitions.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/reporting/api/native";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 import type { COCItem, EvidenceCollectionData } from "../types";
@@ -51,10 +52,10 @@ export async function persistCocItemsToDb(items: COCItem[]): Promise<void> {
 
   for (const item of items) {
     const dbItem = cocItemToDb(item);
-    await invoke("project_db_upsert_coc_item", { record: dbItem });
+    await native.projectDbUpsertCocItem({ record: dbItem });
     for (const transfer of item.transfers) {
       const dbTransfer = cocTransferToDb(transfer, item.id);
-      await invoke("project_db_upsert_coc_transfer", { record: dbTransfer });
+      await native.projectDbUpsertCocTransfer({ record: dbTransfer });
     }
   }
   log.info(`Synced ${items.length} COC items to .ffxdb`);
@@ -87,9 +88,9 @@ export async function persistEvidenceCollectionToDb(
   );
   // Use direct invoke (awaitable) instead of fire-and-forget dbSync
   // so callers know the save succeeded before doing status transitions
-  await invoke("project_db_upsert_evidence_collection", { record: collection });
+  await native.projectDbUpsertEvidenceCollection({ record: collection });
   for (const item of items) {
-    await invoke("project_db_upsert_collected_item", { record: item });
+    await native.projectDbUpsertCollectedItem({ record: item });
   }
   log.info(
     `Saved evidence collection (${items.length} items) to .ffxdb`
@@ -113,12 +114,10 @@ export async function loadCocItemsFromDb(
   }
 
   try {
-    const dbItems = await invoke<DbCocItem[]>("project_db_get_coc_items", {
+    const dbItems = await commonNative.projectDbGetCocItems<DbCocItem[]>({
       caseNumber: caseNumber || null,
     });
-    const allTransfers = await invoke<DbCocTransfer[]>(
-      "project_db_get_all_coc_transfers"
-    );
+    const allTransfers = await native.projectDbGetAllCocTransfers<DbCocTransfer[]>();
 
     // Group transfers by COC item ID
     const transferMap = new Map<string, DbCocTransfer[]>();
@@ -152,17 +151,13 @@ export async function loadEvidenceCollectionFromDb(
   }
 
   try {
-    const collections = await invoke<DbEvidenceCollection[]>(
-      "project_db_get_evidence_collections",
-      { caseNumber: caseNumber || null }
+    const collections = await commonNative.projectDbGetEvidenceCollections<DbEvidenceCollection[]>({ caseNumber: caseNumber || null }
     );
     if (collections.length === 0) return null;
 
     // Use the most recently modified collection
     const latest = collections[0];
-    const items = await invoke<DbCollectedItem[]>(
-      "project_db_get_collected_items",
-      { collectionId: latest.id }
+    const items = await commonNative.projectDbGetCollectedItems<DbCollectedItem[]>({ collectionId: latest.id }
     );
 
     return {
@@ -188,13 +183,9 @@ export async function loadEvidenceCollectionById(
   }
 
   try {
-    const collection = await invoke<DbEvidenceCollection>(
-      "project_db_get_evidence_collection_by_id",
-      { id: collectionId }
+    const collection = await native.projectDbGetEvidenceCollectionById<DbEvidenceCollection>({ id: collectionId }
     );
-    const items = await invoke<DbCollectedItem[]>(
-      "project_db_get_collected_items",
-      { collectionId: collection.id }
+    const items = await commonNative.projectDbGetCollectedItems<DbCollectedItem[]>({ collectionId: collection.id }
     );
 
     return {
@@ -220,9 +211,7 @@ export async function loadAllEvidenceCollections(
   }
 
   try {
-    return await invoke<DbEvidenceCollection[]>(
-      "project_db_get_evidence_collections",
-      { caseNumber: caseNumber || null }
+    return await commonNative.projectDbGetEvidenceCollections<DbEvidenceCollection[]>({ caseNumber: caseNumber || null }
     );
   } catch (e) {
     log.warn("Failed to load evidence collections:", e);
@@ -244,7 +233,7 @@ export async function updateEvidenceCollectionStatus(
   }
 
   try {
-    await invoke("project_db_update_evidence_collection_status", {
+    await native.projectDbUpdateEvidenceCollectionStatus({
       id: collectionId,
       newStatus,
     });
@@ -267,7 +256,7 @@ export async function deleteEvidenceCollection(
   }
 
   try {
-    await invoke("project_db_delete_evidence_collection", { id: collectionId });
+    await native.projectDbDeleteEvidenceCollection({ id: collectionId });
     return true;
   } catch (e) {
     log.warn("Failed to delete evidence collection:", e);

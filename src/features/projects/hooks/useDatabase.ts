@@ -16,10 +16,10 @@
  * - Settings (app preferences)
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { createSignal } from "solid-js";
 import { isTauri } from "@/utils/platform";
-import type { 
+import type {
   DbSession, 
   DbFileRecord, 
   DbHashRecord, 
@@ -53,7 +53,7 @@ export async function getOrCreateSession(rootPath: string): Promise<DbSession> {
     return browserSession(rootPath);
   }
 
-  return invoke<DbSession>("db_get_or_create_session", { rootPath });
+  return native.dbGetOrCreateSession<DbSession>({ rootPath });
 }
 
 /** Get recent sessions */
@@ -63,7 +63,7 @@ export async function getRecentSessions(limit: number = 10): Promise<DbSession[]
     return [];
   }
 
-  return invoke<DbSession[]>("db_get_recent_sessions", { limit });
+  return native.dbGetRecentSessions<DbSession[]>({ limit });
 }
 
 /** Get the last opened session */
@@ -72,7 +72,7 @@ export async function getLastSession(): Promise<DbSession | null> {
     return null;
   }
 
-  return invoke<DbSession | null>("db_get_last_session");
+  return native.dbGetLastSession<DbSession | null>();
 }
 
 // ============================================================================
@@ -108,7 +108,7 @@ export async function upsertFile(file: DbFileRecord): Promise<void> {
     return;
   }
 
-  return invoke("db_upsert_file", { file });
+  return native.dbUpsertFile({ file });
 }
 
 /** Get all files for a session */
@@ -118,7 +118,7 @@ export async function getFilesForSession(sessionId: string): Promise<DbFileRecor
     return [];
   }
 
-  return invoke<DbFileRecord[]>("db_get_files_for_session", { sessionId });
+  return native.dbGetFilesForSession<DbFileRecord[]>({ sessionId });
 }
 
 /** Get a file by path */
@@ -129,7 +129,7 @@ export async function getFileByPath(sessionId: string, path: string): Promise<Db
     return null;
   }
 
-  return invoke<DbFileRecord | null>("db_get_file_by_path", { sessionId, path });
+  return native.dbGetFileByPath<DbFileRecord | null>({ sessionId, path });
 }
 
 // ============================================================================
@@ -164,7 +164,7 @@ export async function insertHash(hash: DbHashRecord): Promise<void> {
     return;
   }
 
-  return invoke("db_insert_hash", { hash });
+  return native.dbInsertHash({ hash });
 }
 
 /** Get all hashes for a file */
@@ -174,7 +174,7 @@ export async function getHashesForFile(fileId: string): Promise<DbHashRecord[]> 
     return [];
   }
 
-  return invoke<DbHashRecord[]>("db_get_hashes_for_file", { fileId });
+  return native.dbGetHashesForFile<DbHashRecord[]>({ fileId });
 }
 
 /** Get the latest hash for a file/algorithm/segment combo */
@@ -190,7 +190,7 @@ export async function getLatestHash(
     return null;
   }
 
-  return invoke<DbHashRecord | null>("db_get_latest_hash", { 
+  return native.dbGetLatestHash<DbHashRecord | null>({
     fileId, 
     algorithm, 
     segmentIndex: segmentIndex ?? null 
@@ -225,7 +225,7 @@ export async function insertVerification(verification: DbVerificationRecord): Pr
     return;
   }
 
-  return invoke("db_insert_verification", { verification });
+  return native.dbInsertVerification({ verification });
 }
 
 /** Get verifications for a file */
@@ -235,7 +235,7 @@ export async function getVerificationsForFile(fileId: string): Promise<DbVerific
     return [];
   }
 
-  return invoke<DbVerificationRecord[]>("db_get_verifications_for_file", { fileId });
+  return native.dbGetVerificationsForFile<DbVerificationRecord[]>({ fileId });
 }
 
 // ============================================================================
@@ -250,7 +250,7 @@ export async function saveOpenTabs(sessionId: string, tabs: DbOpenTabRecord[]): 
     return;
   }
 
-  return invoke("db_save_open_tabs", { sessionId, tabs });
+  return native.dbSaveOpenTabs({ sessionId, tabs });
 }
 
 /** Get open tabs for a session */
@@ -260,7 +260,7 @@ export async function getOpenTabs(sessionId: string): Promise<DbOpenTabRecord[]>
     return [];
   }
 
-  return invoke<DbOpenTabRecord[]>("db_get_open_tabs", { sessionId });
+  return native.dbGetOpenTabs<DbOpenTabRecord[]>({ sessionId });
 }
 
 /** Create tab records from paths */
@@ -289,7 +289,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
     return;
   }
 
-  return invoke("db_set_setting", { key, value });
+  return native.dbSetSetting({ key, value });
 }
 
 /** Get a setting value */
@@ -298,7 +298,7 @@ export async function getSetting(key: string): Promise<string | null> {
     return browserSettings.get(key) ?? null;
   }
 
-  return invoke<string | null>("db_get_setting", { key });
+  return native.dbGetSetting<string | null>({ key });
 }
 
 /** Get a setting with a default value */

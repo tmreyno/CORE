@@ -10,7 +10,8 @@
  * 2. Auto-create an evidence collection record in .ffxdb
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/export/api/native";
 import {
   writeCompanionFile,
   type CompanionFileInput,
@@ -229,14 +230,14 @@ async function gatherSystemContext(
   // Gather hostname + username
   if (!enriched.hostname) {
     try {
-      enriched.hostname = await invoke<string>("get_hostname");
+      enriched.hostname = await commonNative.getHostname();
     } catch (e) {
       log.debug("hostname unavailable:", e);
     }
   }
   if (!enriched.username) {
     try {
-      enriched.username = await invoke<string>("get_current_username");
+      enriched.username = await commonNative.getCurrentUsername();
     } catch (e) {
       log.debug("username unavailable:", e);
     }
@@ -248,7 +249,7 @@ async function gatherSystemContext(
       // Use pre-collected drives list if available, otherwise fetch
       const drives =
         enriched.systemDrives ||
-        (await invoke<SourceDriveInfo[]>("list_drives"));
+        (await native.listDrives<SourceDriveInfo[]>());
       const srcPath = enriched.sources[0];
       // Find the drive whose mount point is a prefix of the source path
       // Pick the longest matching mount point for accuracy
@@ -523,7 +524,7 @@ function writeAcquisitionLog(info: AcquisitionInfo): void {
   // Determine log path: <output>.acquisition.log
   const logPath = info.outputPath.replace(/\.[^.]+$/, "") + ".acquisition.log";
 
-  invoke("write_text_file", { path: logPath, content }).catch((err) => {
+  commonNative.writeTextFile({ path: logPath, content }).catch((err) => {
     log.warn("Failed to write acquisition log:", err);
   });
 }

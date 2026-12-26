@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { createSignal } from "solid-js";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -136,7 +136,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<TemplateSummary[]>("template_list");
+      const result = await native.templateList<TemplateSummary[]>();
       setTemplates(result);
       return result;
     } catch (err) {
@@ -161,7 +161,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<ProjectTemplate>("template_get", {
+      const result = await native.templateGet<ProjectTemplate>({
         templateId,
       });
       setCurrentTemplate(result);
@@ -190,7 +190,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("template_apply", {
+      await native.templateApply({
         projectPath,
         templateId,
       });
@@ -221,7 +221,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      const templateId = await invoke<string>("template_create_from_project", {
+      const templateId = await native.templateCreateFromProject({
         projectPath,
         name,
         category,
@@ -251,7 +251,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("template_delete", { templateId });
+      await native.templateDelete({ templateId });
       // Refresh template list
       await listTemplates();
       return true;
@@ -279,7 +279,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("template_export", {
+      await native.templateExport({
         templateId,
         outputPath,
       });
@@ -305,7 +305,7 @@ export function useProjectTemplates() {
     try {
       setLoading(true);
       setError(null);
-      const templateId = await invoke<string>("template_import", { filePath });
+      const templateId = await native.templateImport({ filePath });
       // Refresh template list
       await listTemplates();
       return templateId;

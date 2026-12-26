@@ -19,7 +19,7 @@ import { logError, logInfo } from "@/utils/telemetry";
 import { announce } from "@/utils/accessibility";
 import { logger } from "@/utils/logger";
 import { joinPath } from "@/utils/pathUtils";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { open } from "@tauri-apps/plugin-dialog";
 import { isAcquireEdition } from "@/utils/edition";
 import { isTauri } from "@/utils/platform";
@@ -194,12 +194,12 @@ export async function handleProjectSetupComplete(
   try {
     const template = isAcquireEdition() ? acquireFolderTemplate : caseFolderTemplate;
     const templateJson = JSON.stringify(template);
-    const result = await invoke<{
+    const result = await native.createFoldersFromTemplate<{
       createdCount: number;
       existingCount: number;
       rolePaths: Record<string, string>;
       allPaths: string[];
-    }>("create_folders_from_template", {
+    }>({
       templateJson: templateJson,
       rootPath: locations.projectRoot,
       caseName: null,
@@ -327,7 +327,7 @@ export async function handleProjectSetupComplete(
       // fail because project_db_open is only called in the project-load path.
       const savedPath = saveResult.path || projectFilePath;
       try {
-        const dbMsg = await invoke<string>("project_db_open", {
+        const dbMsg = await native.projectDbOpen({
           cffxPath: savedPath,
         });
         log.info(`Project DB opened for new project: ${dbMsg}`);

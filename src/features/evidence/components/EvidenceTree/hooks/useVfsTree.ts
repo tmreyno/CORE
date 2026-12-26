@@ -12,7 +12,7 @@
  */
 
 import { createSignal, Accessor } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/evidence/api/native";
 import type { VfsMountInfo, VfsEntry } from "@/types";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -86,7 +86,7 @@ export function useVfsTree(): UseVfsTreeReturn {
       try {
         log.debug("mountVfsContainer - invoking vfs_mount_image...");
         const invokeStart = performance.now();
-        const mountInfo = await invoke<VfsMountInfo>("vfs_mount_image", {
+        const mountInfo = await native.vfsMountImage<VfsMountInfo>({
           containerPath,
         });
 
@@ -134,7 +134,7 @@ export function useVfsTree(): UseVfsTreeReturn {
     const loadPromise = (async (): Promise<VfsEntry[]> => {
       try {
         log.debug("loadVfsChildren - invoking vfs_list_dir...");
-        const children = await invoke<VfsEntry[]>("vfs_list_dir", {
+        const children = await native.vfsListDir<VfsEntry[]>({
           containerPath,
           dirPath: vfsPath,
         });

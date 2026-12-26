@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import type { HashAlgorithm, HashSourceInput, HashSourceResult, ProjectDbHashRecord, DbHashAlgorithmSummary, ProjectDbVerificationRecord, DbVerificationResultSummary, ProjectDbHashSourceRequest, ProjectDbHashSourceResult } from "./contracts";
 
 // =============================================================================

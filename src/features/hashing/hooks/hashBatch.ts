@@ -6,7 +6,7 @@
 
 /** Batch verification, queue controls, progress and result reconciliation. */
 import { listenForJob } from "@/infrastructure/tauri/jobEvents";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/hashing/api/native";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { createSignal } from "solid-js";
 import type { ContainerInfo } from "@/types";
@@ -39,7 +39,7 @@ export function createHashBatch(
 
   const detachBatch = () => {
     if (activeBatches().some(b => !b.done) && isTauri) {
-      void invoke("hash_queue_stop").catch(() => {});
+      void native.hashQueueStop().catch(() => {});
     }
     setActiveBatches([]);
   };
@@ -59,7 +59,7 @@ export function createHashBatch(
     const current = activeBatches().find(b => !b.done && b.ready && !b.stopping);
     if (!current) return;
     try {
-      await invoke("hash_queue_" + action);
+      await native.controlQueue(action);
       updateBatch(current.id, { paused: action === "pause", stopping: action === "stop", controlError: undefined });
     } catch (err) {
       if (owner !== getGeneration()) return;
@@ -328,7 +328,7 @@ export function createHashBatch(
         }));
       }
       if (current !== getGeneration()) return;
-      const results = await invoke<{ path: string; algorithm: string; hash?: string; error?: string; driveKind?: string }[]>("batch_hash", {
+      const results = await native.batchHashWithLimits<{ path: string; algorithm: string; hash?: string; error?: string; driveKind?: string }[]>({
         files: files.map((f) => ({ path: f.path, containerType: f.container_type })),
         algorithm,
         concurrencyOverrides: hasCustomOverrides ? concurrencyOverrides : null,

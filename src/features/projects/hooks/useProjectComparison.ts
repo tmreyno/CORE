@@ -4,9 +4,9 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { createSignal } from "solid-js";
-import type { FFXProject } from "@/features/activity/hooks/useActivityTimeline";
+import type { TimelineProject as FFXProject } from "@/types/timelineProject";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 const log = logger.scope("ProjectComparison");
@@ -132,7 +132,7 @@ export function useProjectComparison() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<ProjectComparison>("project_compare", {
+      const result = await native.projectCompare<ProjectComparison>({
         project_a: projectA,
         project_b: projectB,
       });
@@ -164,7 +164,7 @@ export function useProjectComparison() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<MergeResult>("project_merge", {
+      const result = await native.projectMerge<MergeResult>({
         project_a: projectA,
         project_b: projectB,
         strategy,
@@ -194,7 +194,7 @@ export function useProjectComparison() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<FFXProject>("project_sync_bookmarks", {
+      const result = await native.projectSyncBookmarks<FFXProject>({
         target,
         source,
         overwrite,
@@ -223,7 +223,7 @@ export function useProjectComparison() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<FFXProject>("project_sync_notes", {
+      const result = await native.projectSyncNotes<FFXProject>({
         target,
         source,
         overwrite,

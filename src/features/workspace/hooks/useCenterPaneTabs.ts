@@ -20,7 +20,7 @@ import type { CenterTab, CenterTabType, CenterPaneViewMode } from "../components
 import type { DiscoveredFile, CaseDocument, ProcessedDatabase } from "@/types";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
 import { createDocumentEntry } from "@/features/projects/state/projectHelpers";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/workspace/api/native";
 import { isTauri } from "@/utils/platform";
 import { getBasename } from "@/utils/pathUtils";
 import { logger } from "@/utils/logger";
@@ -388,7 +388,7 @@ export function useCenterPaneTabs(): CenterPaneTabsState {
     const active = new Set(remaining.map(imagePath));
     for (const containerPath of new Set(closed.map(imagePath))) {
       if (!containerPath || active.has(containerPath)) continue;
-      void invoke("vfs_close_container", { containerPath }).catch((error) => {
+      void native.vfsCloseContainer({ containerPath }).catch((error) => {
         log.warn("Could not release cached image readers", error);
       });
     }

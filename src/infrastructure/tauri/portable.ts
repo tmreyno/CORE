@@ -11,7 +11,7 @@
  * for detecting and managing portable mode (zero-footprint forensic operation).
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { isTauri } from "@/utils/platform";
 
 /** Configuration for portable mode path redirection. */
@@ -52,7 +52,7 @@ export async function getPortableStatus(): Promise<PortableStatus> {
     return { isPortable: false, config: null };
   }
 
-  return invoke<PortableStatus>("portable_get_status");
+  return native.portableGetStatus<PortableStatus>();
 }
 
 /** Ensure the portable data directory structure exists. */
@@ -61,5 +61,5 @@ export async function ensurePortableDirs(): Promise<string> {
     throw new Error("Portable directory setup is available in the desktop app.");
   }
 
-  return invoke<string>("portable_ensure_dirs");
+  return native.portableEnsureDirs();
 }

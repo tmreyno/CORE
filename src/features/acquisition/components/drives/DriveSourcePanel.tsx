@@ -19,7 +19,7 @@ import {
   createMemo,
   onMount,
 } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CoreSpinner } from "@core-suite/icons";
 import {
@@ -159,7 +159,7 @@ const DriveSourcePanel: Component<DriveSourcePanelProps> = (props) => {
       loading.add(dirPath);
       setLoadingPaths(loading);
       try {
-        const entries = await invoke<FsDirEntry[]>("list_directory", { path: dirPath });
+        const entries = await native.listDirectory<FsDirEntry[]>({ path: dirPath });
         const children = new Map(dirChildren());
         children.set(dirPath, entries);
         setDirChildren(children);

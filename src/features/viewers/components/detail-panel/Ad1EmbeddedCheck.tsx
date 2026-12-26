@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/viewers/api/native";
 
 interface EmbeddedCheck {
   matched: number;
@@ -24,7 +24,7 @@ export function Ad1EmbeddedCheck(props: { path: string; busy: boolean }) {
     setError("");
     setChecking(true);
     try {
-      setResult(await invoke<EmbeddedCheck>("ad1_verify_embedded", { path: props.path }));
+      setResult(await native.ad1VerifyEmbedded<EmbeddedCheck>({ path: props.path }));
     } catch (reason) {
       setError(String(reason).replace(/^Incomplete \((.*)\)$/i, "$1"));
     } finally {

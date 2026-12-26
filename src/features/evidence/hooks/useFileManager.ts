@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { createSignal, createMemo } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import type { DiscoveredFile, TreeEntry, ContainerInfo } from "@/types";
@@ -122,7 +122,7 @@ export function useFileManager() {
 
     // Fire-and-forget initial stats fetch — don't block mount on backend response.
     // The 2-second system-stats monitor will populate stats shortly anyway.
-    invoke<SystemStats>("get_system_stats")
+    native.getSystemStats<SystemStats>()
       .then((stats) => setSystemStats(stats))
       .catch((e) => log.error("Failed to get initial system stats:", e));
     
@@ -404,7 +404,7 @@ export function useFileManager() {
       });
 
       log.debug("Invoking scan_directory_streaming");
-      const found = await invoke<number>("scan_directory_streaming", { dirPath: targetDir, recursive: !!approvedPaths || recursiveScan() });
+      const found = await native.scanDirectoryStreaming({ dirPath: targetDir, recursive: !!approvedPaths || recursiveScan() });
       // Short scans can finish before the first scheduled batch.
       flushScanBuffer();
       const count = approvedPaths ? discoveredFiles().length : found;
@@ -474,7 +474,7 @@ export function useFileManager() {
       const batch = filesToLoad.slice(i, i + BATCH_SIZE);
       const results = await Promise.allSettled(
         batch.map(file => 
-          invoke<ContainerInfo>("logical_info_fast", { inputPath: file.path })
+          native.logicalInfoFast<ContainerInfo>({ inputPath: file.path })
             .then(result => ({ file, result, ok: true as const }))
             .catch(err => {
               log.warn(`Failed to load info for ${file.filename}:`, err);
@@ -517,7 +517,7 @@ export function useFileManager() {
 
     updateFileStatus(file.path, "reading-metadata", 0);
     try {
-      const result = await invoke<ContainerInfo>("logical_info", { inputPath: file.path, includeTree });
+      const result = await native.logicalInfo<ContainerInfo>({ inputPath: file.path, includeTree });
       setFileInfoMap(prev => {
         const m = new Map(prev);
         m.set(file.path, result);
@@ -575,7 +575,7 @@ export function useFileManager() {
       
       const results = await Promise.allSettled(
         batch.map(file =>
-          invoke<ContainerInfo>("logical_info", { inputPath: file.path, includeTree: false })
+          native.logicalInfo<ContainerInfo>({ inputPath: file.path, includeTree: false })
             .then(result => ({ file, result, ok: true as const }))
             .catch(err => {
               log.warn(`Failed to load info for ${file.filename}:`, err);

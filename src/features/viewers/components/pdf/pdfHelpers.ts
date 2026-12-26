@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { getDocument, type PDFDocumentProxy, type PDFPageProxy } from "pdfjs-dist";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/viewers/api/native";
 import { logger } from "@/utils/logger";
 import type { HashSourceInput } from "@/api/commands";
 const log = logger.scope("PdfHelpers");
@@ -45,8 +45,8 @@ async function readBinaryFileChunked(
   source?: HashSourceInput | null
 ): Promise<Uint8Array> {
   const info = source
-    ? await invoke<BinaryInfo>("viewer_get_binary_info_source", { source })
-    : await invoke<BinaryInfo>("viewer_get_binary_info", { path });
+    ? await native.viewerGetBinaryInfoSource<BinaryInfo>({ source })
+    : await native.viewerGetBinaryInfo<BinaryInfo>({ path });
   if (!Number.isSafeInteger(info.size)) {
     throw new Error(`PDF is too large to load in this browser process: ${info.size} bytes`);
   }
@@ -63,12 +63,12 @@ async function readBinaryFileChunked(
   while (offset < info.size) {
     const chunkSize = Math.min(PDF_READ_CHUNK_SIZE, info.size - offset);
     const chunk = source
-      ? await invoke<BinaryBase64Chunk>("viewer_read_binary_source_base64_chunk", {
+      ? await native.viewerReadBinarySourceBase64Chunk<BinaryBase64Chunk>({
           source,
           offset,
           size: chunkSize,
         })
-      : await invoke<BinaryBase64Chunk>("viewer_read_binary_base64_chunk", {
+      : await native.viewerReadBinaryBase64Chunk<BinaryBase64Chunk>({
           path,
           offset,
           size: chunkSize,

@@ -5,7 +5,8 @@
 // =============================================================================
 
 /** Reference lookup, verification and persistence shared by single and batch hashing. */
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/hashing/api/native";
 import type { ContainerInfo, DiscoveredFile } from "@/types";
 import { normalizeError } from "@/utils";
 import { logAuditAction } from "@/utils/telemetry";
@@ -43,7 +44,7 @@ export function createHashResults(deps: UseHashComputationDeps, getGeneration: (
     const owner = getGeneration();
     const hashRecordId = generateId();
     try {
-      await invoke("project_db_insert_hash", {
+      await native.projectDbInsertHash({
         hash: {
           id: hashRecordId,
           fileId: filePath,
@@ -57,7 +58,7 @@ export function createHashResults(deps: UseHashComputationDeps, getGeneration: (
 
       if (owner !== getGeneration()) return;
       if (comparisonSource === "stored" && verified !== null && verifiedAgainst) {
-        await invoke("project_db_insert_verification", {
+        await native.projectDbInsertVerification({
           v: {
             id: generateId(),
             hashId: hashRecordId,
@@ -81,7 +82,7 @@ export function createHashResults(deps: UseHashComputationDeps, getGeneration: (
     const isAd1 = /\.ad1$/i.test(file.filename);
     if (!isAd1 && collectStoredHashes(file.path, cached).length) return cached;
     try {
-      return await invoke<ContainerInfo>("logical_info_fast", { inputPath: file.path });
+      return await commonNative.logicalInfoFast<ContainerInfo>({ inputPath: file.path });
     } catch (error) {
       log.warn("Could not read reference hashes", error);
       if (isAd1) throw error;

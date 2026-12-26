@@ -4,7 +4,7 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import type { HashSourceInput, ArtifactExtractionOptions, NormalizedArtifact, DbNormalizedArtifact, DbArtifactCategorySummary, DbArtifactEvidenceSummary, DbArtifactExtractorSummary, ProjectDbExtractArtifactRequest, ProjectDbExtractArtifactResult, ProjectDbCollectSystemIdentityRequest, ProjectDbCollectSystemIdentityResult, ProjectDbCollectBinaryArtifactsRequest, ProjectDbCollectBinaryArtifactsResult, DbSourceAnalysisRecord, DbSourceAnalysisCategorySummary, ProjectDbAnalyzeSourceRequest, ProjectDbAnalyzeSourceResult } from "./contracts";
 
 // =============================================================================

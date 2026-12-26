@@ -11,7 +11,7 @@
  * plus canonical JSON package import/export.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/reporting/api/native";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -95,7 +95,7 @@ export async function exportEvidenceCollectionPdf(
     if (!path) return null;
 
     // Generate PDF
-    const outputPath = await invoke<string>("generate_report", {
+    const outputPath = await native.generateReport({
       report,
       format: "Pdf",
       outputPath: path,
@@ -156,9 +156,7 @@ export async function exportEvidenceCollection(
     if (!path) return null;
 
     if (format === "json") {
-      const outputPath = await invoke<string>(
-        "project_db_export_evidence_collection_package",
-        {
+      const outputPath = await native.projectDbExportEvidenceCollectionPackage({
           collectionId,
           outputPath: path,
         },
@@ -168,7 +166,7 @@ export async function exportEvidenceCollection(
       return outputPath;
     }
 
-    const outputPath = await invoke<string>("export_evidence_collection", {
+    const outputPath = await native.exportEvidenceCollection({
       data,
       caseNumber: caseNumber || "",
       format,
@@ -206,9 +204,7 @@ export async function importEvidenceCollectionPackage(): Promise<EvidenceCollect
       return null;
     }
 
-    const summary = await invoke<EvidenceCollectionPackageImportSummary>(
-      "project_db_import_evidence_collection_package",
-      { inputPath: selected },
+    const summary = await native.projectDbImportEvidenceCollectionPackage<EvidenceCollectionPackageImportSummary>({ inputPath: selected },
     );
 
     log.info("Evidence collection package imported:", summary);

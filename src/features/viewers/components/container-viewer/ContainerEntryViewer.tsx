@@ -14,7 +14,7 @@
 
 import { createSignal, createEffect, Show, untrack, createMemo } from "solid-js";
 import { CoreSpinner } from "@core-suite/icons";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/viewers/api/native";
 import { logger } from "@/utils/logger";
 import {
   getExtension,
@@ -285,7 +285,7 @@ export function ContainerEntryViewer(props: ContainerEntryViewerProps) {
           isDiskFile: props.entry.isDiskFile,
           size: props.entry.size,
         });
-        filePath = await invoke<string>("container_extract_entry_to_temp", {
+        filePath = await native.containerExtractEntryToTemp({
           containerPath: props.entry.containerPath,
           entryPath: props.entry.entryPath,
           entrySize: props.entry.size,

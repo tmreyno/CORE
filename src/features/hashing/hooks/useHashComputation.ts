@@ -16,7 +16,7 @@
  * from state management (useHashHistory.ts).
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/hashing/api/native";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import type { Accessor, Setter } from "solid-js";
@@ -319,14 +319,12 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
     try {
       const evidenceFile = evidenceFileRecordForHashTarget(parentFile, entry);
-      const projectDbOpen = await invoke<boolean>("project_db_is_open").catch(() => false);
+      const projectDbOpen = await native.projectDbIsOpen().catch(() => false);
       if (current !== generation) return;
       let hashResult: HashSourceResult;
 
       if (projectDbOpen) {
-        const persisted = await invoke<ProjectDbHashSourceResult>(
-          "project_db_hash_source_and_insert",
-          {
+        const persisted = await native.projectDbHashSourceAndInsert<ProjectDbHashSourceResult>({
             request: {
               source,
               algorithm,
@@ -337,7 +335,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
         );
         hashResult = persisted.hashResult;
       } else {
-        hashResult = await invoke<HashSourceResult>("hash_source", {
+        hashResult = await native.hashSource<HashSourceResult>({
           source,
           algorithm,
         });

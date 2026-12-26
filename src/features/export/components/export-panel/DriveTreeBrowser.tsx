@@ -19,7 +19,7 @@ import {
   createMemo,
   onMount,
 } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { CoreSpinner } from "@core-suite/icons";
 import {
   HiOutlineCircleStack,
@@ -236,7 +236,7 @@ export function DriveTreeBrowser(props: DriveTreeBrowserProps) {
       prevErrors.delete(dirPath);
       setErrorPaths(prevErrors);
       try {
-        const entries = await invoke<FsDirEntry[]>("list_directory", { path: dirPath });
+        const entries = await native.listDirectory<FsDirEntry[]>({ path: dirPath });
         const children = new Map(dirChildren());
         children.set(dirPath, entries);
         setDirChildren(children);

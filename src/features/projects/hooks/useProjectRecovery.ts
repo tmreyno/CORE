@@ -4,9 +4,9 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import { createSignal } from "solid-js";
-import type { FFXProject } from "@/features/activity/hooks/useActivityTimeline";
+import type { TimelineProject as FFXProject } from "@/types/timelineProject";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
 const log = logger.scope("ProjectRecovery");
@@ -126,7 +126,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<string>("project_create_backup", {
+      const result = await native.projectCreateBackup({
         project_path: projectPath,
         backup_type: backupType,
         user: user ?? null,
@@ -152,7 +152,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<string>("project_create_version", {
+      const result = await native.projectCreateVersion({
         project_path: projectPath,
       });
       // Refresh version list
@@ -176,7 +176,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<BackupFile[]>("project_list_versions", {
+      const result = await native.projectListVersions<BackupFile[]>({
         project_path: projectPath,
       });
       setVersions(result);
@@ -200,7 +200,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<RecoveryInfo>("project_check_recovery", {
+      const result = await native.projectCheckRecovery<RecoveryInfo>({
         project_path: projectPath,
       });
       setRecoveryInfo(result);
@@ -223,7 +223,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<FFXProject>("project_recover_autosave", {
+      const result = await native.projectRecoverAutosave<FFXProject>({
         project_path: projectPath,
       });
       return result;
@@ -245,7 +245,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      await invoke<void>("project_clear_autosave", {
+      await native.projectClearAutosave({
         project_path: projectPath,
       });
       return true;
@@ -267,7 +267,7 @@ export function useProjectRecovery() {
     try {
       setLoading(true);
       setError(null);
-      const result = await invoke<ProjectHealth>("project_check_health", {
+      const result = await native.projectCheckHealth<ProjectHealth>({
         project_path: projectPath,
       });
       setHealth(result);

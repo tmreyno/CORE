@@ -11,7 +11,7 @@ import { mockInvoke } from "@/__tests__/setup";
 import type { DbNormalizedArtifact } from "@/api/commands";
 import type { DiscoveredFile } from "@/types";
 import { notifyArtifactsUpdated } from "@/utils/artifactEvents";
-import { ToastProvider } from "./Toast";
+import { ToastProvider } from "@/shared/components/Toast";
 
 vi.mock("@/utils/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/utils/platform")>()),

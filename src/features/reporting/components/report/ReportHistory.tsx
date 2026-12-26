@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { isTauri } from "@/utils/platform";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/reporting/api/native";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { DbReportRecord } from "@/types/projectDb";
 import type { ProjectReportRecord } from "@/types/project";
@@ -30,7 +30,7 @@ export function ReportHistory(props: {
       try {
         if (isTauri)
           setHistory(
-            (await invoke<DbReportRecord[]>("project_db_get_reports")) ?? [],
+            (await native.projectDbGetReports<DbReportRecord[]>()) ?? [],
           );
       } finally {
         setLoading(false);
@@ -130,7 +130,7 @@ export function ReportHistory(props: {
                         class="btn btn-secondary btn-sm"
                         onClick={() =>
                           run(() =>
-                            invoke("open_report_document", { path: path() }),
+                            native.openReportDocument({ path: path() }),
                           )
                         }
                       >

@@ -12,7 +12,7 @@
  */
 
 import { createSignal, Accessor } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/evidence/api/native";
 import type { NestedContainerEntry, NestedContainerInfo } from "@/types";
 import { logger } from "@/utils/logger";
 import { isTauri } from "@/utils/platform";
@@ -155,7 +155,7 @@ export function useNestedContainers(): UseNestedContainersReturn {
     
     const loadPromise = (async (): Promise<NestedContainerEntry[]> => {
       try {
-        const entries = await invoke<NestedContainerEntry[]>("nested_container_get_tree", {
+        const entries = await native.nestedContainerGetTree<NestedContainerEntry[]>({
           parentContainerPath: parentPath,
           nestedEntryPath: nestedPath,
         });
@@ -201,7 +201,7 @@ export function useNestedContainers(): UseNestedContainersReturn {
 
     const loadPromise = (async (): Promise<NestedContainerInfo | null> => {
       try {
-        const info = await invoke<NestedContainerInfo>("nested_container_get_info", {
+        const info = await native.nestedContainerGetInfo<NestedContainerInfo>({
           parentContainerPath: parentPath,
           nestedEntryPath: nestedPath,
         });
@@ -260,7 +260,7 @@ export function useNestedContainers(): UseNestedContainersReturn {
 
     inFlightClear = (async (): Promise<void> => {
       try {
-        await invoke("nested_container_clear_cache");
+        await native.nestedContainerClearCache();
         setNestedEntriesCache(new Map());
         setNestedInfoCache(new Map());
         setExpandedNestedPaths(new Set<string>());

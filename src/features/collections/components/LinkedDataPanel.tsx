@@ -17,7 +17,7 @@
  */
 
 import { Show, For, createSignal, createMemo } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/api/native";
 import { save } from "@tauri-apps/plugin-dialog";
 import { LinkedDataTree, type LinkedDataNode } from "./LinkedDataTree";
 import {
@@ -167,7 +167,7 @@ export function LinkedDataPanel(props: LinkedDataPanelProps) {
       const lines = flat.map(
         (r) => `${r.depth},${csvEsc(r.type)},${csvEsc(r.label)},${csvEsc(r.sublabel)}`,
       );
-      await invoke("write_text_file", { path, content: [header, ...lines].join("\n") });
+      await native.writeTextFile({ path, content: [header, ...lines].join("\n") });
     } catch (e) {
       log.error("Export linked data failed:", e);
     }

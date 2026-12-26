@@ -14,7 +14,8 @@
 import { createSignal, createEffect, createMemo, on, type Accessor, type Setter } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { findCaseDocuments } from "@/features/discovery/discovery";
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/projects/api/native";
 import { logger } from "@/utils/logger";
 import { getBasename, joinPath } from "@/utils/pathUtils";
 import { checkPathWritable } from "@/features/acquisition/api/drives";
@@ -187,7 +188,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
     try {
       log.debug(" Discovering evidence files in:", path);
-      const files = await invoke<string[]>("discover_evidence_files", {
+      const files = await native.discoverEvidenceFiles({
         dirPath: path,
         recursive: true,
       });
@@ -210,7 +211,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
 
     try {
       log.debug(" Discovering processed databases in:", path);
-      const dbs = await invoke<ProcessedDatabase[]>("scan_for_processed_databases", {
+      const dbs = await native.scanForProcessedDatabases<ProcessedDatabase[]>({
         dirPath: path,
       });
       log.debug(" Found processed databases:", dbs.length);
@@ -291,9 +292,9 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       for (const subdir of commonEvidencePaths) {
         const testPath = joinPath(projectRoot, subdir);
         try {
-          const exists = await invoke<boolean>("path_exists", { path: testPath });
+          const exists = await commonNative.pathExists({ path: testPath });
           if (exists) {
-            const isDir = await invoke<boolean>("path_is_directory", { path: testPath });
+            const isDir = await commonNative.pathIsDirectory({ path: testPath });
             if (isDir) evidenceMatches.push(testPath);
           }
         } catch (e) {
@@ -308,9 +309,9 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         for (const subdir of commonProcessedPaths) {
           const testPath = joinPath(projectRoot, subdir);
           try {
-            const exists = await invoke<boolean>("path_exists", { path: testPath });
+            const exists = await commonNative.pathExists({ path: testPath });
             if (exists) {
-              const isDir = await invoke<boolean>("path_is_directory", { path: testPath });
+              const isDir = await commonNative.pathIsDirectory({ path: testPath });
               if (isDir) processedMatches.push(testPath);
             }
           } catch (e) {
@@ -323,9 +324,9 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
         for (const subdir of commonCaseDocPaths) {
           const testPath = joinPath(projectRoot, subdir);
           try {
-            const exists = await invoke<boolean>("path_exists", { path: testPath });
+            const exists = await commonNative.pathExists({ path: testPath });
             if (exists) {
-              const isDir = await invoke<boolean>("path_is_directory", { path: testPath });
+              const isDir = await commonNative.pathIsDirectory({ path: testPath });
               if (isDir) caseDocMatches.push(testPath);
             }
           } catch (e) {
@@ -394,12 +395,12 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
     try {
       const template = isAcquireEdition() ? acquireFolderTemplate : caseFolderTemplate;
       const templateJson = JSON.stringify(template);
-      const result = await invoke<{
+      const result = await native.createFoldersFromTemplate<{
         createdCount: number;
         existingCount: number;
         rolePaths: Record<string, string>;
         allPaths: string[];
-      }>("create_folders_from_template", {
+      }>({
         templateJson: templateJson,
         rootPath: rootPath,
         caseName: null,
@@ -634,7 +635,7 @@ export function useWizardState(props: ProjectSetupWizardProps): WizardState {
       });
 
       try {
-        const hashes = await invoke<StoredHash[]>("get_stored_hashes_only", {
+        const hashes = await native.getStoredHashesOnly<StoredHash[]>({
           inputPath: filePath,
         });
         if (activeHashLoad !== hashMap) return;

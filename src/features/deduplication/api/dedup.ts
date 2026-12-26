@@ -10,7 +10,7 @@
  * Wraps Tauri invoke calls with proper TypeScript types.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/infrastructure/tauri/invoke";
 import { isTauri } from "@/utils/platform";
 
 const BROWSER_DEDUP_MESSAGE =

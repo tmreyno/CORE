@@ -13,7 +13,8 @@
  * so the tree shows container type badges, hash status, device IDs, and more.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import * as commonNative from "@/api/native";
+import * as native from "@/features/collections/api/native";
 import type {
   DbCocItem,
   DbCollectedItem,
@@ -37,7 +38,7 @@ async function fetchEvidenceFiles(): Promise<Map<string, DbEvidenceFile>> {
   if (!isTauri) return new Map();
 
   try {
-    const files = await invoke<DbEvidenceFile[]>("project_db_get_evidence_files");
+    const files = await native.projectDbGetEvidenceFiles<DbEvidenceFile[]>();
     const map = new Map<string, DbEvidenceFile>();
     for (const f of files) {
       map.set(f.id, f);
@@ -58,18 +59,14 @@ async function fetchHashesForFile(fileId: string): Promise<{
   if (!isTauri) return { hashStatus: "none" };
 
   try {
-    const hashes = await invoke<DbProjectHash[]>(
-      "project_db_get_hashes_for_file",
-      { fileId },
+    const hashes = await native.projectDbGetHashesForFile<DbProjectHash[]>({ fileId },
     );
     if (hashes.length === 0) return { hashStatus: "none" };
 
     // Check for verification records
     for (const hash of hashes) {
       try {
-        const verifications = await invoke<DbProjectVerification[]>(
-          "project_db_get_verifications_for_hash",
-          { hashId: hash.id },
+        const verifications = await native.projectDbGetVerificationsForHash<DbProjectVerification[]>({ hashId: hash.id },
         );
         if (verifications.length > 0) {
           const latest = verifications[verifications.length - 1];
@@ -100,9 +97,7 @@ async function fetchCollection(collectionId: string): Promise<DbEvidenceCollecti
   if (!isTauri) return null;
 
   try {
-    const collections = await invoke<DbEvidenceCollection[]>(
-      "project_db_get_evidence_collections",
-      { caseNumber: null },
+    const collections = await commonNative.projectDbGetEvidenceCollections<DbEvidenceCollection[]>({ caseNumber: null },
     );
     return collections.find((c) => c.id === collectionId) ?? null;
   } catch {
@@ -191,8 +186,8 @@ export async function buildLinkedDataTree(
   try {
     // Parallel fetch: collected items, COC items, evidence files, collection record
     const [collectedItems, cocItems, evidenceFileMap, collection] = await Promise.all([
-      invoke<DbCollectedItem[]>("project_db_get_collected_items", { collectionId }).catch(() => [] as DbCollectedItem[]),
-      invoke<DbCocItem[]>("project_db_get_coc_items", { caseNumber: caseNumber || null }).catch(() => [] as DbCocItem[]),
+      commonNative.projectDbGetCollectedItems<DbCollectedItem[]>({ collectionId }).catch(() => [] as DbCollectedItem[]),
+      commonNative.projectDbGetCocItems<DbCocItem[]>({ caseNumber: caseNumber || null }).catch(() => [] as DbCocItem[]),
       fetchEvidenceFiles(),
       fetchCollection(collectionId),
     ]);

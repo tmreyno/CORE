@@ -12,7 +12,7 @@
  */
 
 import { Component, createSignal, createResource, For, Show } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import * as native from "@/features/projects/api/native";
 import {
   HiOutlineDevicePhoneMobile,
   HiOutlineComputerDesktop,
@@ -97,7 +97,7 @@ async function fetchTemplates(): Promise<TemplateSummary[]> {
   }
 
   try {
-    return await invoke<TemplateSummary[]>("template_list");
+    return await native.templateList<TemplateSummary[]>();
   } catch (err) {
     log.warn("Failed to load templates:", err);
     return [];
