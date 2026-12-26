@@ -53,13 +53,27 @@ fn write_line(
 /// page. The caller can bind the export to the displayed search snapshot.
 pub fn export_results(
     index: &SearchIndex,
-    mut options: query::SearchOptions,
+    options: query::SearchOptions,
     destination: &Path,
     expected_snapshot: Option<&str>,
 ) -> Result<ExportReceipt, String> {
+    export_tracked(index, options, destination, expected_snapshot, None)
+}
+
+pub(crate) fn export_tracked(
+    index: &SearchIndex,
+    mut options: query::SearchOptions,
+    destination: &Path,
+    expected_snapshot: Option<&str>,
+    attempt: Option<&super::export_history::Attempt>,
+) -> Result<ExportReceipt, String> {
     options.cursor = None;
     options.limit = 10_000;
-    export_pages(index, options, destination, expected_snapshot)
+    let result = export_pages(index, options, destination, expected_snapshot, attempt);
+    if let (Some(attempt), Err(error)) = (attempt, &result) {
+        attempt.fail(error).map_err(|e| format!("{error}. {e}"))?;
+    }
+    result
 }
 
 fn export_pages(
@@ -67,6 +81,7 @@ fn export_pages(
     mut options: query::SearchOptions,
     destination: &Path,
     expected_snapshot: Option<&str>,
+    attempt: Option<&super::export_history::Attempt>,
 ) -> Result<ExportReceipt, String> {
     let parent = destination
         .parent()
@@ -114,10 +129,18 @@ fn export_pages(
         .suffix(".partial")
         .tempfile_in(parent)
         .map_err(io_error)?;
+    if let Some(attempt) = attempt {
+        attempt.start(destination, stage.path(), &header)?;
+    }
     let mut digest = Sha256::new();
     {
         let mut writer = BufWriter::with_capacity(128 * 1024, stage.as_file());
         write_line(&mut writer, &mut digest, &header)?;
+        #[cfg(test)]
+        if std::env::var("CORE_TEST_SEARCH_EXIT").as_deref() == Ok("header") {
+            writer.flush().map_err(io_error)?;
+            crash_at("header");
+        }
         // Keep only fixed-size fingerprints across pages. Never let a repeated
         // document compensate for a missing result in an otherwise valid count.
         let mut seen = HashSet::<[u8; 32]>::new();
@@ -173,14 +196,37 @@ fn export_pages(
     if query::snapshot(&index.searcher(), &options)? != snapshot {
         return Err("Search index changed before export completed. Refresh and retry.".into());
     }
-    stage
-        .persist_noclobber(destination)
-        .map_err(|e| io_error(e.error))?;
-    Ok(ExportReceipt {
+    let receipt = ExportReceipt {
         path: destination.to_owned(),
         sha256: hex::encode(expected),
         total_hits,
-    })
+    };
+    let bytes = stage.as_file().metadata().map_err(io_error)?.len();
+    let publish = || {
+        #[cfg(test)]
+        crash_at("prepared");
+        stage
+            .persist_noclobber(destination)
+            .map_err(|e| io_error(e.error))?;
+        #[cfg(test)]
+        crash_at("published");
+        Ok(())
+    };
+    if let Some(attempt) = attempt {
+        attempt.publish(&receipt, bytes, publish)?;
+    } else {
+        publish()?;
+    }
+    #[cfg(test)]
+    crash_at("committed");
+    Ok(receipt)
+}
+
+#[cfg(test)]
+fn crash_at(point: &str) {
+    if std::env::var("CORE_TEST_SEARCH_EXIT").as_deref() == Ok(point) {
+        std::process::exit(78);
+    }
 }
 
 #[cfg(test)]
@@ -221,7 +267,7 @@ mod tests {
     fn exports_every_page_once_and_escapes_newlines() {
         let (root, index, options) = fixture();
         let path = root.path().join("result.jsonl");
-        let receipt = export_pages(&index, options, &path, None).unwrap();
+        let receipt = export_pages(&index, options, &path, None, None).unwrap();
         let data = fs::read_to_string(&path).unwrap();
         assert_eq!(receipt.sha256, hex::encode(Sha256::digest(&data)));
         assert_eq!(receipt.total_hits, 7);

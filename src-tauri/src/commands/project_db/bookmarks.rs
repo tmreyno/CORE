@@ -7,7 +7,8 @@
 //! Tauri commands for bookmarks, notes, and tags.
 
 use super::with_project_db;
-use crate::project_db::{DbBookmark, DbNote, DbTag, DbTagAssignment};
+use crate::project_db::{DbAnnotationRecovery, DbBookmark, DbNote, DbTag, DbTagAssignment};
+use std::collections::HashMap;
 
 const MAX_WORKFLOW_RESPONSE_ROWS: usize = 10_000;
 const MAX_WORKFLOW_FIELD_CHARS: usize = 4096;
@@ -18,14 +19,47 @@ const WORKFLOW_TRUNCATED_SUFFIX: &str = "... [truncated]";
 // Bookmark Commands
 // =============================================================================
 
+/// Recover only edits committed against the exact manifest being loaded.
+#[tauri::command]
+pub fn project_db_recover_annotations(
+    window: tauri::Window,
+    generation: String,
+) -> Result<Option<DbAnnotationRecovery>, String> {
+    with_project_db(window.label(), |db| db.recover_annotations(&generation))
+}
+
+// Display limits must never truncate the persisted evidence locator, context,
+// or body. Reject an oversized write before starting its SQLite transaction.
+fn check_annotation_size(value: &impl serde::Serialize) -> Result<(), String> {
+    if serde_json::to_vec(value).map_err(|e| e.to_string())?.len() as u64
+        > crate::project::PROJECT_FILE_READ_MAX_BYTES
+    {
+        return Err("Annotation exceeds the project size limit".into());
+    }
+    Ok(())
+}
+
 /// Insert or update a bookmark.
 #[tauri::command]
 pub fn project_db_upsert_bookmark(
     window: tauri::Window,
     bookmark: DbBookmark,
+    generations: Option<Vec<String>>,
+    labels: Option<Vec<String>>,
 ) -> Result<(), String> {
-    let bookmark = bounded_bookmark(bookmark);
-    with_project_db(window.label(), |db| db.upsert_bookmark(&bookmark))
+    check_annotation_size(&(&bookmark, &generations, &labels))?;
+    if let Some(json) = &bookmark.context {
+        serde_json::from_str::<HashMap<String, serde_json::Value>>(json)
+            .map_err(|e| format!("Invalid bookmark context: {e}"))?;
+    }
+    with_project_db(window.label(), |db| match generations.as_deref() {
+        Some(generation) => db.upsert_bookmark_for_snapshot(
+            &bookmark,
+            Some(generation),
+            labels.as_deref().unwrap_or_default(),
+        ),
+        None => db.upsert_bookmark(&bookmark),
+    })
 }
 
 /// Get all bookmarks.
@@ -42,8 +76,14 @@ pub fn project_db_get_bookmarks(window: tauri::Window) -> Result<Vec<DbBookmark>
 
 /// Delete a bookmark.
 #[tauri::command]
-pub fn project_db_delete_bookmark(window: tauri::Window, id: String) -> Result<(), String> {
-    with_project_db(window.label(), |db| db.delete_bookmark(&id))
+pub fn project_db_delete_bookmark(
+    window: tauri::Window,
+    id: String,
+    generations: Option<Vec<String>>,
+) -> Result<(), String> {
+    with_project_db(window.label(), |db| {
+        db.delete_bookmark(&id, generations.as_deref())
+    })
 }
 
 // =============================================================================
@@ -52,9 +92,22 @@ pub fn project_db_delete_bookmark(window: tauri::Window, id: String) -> Result<(
 
 /// Insert or update a note.
 #[tauri::command]
-pub fn project_db_upsert_note(window: tauri::Window, note: DbNote) -> Result<(), String> {
-    let note = bounded_note(note);
-    with_project_db(window.label(), |db| db.upsert_note(&note))
+pub fn project_db_upsert_note(
+    window: tauri::Window,
+    note: DbNote,
+    generations: Option<Vec<String>>,
+    labels: Option<Vec<String>>,
+    context: Option<HashMap<String, serde_json::Value>>,
+) -> Result<(), String> {
+    check_annotation_size(&(&note, &generations, &labels, &context))?;
+    with_project_db(window.label(), |db| {
+        db.upsert_note(
+            &note,
+            generations.as_deref(),
+            labels.as_deref().unwrap_or_default(),
+            context.as_ref(),
+        )
+    })
 }
 
 /// Get all notes.
@@ -71,8 +124,14 @@ pub fn project_db_get_notes(window: tauri::Window) -> Result<Vec<DbNote>, String
 
 /// Delete a note.
 #[tauri::command]
-pub fn project_db_delete_note(window: tauri::Window, id: String) -> Result<(), String> {
-    with_project_db(window.label(), |db| db.delete_note(&id))
+pub fn project_db_delete_note(
+    window: tauri::Window,
+    id: String,
+    generations: Option<Vec<String>>,
+) -> Result<(), String> {
+    with_project_db(window.label(), |db| {
+        db.delete_note(&id, generations.as_deref())
+    })
 }
 
 // =============================================================================
@@ -81,9 +140,16 @@ pub fn project_db_delete_note(window: tauri::Window, id: String) -> Result<(), S
 
 /// Insert or update a tag definition.
 #[tauri::command]
-pub fn project_db_upsert_tag(window: tauri::Window, tag: DbTag) -> Result<(), String> {
-    let tag = bounded_tag(tag);
-    with_project_db(window.label(), |db| db.upsert_tag(&tag))
+pub fn project_db_upsert_tag(
+    window: tauri::Window,
+    tag: DbTag,
+    generations: Option<Vec<String>>,
+) -> Result<(), String> {
+    check_annotation_size(&(&tag, &generations))?;
+    with_project_db(window.label(), |db| match generations.as_deref() {
+        Some(generation) => db.upsert_tag_for_snapshot(&tag, Some(generation)),
+        None => db.upsert_tag(&tag),
+    })
 }
 
 /// Get all tags.
@@ -99,8 +165,14 @@ pub fn project_db_get_tags(window: tauri::Window) -> Result<Vec<DbTag>, String> 
 
 /// Delete a tag and its assignments.
 #[tauri::command]
-pub fn project_db_delete_tag(window: tauri::Window, id: String) -> Result<(), String> {
-    with_project_db(window.label(), |db| db.delete_tag(&id))
+pub fn project_db_delete_tag(
+    window: tauri::Window,
+    id: String,
+    generations: Option<Vec<String>>,
+) -> Result<(), String> {
+    with_project_db(window.label(), |db| {
+        db.delete_tag(&id, generations.as_deref())
+    })
 }
 
 /// Assign a tag to a target.

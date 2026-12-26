@@ -15,6 +15,7 @@ import { evidenceEvents, savedFocus } from "./components/examination/navigation"
 import { timelineInstant } from "./utils/timelineOrder";
 import type { ExaminationFinding } from "./components/examination/types";
 import { CoverageDashboard } from "./components/project-dashboard/CoverageDashboard";
+import { createIntegrityReview, IntegrityContext } from "./components/integrity/integrity";
 import { ProjectHealth } from "./components/project-dashboard/ProjectHealth";
 import { IndexControls, indexingLabel } from "./components/search/IndexControls";
 import { useEvidenceAvailability } from "./hooks/useEvidenceAvailability";
@@ -38,7 +39,7 @@ import type { DiscoveredFile } from "./types";
 import type { ViewerMetadata } from "./types/viewerMetadata";
 import { ViewerContext,ViewerMemory } from "./components/investigation/viewerMemory";
 import { FileReview,Resume,Timeline,timelineEntry,restoreFiles,fileKey,layouts,layoutDefaults,ReviewDecision,eventGroup,type ReviewFile,type Layout,type SavedLayout,type Verdict } from "./components/investigation/Workspace";
-import { entryTarget,resolveEntry } from "./components/bookmarks/entryTarget";
+import { entryTarget, integrityTarget, resolveEntry, resolveIntegrityTarget } from "./components/bookmarks/entryTarget";
 import { BookmarkEditDialog } from "./components/bookmarks/BookmarkEditDialog";
 import type { SelectedEntry } from "./components/EvidenceTree";
 import { createPreferences, getPreference, getRecentProjects } from "./components/preferences";
@@ -128,6 +129,7 @@ function App() {
   const searchIndex = useSearchIndex({
     hasProject: () => !!projectManager.hasProject(),
     projectPath: () => projectManager.projectPath(),
+    projectId: () => projectManager.project()?.project_id,
     discoveredFilePaths: () => fileManager.discoveredFiles().map(f => f.path),
     scanningEvidence: fileManager.scanningEvidence,
     scanSucceeded: () => fileManager.statusKind() === "ok",
@@ -203,7 +205,11 @@ function App() {
   // Save and activity updates replace the project object. Only a change of case
   // should discard navigation, report state and the return link to search.
   const caseIdentity = createMemo(() => projectManager.project()?.project_id);
-  const restoredWorkspace = createMemo(on(caseIdentity, () => readWorkspace(projectManager.project()?.ui_state)));
+  // Copies can share an ID. A reopened case also gets a fresh session.
+  const workspaceOwner = createMemo(() => JSON.stringify([
+    caseIdentity(), projectManager.projectPath(), projectManager.currentSessionId()
+  ]));
+  const restoredWorkspace = createMemo(on(workspaceOwner, () => readWorkspace(projectManager.project()?.ui_state)));
   const [findingsFilter,setFindingsFilter] = createSignal("");
   const [pendingOnly,setPendingOnly] = createSignal(false);
   const [reviewedSources,setReviewedSources] = createSignal(new Set<string>());
@@ -214,13 +220,41 @@ function App() {
   let captureSearch: (()=>SearchResume) | undefined;
   let searchOwner: string | undefined;
   const availability = useEvidenceAvailability(caseIdentity, fileManager.discoveredFiles, fileManager.scanningEvidence);
-  createEffect(on(caseIdentity, () => {
+  // A completed check may land after the save snapshot was captured.
+  // Carry the dirty flag through that save only for the same project session.
+  let integrityEditDuringSave: string | undefined;
+  const integrityChanged = () => {
+    if (projectManager.loading()) integrityEditDuringSave = workspaceOwner();
+    else reviewChanged();
+  };
+  createEffect(on(projectManager.loading, loading => {
+    if (loading || !integrityEditDuringSave) return;
+    if (integrityEditDuringSave === workspaceOwner()) projectManager.markModified();
+    integrityEditDuringSave = undefined;
+  }));
+  const integrity = createIntegrityReview({
+    files: fileManager.discoveredFiles,
+    changed: integrityChanged,
+    blocked: () => fileManager.busy() || fileManager.scanningEvidence() || searchIndex.indexing()
+      || Array.from(fileManager.fileStatusMap().values()).some(s=>s.status==="hashing"),
+    invalidate: path => {
+      if (!hashManager.fileHashMap().has(path)) return;
+      const hashes = new Map(hashManager.fileHashMap());
+      hashes.delete(path);
+      hashManager.setFileHashMap(hashes);
+      integrityChanged();
+    },
+    audit: (path, description) => projectManager.logActivity("file", "integrity", description, path),
+  });
+  createEffect(on(workspaceOwner, () => {
     setReportsVisible(false);
     setOverview(false);
+    setShowReportWizard(false);
     setRevision(undefined);
     setIssued(undefined);
     setSelectedFindings(undefined);
     const saved = restoredWorkspace();
+    integrity.restore(saved?.integrity);
     setBookmarkNotesTab(saved?.findingsTab ?? "all");
     setFindingsFilter(saved?.findingsFilter ?? "");
     setPendingOnly(saved?.pendingOnly ?? false);
@@ -420,7 +454,7 @@ function App() {
   const [cursor, setCursor] = createSignal(-1);
   const textPositions = new TextPositions(()=>reviewChanged());
   const reviewModes = new Map<string, ReturnType<typeof entryContentViewMode>>();
-  createEffect(on(caseIdentity, () => {
+  createEffect(on(workspaceOwner, () => {
     setTrail([]); setCursor(-1); reviewModes.clear(); textPositions.clear();
     const saved = restoredWorkspace();
     saved?.positions.forEach(([key,pos])=>textPositions.set(key,pos));
@@ -890,8 +924,9 @@ function App() {
       version:1, center:reportsVisible() ? "reports" : overview() ? "dashboard" : "viewer", panelMode:leftPanelMode(),findingsTab:bookmarkNotesTab(),
       findingsFilter:findingsFilter(), pendingOnly:pendingOnly(),
       modes:[...modes],positions:[...textPositions].slice(-100),
-      search:(searchOwner === caseIdentity() ? captureSearch?.() : undefined) ?? restoredWorkspace()?.search, lastResult:lastResult(),
+      search:(searchOwner === workspaceOwner() ? captureSearch?.() : undefined) ?? restoredWorkspace()?.search, lastResult:lastResult(),
       reviewedSources:[...reviewedSources()],
+      integrity: integrity.snapshot(),
       viewerPositions:viewerMemory.snapshot(),fileReviews:[...records().values()],
       layout:layout(),presets:presets(),timeline:activityView()!=="History",
     };
@@ -1433,7 +1468,13 @@ function App() {
     if(parent)fileManager.setActiveFile(parent);
     entryNav.handleSelectEntry(entry);
   }
+  function openIntegrityFinding(source: string, path: string) {
+    integrity.navigate(true, source, path);
+    showPanel("dashboard");
+  }
   function openFinding(item:import("./types/project").ProjectBookmark|import("./types/project").ProjectNote){
+    const issue = resolveIntegrityTarget(item, fileManager.discoveredFiles());
+    if (issue) return openIntegrityFinding(issue.source, issue.path);
     const entry=resolveEntry(item,fileManager.discoveredFiles());
     showPanel("bookmarks");setBookmarkNotesTab("all");setPendingOnly(false);
     setFindingsFilter("name" in item?item.name:item.title);
@@ -1523,6 +1564,27 @@ function App() {
   const projectActionsForHome: import("./components/layout/center-pane/types").ProjectActions = {
               coverage: isFullEdition() && isTauri ? () => (
                 <CoverageDashboard files={fileManager.discoveredFiles()} index={searchIndex}
+                  integrity={{
+                    review: integrity, algorithm: hashManager.selectedHashAlgorithm,
+                    checkPaths: availability.check,
+                    compute: (file, algorithm, guard) => hashManager.hashSingleFile(file, algorithm, guard),
+                    progress: path => {
+                      const status=fileManager.fileStatusMap().get(path);
+                      return status?.status==="hashing" ? status.progress : undefined;
+                    },
+                    openEntry: entry => { showPanel("evidence"); openReviewFile(entry); },
+                    bookmark: (entry,note,checkedAt) => {
+                      const target = integrityTarget(entry, checkedAt);
+                      const existing = projectManager.project()?.bookmarks.some(b =>
+                        b.target_path === target.target_path && b.context?.integrityCheckedAt === checkedAt &&
+                        b.notes === note);
+                      if(!existing) projectManager.addBookmark({
+                        target_type: "file", name: "Read failure · " + entry.name, ...target,
+                        notes: note, tags: ["Integrity"],
+                      });
+                      toast.success(existing?"Already bookmarked":"Bookmark saved",entry.name);
+                    },
+                  }}
                   reviews={reviewList()} hashes={hashManager.fileHashMap()} errors={hashManager.verificationErrors()}
                   offline={availability.offline()}
                   open={file => { showPanel("evidence"); void entryNav.handleSelectEvidenceFile(file); }}
@@ -1799,6 +1861,7 @@ function App() {
   });
 
   return (
+    <IntegrityContext.Provider value={integrity}>
     <div ref={appContainerRef} class="app-root" classList={{ 'is-resizing': panels.isDragging() }}>
       {/* Drag overlay */}
       <Show when={dragDrop.isDragging()}>
@@ -1856,7 +1919,7 @@ function App() {
         onResetToDefaults={preferences.resetToDefaults}
         searchIndex={searchIndex}
         resumeSearch={restoredWorkspace()?.search}
-        registerSearch={getter => { searchOwner = caseIdentity(); captureSearch = getter; }}
+        registerSearch={getter => { searchOwner = workspaceOwner(); captureSearch = getter; }}
         onSearchChange={reason => { if (reason !== "saved") setLastResult(""); reviewChanged(); }}
         searchSessionId={projectManager.currentSessionId()}
         onSearchExport={(...args) => { projectManager.logActivity(...args); reviewChanged(); }}
@@ -1914,6 +1977,7 @@ function App() {
         onCancelSetup={() => setPendingSources([])}
         pendingPaths={pendingSources().map(file => file.path)}
         projectKey={caseIdentity()}
+        projectPath={projectManager.projectPath()}
         setShowProjectWizard={setShowProjectWizard}
         pendingProjectRoot={pendingProjectRoot}
         setPendingProjectRoot={setPendingProjectRoot}
@@ -2384,6 +2448,7 @@ function App() {
               busy={fileManager.busy}
               onSelectContainer={file => { setReportsVisible(false); setOverview(false); entryNav.handleSelectEvidenceFile(file); }}
               onSelectEntry={openReviewFile}
+              onIntegrityFinding={openIntegrityFinding}
               onOpenFinding={(entry, context) => openReviewFile(entry, savedFocus(context))}
               typeFilter={fileManager.typeFilter}
               onToggleTypeFilter={(type) => fileManager.toggleTypeFilter(type)}
@@ -2431,6 +2496,14 @@ function App() {
               onNavigateTab={showPanel}
               onSearch={isFullEdition() ? actions.open_search.run : undefined}
               health={<ProjectHealth review={<>
+                <Show when={isFullEdition() && isTauri && fileManager.discoveredFiles().length}>
+                  <button class="text-accent hover:underline" onClick={()=>{
+                    showPanel("dashboard");
+                    integrity.navigate(true,integrity.running());
+                  }}>
+                    {integrity.running()?"View integrity check":"Review evidence integrity"}
+                  </button>
+                </Show>
                 <Resume reviews={reviewList()} sources={fileManager.discoveredFiles()} reviewed={reviewedSources()} offline={availability.offline()}
                   search={captureSearch?.().query??restoredWorkspace()?.search?.query??""}
                   findings={[...(projectManager.project()?.bookmarks??[]),...(projectManager.project()?.notes??[])]}
@@ -2547,7 +2620,7 @@ function App() {
           </Show>
           <Show when={overview() && !reportsVisible() && centerPaneTabs.activeTab()}>
             <div class="absolute inset-0 z-10 bg-bg-panel overflow-auto p-5">
-              <p class="text-xs text-txt-muted">{projectManager.modified() ? "Unsaved changes" : "Saved"} · {projectManager.bookmarkCount()} bookmarks · {projectManager.noteCount()} notes</p>
+              <p class="text-xs text-txt-muted">{projectManager.modified() ? "Unsaved changes" : "Saved"} · {projectManager.bookmarkCount()} {projectManager.bookmarkCount() === 1 ? "bookmark" : "bookmarks"} · {projectManager.noteCount()} {projectManager.noteCount() === 1 ? "note" : "notes"}</p>
               <button class="btn btn-primary my-3 max-w-full truncate" onClick={() => showPanel("evidence")}>Resume {centerPaneTabs.activeTab()?.title}</button>
               <EmptyStateProjectActive projectName={projectManager.projectName} projectRoot={projectManager.rootPath}
                 evidenceCount={() => fileManager.discoveredFiles().length} actions={projectActionsForHome} />
@@ -2833,6 +2906,7 @@ function App() {
         position="bottom-right"
       />
     </div>
+    </IntegrityContext.Provider>
   );
 }
 

@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 use tracing::{debug, info, warn};
 
@@ -41,6 +42,8 @@ use super::{classify_extension, is_text_eligible, SearchIndex};
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexProgress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_id: Option<String>,
     pub resumed: u64,
     pub checkpoint_error: bool,
     pub container_path: String,
@@ -106,6 +109,31 @@ impl IndexingState {
         Self {
             emit: Some(Box::new(emit)),
             ..Self::default()
+        }
+    }
+
+    /// The same window can open another case while this worker winds down.
+    /// Tag even aggregate and terminal events, which may carry no source path.
+    pub(crate) fn with_job_progress(
+        closed: Arc<AtomicBool>,
+        progress_id: Option<String>,
+        emit: impl Fn(IndexProgress) + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_progress(move |mut progress| {
+            if !closed.load(Ordering::Acquire) {
+                progress.progress_id = progress_id.clone();
+                emit(progress);
+            }
+        })
+    }
+
+    pub(crate) fn report_progress(&self, path: &str, phase: IndexPhase, current: &str) {
+        if let Some(emit) = &self.emit {
+            let mut progress = self.progress(path, phase, current);
+            if matches!(progress.phase, IndexPhase::Done) {
+                progress.percent = 100.0;
+            }
+            emit(progress);
         }
     }
 
@@ -212,6 +240,7 @@ impl IndexingState {
             0.0
         };
         IndexProgress {
+            progress_id: None,
             resumed: self.resumed.load(Ordering::Relaxed),
             checkpoint_error: self.checkpoint_error.load(Ordering::Relaxed),
             container_path: container_path.to_string(),
@@ -655,6 +684,9 @@ fn make_disk_entry(path: &Path) -> Option<CrawledEntry> {
 
 /// Maximum content size to index per file (256 KB of text).
 pub(super) const MAX_CONTENT_SIZE: usize = 256 * 1024;
+/// Cap the text handed to Tantivy independently of bytes read through a
+/// seekable parser. Keep the smaller default for the common short documents.
+pub(super) const MAX_STREAM_TEXT_BYTES: usize = 2 * 1024 * 1024;
 /// Enough input to fill the text budget even for UTF-16 ASCII with a BOM.
 const MAX_TEXT_PREFIX_BYTES: u64 = (2 * MAX_CONTENT_SIZE + 2) as u64;
 /// Maximum file size to read for expensive content extraction.
@@ -725,14 +757,54 @@ fn extract_live(container_path: &str, entry: &CrawledEntry, state: &IndexingStat
     if size == 0 {
         return IndexedText::skipped("empty");
     }
+    let ext = entry.extension.as_str();
+    let bounded = matches!(
+        entry.container_type.as_str(),
+        "disk" | "e01" | "raw" | "ad1"
+    );
+    let source = Arc::new(IndexSource {
+        inner: source,
+        cancel: state.cancel.clone(),
+    });
     let mut input = IndexInput {
         source: source.as_ref(),
         size,
         prefix: Vec::new(),
     };
-    let (text, mut status) = match input.extract_entry_text(entry) {
-        Ok(result) => result,
-        Err(e) => return unreadable(e),
+    let mut limit = MAX_CONTENT_SIZE;
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(feature = "mod-viewers")]
+        if matches!(ext, "pst" | "ost" | "msg" | "eml" | "mbox") {
+            limit = MAX_STREAM_TEXT_BYTES;
+            return super::mail_store::extract(source.clone(), size, ext).map(|(text, status)| {
+                if text.is_empty() {
+                    (text, status)
+                } else {
+                    (text, "mail")
+                }
+            });
+        }
+        if bounded
+            && super::forensic::supports(&entry.filename, ext)
+            && super::forensic::streamable(ext)
+        {
+            limit = MAX_STREAM_TEXT_BYTES;
+            return super::forensic::extract_stream(source.clone(), size, ext);
+        }
+        if bounded && super::documents::streamable(ext, size) {
+            limit = MAX_STREAM_TEXT_BYTES;
+            return super::documents::extract(source.clone(), size, ext);
+        }
+        input.extract_entry_text(entry)
+    }));
+    if state.cancel.load(Ordering::Acquire) {
+        // Interrupted reads are neither evidence damage nor saved outcomes.
+        return IndexedText::skipped("unreadable");
+    }
+    let (text, mut status) = match decoded {
+        Ok(Ok(result)) => result,
+        Ok(Err(e)) => return unreadable(e),
+        Err(_) => (String::new(), "failed"),
     };
     let mut artifact = match extract_index_artifact(&input) {
         Ok(a) => a,
@@ -742,10 +814,10 @@ fn extract_live(container_path: &str, entry: &CrawledEntry, state: &IndexingStat
     // Keep derived metadata separate from text. A preview can duplicate or
     // exhaust the document text budget and generate misleading content hits.
     let metadata = truncate_index_content(artifact_search_terms(&artifact).join("\n"));
-    if text.len() > MAX_CONTENT_SIZE && status == "extracted" {
+    if text.len() > limit && status == "extracted" {
         status = "partial";
     }
-    let content = truncate_index_content(text);
+    let content = truncate_to(text, limit);
     if !content.is_empty() {
         state.content_extracted.fetch_add(1, Ordering::Relaxed);
     }
@@ -753,6 +825,31 @@ fn extract_live(container_path: &str, entry: &CrawledEntry, state: &IndexingStat
         content,
         artifact: metadata,
         coverage: status,
+    }
+}
+
+/// The parsers can keep an owned reader. Check cancellation on each physical
+/// request, even during a very large single entry.
+struct IndexSource {
+    inner: Box<dyn EvidenceByteSource>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl EvidenceByteSource for IndexSource {
+    fn source_ref(&self) -> EvidenceSourceRef {
+        self.inner.source_ref()
+    }
+    fn len(&self) -> EvidenceSourceResult<u64> {
+        self.inner.len()
+    }
+    fn read_range(&self, offset: u64, size: usize) -> EvidenceSourceResult<Vec<u8>> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(crate::common::evidence_source::EvidenceSourceError::Io {
+                source_id: self.source_ref().display_id(),
+                message: "Indexing cancelled".into(),
+            });
+        }
+        self.inner.read_range(offset, size)
     }
 }
 
@@ -785,7 +882,10 @@ fn expanded_format(filename: &str, ext: &str) -> bool {
     super::forensic::supports(filename, ext)
         || super::extract::legacy_format(ext)
         || super::ocr::supports(ext)
-        || matches!(ext, "pst" | "ost" | "msg")
+        || matches!(
+            ext,
+            "pst" | "ost" | "msg" | "eml" | "mbox" | "docx" | "xlsx" | "pptx"
+        )
 }
 
 impl IndexInput<'_> {
@@ -794,15 +894,6 @@ impl IndexInput<'_> {
         entry: &CrawledEntry,
     ) -> Result<(String, &'static str), String> {
         let ext = entry.extension.as_str();
-        #[cfg(feature = "mod-viewers")]
-        if matches!(ext, "pst" | "ost" | "msg") {
-            let (text, status) = super::mail_store::extract(self.source, self.size, ext)?;
-            return Ok(if text.is_empty() {
-                (text, status)
-            } else {
-                (text, "mail")
-            });
-        }
         // On platforms without Vision there is no reason to load an entire
         // raster file. PDFs may still have an embedded text layer.
         #[cfg(not(all(target_os = "macos", core_macos_ocr)))]
@@ -1338,11 +1429,15 @@ fn artifact_search_terms(artifact: &NormalizedArtifact) -> Vec<String> {
 }
 
 fn truncate_index_content(text: String) -> String {
-    if text.len() <= MAX_CONTENT_SIZE {
+    truncate_to(text, MAX_CONTENT_SIZE)
+}
+
+fn truncate_to(text: String, limit: usize) -> String {
+    if text.len() <= limit {
         return text;
     }
 
-    let mut end = MAX_CONTENT_SIZE;
+    let mut end = limit;
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -1841,6 +1936,28 @@ mod tests {
     use super::*;
     use crate::common::EvidenceSourceError;
     use std::io::{Cursor, Write};
+
+    #[test]
+    fn indexing_progress_is_bound_to_the_live_job() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let (sender, events) = std::sync::mpsc::channel();
+        let state =
+            IndexingState::with_job_progress(closed.clone(), Some("job-a".into()), move |event| {
+                sender.send(serde_json::to_value(event).unwrap()).unwrap();
+            });
+        state.report_progress("", IndexPhase::Scanning, "");
+        state.stream_progress("shared.E01", true, "first.txt");
+        state.report_progress("Evidence", IndexPhase::Committing, "");
+        state.report_progress("", IndexPhase::Done, "");
+        closed.store(true, Ordering::Release);
+        state.stream_progress("shared.E01", true, "late.txt");
+        state.report_progress("", IndexPhase::Done, "");
+        let progress: Vec<_> = events.try_iter().collect();
+        assert_eq!(progress.len(), 4);
+        assert!(progress.iter().all(|p| p["progressId"] == "job-a"));
+        assert_eq!(progress[1]["currentFile"], "first.txt");
+        assert_eq!(progress[3]["percent"], 100.0);
+    }
 
     #[test]
     fn fresh_rebuild_hides_all_hits_until_final_segment_validation() {
@@ -2421,8 +2538,8 @@ mod tests {
     }
 
     #[test]
-    fn structured_files_still_require_bounded_complete_input() {
-        for ext in [".docx", ".plist", ".pdf", ".eml"] {
+    fn non_streaming_formats_still_require_bounded_complete_input() {
+        for ext in [".plist", ".rtf", ".zip"] {
             let file = write_temp_file(ext, b"header");
             file.as_file()
                 .set_len(MAX_CONTENT_SOURCE_BYTES + 1)

@@ -8,7 +8,9 @@
 //! and UI state.
 
 use super::with_project_db;
-use crate::project_db::{DbCaseDocument, DbRecentSearch, DbReportRecord, DbSavedSearch};
+use crate::project_db::{
+    DbCaseDocument, DbRecentSearch, DbReportRecord, DbSavedSearch, ProjectDatabase,
+};
 
 const MAX_SEARCH_RESPONSE_ROWS: usize = 10_000;
 const MAX_SEARCH_FIELD_CHARS: usize = 4096;
@@ -22,14 +24,150 @@ const SEARCH_TRUNCATED_SUFFIX: &str = "... [truncated]";
 // Report Commands
 // =============================================================================
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportProjectScope {
+    project_id: String,
+    project_path: std::path::PathBuf,
+    session_id: String,
+    user: String,
+}
+
+impl ReportProjectScope {
+    fn check_session(&self, db: &ProjectDatabase) -> rusqlite::Result<()> {
+        let valid = db.path() == ProjectDatabase::db_path_for_project(&self.project_path)
+            && self.project_path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("cffx"))
+            && !self.project_id.trim().is_empty()
+            && !self.session_id.trim().is_empty()
+            && !self.user.trim().is_empty()
+            && db.conn.lock().query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=?1 AND user=?2 AND ended_at IS NULL)
+                    AND EXISTS(SELECT 1 FROM schema_meta WHERE key='project_id' AND value=?3)",
+                rusqlite::params![self.session_id, self.user, self.project_id],
+                |row| row.get::<_, bool>(0),
+            )?;
+        if !valid {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "The original report project session is no longer active".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Render outside the registry lock. Recheck the saved identity and pin the
+    /// original open instance through publication and its history update.
+    #[cfg(feature = "flavor-review")]
+    pub(crate) fn with_output<T>(
+        &self,
+        label: &str,
+        stage: impl FnOnce() -> Result<T, String>,
+        publish: impl FnOnce(&ProjectDatabase, T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let check_identity = || -> Result<(), String> {
+            let text =
+                crate::project::read_project_json_with_limit(&self.project_path, "report project")?;
+            let identity = crate::project::parse_manifest(&text).map_err(|e| e.to_string())?;
+            if identity.project_id != self.project_id {
+                return Err("The report project identifier changed".into());
+            }
+            Ok(())
+        };
+        let owner = super::ProjectOwner::capture(label)?;
+        owner.with(|db| self.check_session(db))?;
+        check_identity()?;
+        let staged = stage()?;
+        check_identity()?;
+        owner.with(|db| {
+            self.check_session(db)?;
+            Ok(publish(db, staged))
+        })?
+    }
+}
+
+/// Validate and use the same database under the window registry lock. The
+/// shared commands are also used outside the report wizard, without a scope.
+pub(crate) fn with_report_db<T>(
+    label: &str,
+    scope: Option<ReportProjectScope>,
+    work: impl FnOnce(&ProjectDatabase) -> rusqlite::Result<T>,
+) -> Result<T, String> {
+    with_project_db(label, |db| {
+        if let Some(scope) = scope {
+            scope.check_session(db)?;
+        }
+        work(db)
+    })
+}
+
 /// Insert a report record.
 #[tauri::command]
 pub fn project_db_insert_report(
     window: tauri::Window,
     report: DbReportRecord,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<(), String> {
     let report = bounded_report_record(report);
-    with_project_db(window.label(), |db| db.insert_report(&report))
+    let scoped = report_scope.is_some();
+    with_report_db(window.label(), report_scope, |db| {
+        if scoped {
+            acknowledge_report(db, &report)
+        } else {
+            db.insert_report(&report)
+        }
+    })
+}
+
+/// The scoped writer already committed this history. IPC retries may confirm
+/// that exact completion but cannot fabricate one, or overwrite a failure.
+fn acknowledge_report(db: &ProjectDatabase, report: &DbReportRecord) -> rusqlite::Result<()> {
+    if report.status == "completed" {
+        // Optional revision data stays out of the renderer. Attach it once,
+        // only to the exact completed row from this invocation.
+        let changed = db.conn.lock().execute(
+            "UPDATE reports SET config=?8 WHERE id=?1 AND title=?2 AND report_type=?3
+                AND format=?4 AND output_path=?5 AND generated_at=?6 AND generated_by=?7
+                AND (config IS NULL OR config IS ?8) AND status='completed' AND error IS NULL",
+            rusqlite::params![
+                report.id,
+                report.title,
+                report.report_type,
+                report.format,
+                report.output_path,
+                report.generated_at,
+                report.generated_by,
+                report.config
+            ],
+        )?;
+        return if changed == 1 {
+            Ok(())
+        } else {
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        };
+    }
+    if report.status != "failed" {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Invalid report status".into(),
+        ));
+    }
+    // Native failures after reservation have a richer diagnostic. Failures
+    // before reservation (validation, picker, rendering) still need a row.
+    let recorded: bool = db.conn.lock().query_row(
+        "SELECT EXISTS(SELECT 1 FROM reports WHERE id=?1 AND status='failed'
+            AND title=?2 AND report_type=?3 AND format=?4 AND generated_by=?5)",
+        rusqlite::params![
+            report.id,
+            report.title,
+            report.report_type,
+            report.format,
+            report.generated_by
+        ],
+        |row| row.get(0),
+    )?;
+    if recorded {
+        Ok(())
+    } else {
+        db.insert_report(report)
+    }
 }
 
 /// Open only existing report documents. Do not grant general opener access.
@@ -158,7 +296,7 @@ pub fn project_db_get_ui_state(
     })
 }
 
-fn bounded_report_record(mut report: DbReportRecord) -> DbReportRecord {
+pub(crate) fn bounded_report_record(mut report: DbReportRecord) -> DbReportRecord {
     report.id = truncate_search_text(&report.id, MAX_SEARCH_FIELD_CHARS);
     report.title = truncate_search_text(&report.title, MAX_SEARCH_FIELD_CHARS);
     report.report_type = truncate_search_text(&report.report_type, MAX_SEARCH_FIELD_CHARS);
@@ -285,6 +423,120 @@ fn bounded_search_json_value(value: serde_json::Value, depth: usize) -> serde_js
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_scope_rejects_other_databases_examiners_and_closed_sessions() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut scope = ReportProjectScope {
+            project_id: "A".into(),
+            project_path: folder.path().join("a.cffx"),
+            session_id: "a1".into(),
+            user: "examiner".into(),
+        };
+        let db =
+            ProjectDatabase::open_for_project(&scope.project_path.with_extension("ffxdb"), "A")
+                .unwrap();
+        db.conn.lock().execute_batch(
+            "INSERT INTO users(username,first_access,last_access) VALUES('examiner','now','now');
+             INSERT INTO sessions(session_id,user,started_at,app_version) VALUES('a1','examiner','now','1');"
+        ).unwrap();
+        scope.check_session(&db).unwrap();
+        scope.project_id = "B".into();
+        assert!(scope.check_session(&db).is_err());
+        scope.project_id = "A".into();
+        scope.project_path = folder.path().join("b.cffx");
+        assert!(scope.check_session(&db).is_err());
+        scope.project_path = folder.path().join("a.cffx");
+        scope.user = "other".into();
+        assert!(scope.check_session(&db).is_err());
+        scope.user = "examiner".into();
+        scope.session_id = "a2".into();
+        assert!(scope.check_session(&db).is_err());
+        scope.session_id = "a1".into();
+        db.conn
+            .lock()
+            .execute("UPDATE sessions SET ended_at='closed'", [])
+            .unwrap();
+        assert!(scope.check_session(&db).is_err());
+    }
+
+    #[cfg(feature = "flavor-review")]
+    #[test]
+    fn legacy_report_rechecks_project_instance_after_rendering() {
+        use super::super::PROJECT_DBS;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.cffx");
+        let mut project = serde_json::to_value(crate::project::FFXProject::new(".")).unwrap();
+        project.as_object_mut().unwrap().remove("project_id");
+        let text = project.to_string();
+        std::fs::write(&path, &text).unwrap();
+        let scope = ReportProjectScope {
+            project_id: crate::project::parse_manifest(&text).unwrap().project_id,
+            project_path: path.clone(),
+            session_id: "a1".into(),
+            user: "examiner".into(),
+        };
+        let open = || {
+            ProjectDatabase::open_for_project(&path.with_extension("ffxdb"), &scope.project_id)
+                .unwrap()
+        };
+        let db = open();
+        db.conn.lock().execute_batch(
+            "INSERT INTO users(username,first_access,last_access) VALUES('examiner','now','now');
+             INSERT INTO sessions(session_id,user,started_at,app_version) VALUES('a1','examiner','now','1');"
+        ).unwrap();
+        let label = "report-render-reopen";
+        PROJECT_DBS.lock().insert(label.into(), db);
+        scope.with_output(label, || Ok(()), |_, _| Ok(())).unwrap();
+        let result = scope.with_output(
+            label,
+            || {
+                let replacement = open();
+                PROJECT_DBS.lock().insert(label.into(), replacement);
+                Ok(())
+            },
+            |_, _| panic!("must not publish against a reopened instance"),
+        );
+        PROJECT_DBS.lock().remove(label);
+        assert!(result.unwrap_err().contains("project changed"));
+    }
+
+    #[test]
+    fn report_acknowledgment_cannot_create_complete_or_rewrite_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ProjectDatabase::open(&dir.path().join("case.ffxdb")).unwrap();
+        let mut row = DbReportRecord {
+            id: "report".into(),
+            title: "Test".into(),
+            report_type: "detailed".into(),
+            format: "pdf".into(),
+            output_path: Some("/example.pdf".into()),
+            generated_at: "2026-01-01T00:00:00Z".into(),
+            generated_by: "examiner".into(),
+            status: "completed".into(),
+            error: None,
+            config: None,
+        };
+        assert!(acknowledge_report(&db, &row).is_err());
+        db.insert_report(&row).unwrap();
+        row.config = Some("draft".into());
+        acknowledge_report(&db, &row).unwrap();
+        acknowledge_report(&db, &row).unwrap();
+        row.config = Some("changed".into());
+        assert!(acknowledge_report(&db, &row).is_err());
+        row.status = "failed".into();
+        assert!(acknowledge_report(&db, &row).is_err());
+        row.id = "failed".into();
+        acknowledge_report(&db, &row).unwrap();
+        acknowledge_report(&db, &row).unwrap();
+        row.status = "completed".into();
+        assert!(acknowledge_report(&db, &row).is_err());
+        let rows = db.get_reports().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|r| r.status == "completed" && r.config.as_deref() == Some("draft")));
+    }
 
     #[test]
     fn bounded_report_record_caps_config_error_and_paths() {

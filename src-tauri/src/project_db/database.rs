@@ -25,6 +25,10 @@ pub struct ProjectDatabase {
     pub(crate) instance: Arc<()>,
     pub(crate) conn: Mutex<Connection>,
     pub(crate) path: PathBuf,
+    // Owned only by live window connections. Drop after closing SQLite so
+    // another process cannot claim the project during a final checkpoint.
+    pub(crate) manifest_digest: Option<[u8; 32]>,
+    pub(crate) window_lock: Option<(PathBuf, Arc<std::fs::File>)>,
     pub(crate) last_wal_checkpoint: Mutex<Option<super::types::ProjectDbWalCheckpointStatus>>,
 }
 
@@ -34,6 +38,14 @@ impl ProjectDatabase {
     /// Creates the `.ffxdb` file and initializes the schema if it doesn't exist.
     /// Runs migrations if the schema version is older than current.
     pub fn open(db_path: &Path) -> SqlResult<Self> {
+        Self::open_inner(db_path, None)
+    }
+
+    pub(crate) fn open_for_project(db_path: &Path, project_id: &str) -> SqlResult<Self> {
+        Self::open_inner(db_path, Some(project_id))
+    }
+
+    fn open_inner(db_path: &Path, project_id: Option<&str>) -> SqlResult<Self> {
         let t0 = std::time::Instant::now();
 
         // Ensure parent directory exists
@@ -41,13 +53,55 @@ impl ProjectDatabase {
             std::fs::create_dir_all(parent).ok();
         }
 
-        let conn = Connection::open(db_path)?;
+        let mut conn = Connection::open(db_path)?;
+        if let Some(id) = project_id {
+            use rusqlite::OptionalExtension;
+            if id.trim().is_empty() {
+                return Err(rusqlite::Error::InvalidParameterName(
+                    "Empty project ID".into(),
+                ));
+            }
+            // Bind before schema changes or recovery can mutate another case.
+            // An empty DB may be left by a crash before the first transaction.
+            let tx = conn.transaction()?;
+            let empty: bool = tx.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')",
+                [],
+                |row| row.get(0),
+            )?;
+            if empty {
+                tx.execute_batch(
+                    "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                                  INSERT INTO schema_meta VALUES ('pending_cffx_import','1');",
+                )?;
+            }
+            let bound: Option<String> = tx
+                .query_row(
+                    "SELECT value FROM schema_meta WHERE key='project_id'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match bound {
+                Some(ref existing) if existing != id => {
+                    return Err(rusqlite::Error::InvalidParameterName(
+                        "The companion database belongs to a different project".into(),
+                    ))
+                }
+                None => {
+                    // Older cases have schema metadata but no stored project ID.
+                    tx.execute("INSERT INTO schema_meta VALUES ('project_id',?1)", [id])?;
+                }
+                _ => {}
+            }
+            tx.commit()?;
+        }
         info!("  DB Connection::open took {:?}", t0.elapsed());
 
         // Keep WAL mode for concurrent reads, but checkpoint more aggressively
         // during active use and cap how much WAL SQLite retains after resets.
         conn.execute_batch(&format!(
-            "PRAGMA journal_mode=WAL;\nPRAGMA foreign_keys=ON;\nPRAGMA wal_autocheckpoint={};\nPRAGMA journal_size_limit={};",
+            "PRAGMA journal_mode=WAL;\nPRAGMA synchronous=FULL;\nPRAGMA foreign_keys=ON;\nPRAGMA wal_autocheckpoint={};\nPRAGMA journal_size_limit={};",
             PROJECT_DB_WAL_AUTOCHECKPOINT_PAGES,
             PROJECT_DB_WAL_SIZE_LIMIT_BYTES,
         ))?;
@@ -78,6 +132,8 @@ impl ProjectDatabase {
             instance: Arc::new(()),
             conn: Mutex::new(conn),
             path: db_path.to_path_buf(),
+            window_lock: None,
+            manifest_digest: None,
             last_wal_checkpoint: Mutex::new(None),
         };
 

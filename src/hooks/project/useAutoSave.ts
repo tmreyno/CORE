@@ -29,8 +29,14 @@ export function createAutoSaveManager(
   let autoSaveCallback: (() => Promise<void>) | null = null;
   let isSaving = false;
 
-  // Debounced save function to prevent rapid consecutive saves
-  const debouncedSave = debounce(async () => {
+  let queued = false;
+  const owner = () => JSON.stringify([
+    signals.project()?.project_id, signals.projectPath(), signals.currentSessionId()
+  ]);
+  const debouncedSave = debounce(async (scheduledOwner: string) => {
+    queued = false;
+    if (scheduledOwner !== owner() || signals.loading() || !signals.autoSaveEnabled() ||
+        !(signals.project()?.settings?.auto_save ?? getPreference("autoSaveProject"))) return;
     log.debug(`debouncedSave triggered, isSaving=${isSaving}, hasCallback=${!!autoSaveCallback}`);
     if (isSaving || !autoSaveCallback) return;
     
@@ -52,11 +58,8 @@ export function createAutoSaveManager(
   /** Start auto-save timer */
   const startAutoSave = () => {
     log.debug("startAutoSave called");
-    if (autoSaveTimer) {
-      log.debug("Clearing existing timer");
-      clearInterval(autoSaveTimer);
-    }
-    
+    stopAutoSave();
+
     // Check preference first, then project settings
     const prefEnabled = getPreference("autoSaveProject");
     const prefInterval = getPreference("autoSaveIntervalMs");
@@ -75,13 +78,17 @@ export function createAutoSaveManager(
     log.debug(`Starting timer with interval ${interval}ms`);
     
     autoSaveTimer = setInterval(() => {
-      // Use debounced save to prevent overlapping saves
-      debouncedSave();
+      // An interval shorter than the debounce must not starve a pending save.
+      if (queued || isSaving || !signals.modified() || signals.loading()) return;
+      queued = true;
+      debouncedSave(owner());
     }, interval);
   };
 
   /** Stop auto-save timer */
   const stopAutoSave = () => {
+    debouncedSave.clear();
+    queued = false;
     if (autoSaveTimer) {
       clearInterval(autoSaveTimer);
       autoSaveTimer = null;
@@ -96,7 +103,6 @@ export function createAutoSaveManager(
   /** Clean up resources */
   const cleanup = () => {
     stopAutoSave();
-    debouncedSave.clear(); // Clear any pending debounced saves
     autoSaveCallback = null;
   };
 

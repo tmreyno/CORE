@@ -16,6 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../../utils/logger";
 import { isTauri } from "../../../utils/platform";
 import type { COCItem, EvidenceCollectionData } from "../types";
+import type { ReportProjectScope } from "../../../hooks/project/useProjectDbSync";
 import type {
   DbCocItem,
   DbCocTransfer,
@@ -43,7 +44,9 @@ const log = logger.scope("CocPersistence");
  * Uses direct invoke (awaitable) instead of fire-and-forget dbSync so callers
  * know the save succeeded — critical for forensic chain of custody data.
  */
-export async function persistCocItemsToDb(items: COCItem[], performedBy?: string): Promise<void> {
+export async function persistCocItemsToDb(
+  items: COCItem[], performedBy?: string, reportScope?: ReportProjectScope,
+): Promise<void> {
   if (!isTauri) {
     void items;
     throw new Error("Chain-of-custody database persistence is available in the desktop app.");
@@ -57,7 +60,7 @@ export async function persistCocItemsToDb(items: COCItem[], performedBy?: string
   }));
   if (snapshots.length) {
     await invoke("project_db_sync_coc_items", {
-      items: snapshots, performedBy: performedBy?.trim() || undefined,
+      items: snapshots, performedBy: performedBy?.trim() || undefined, reportScope,
     });
   }
   log.info(`Synced ${items.length} COC items to .ffxdb`);
@@ -108,7 +111,7 @@ export async function persistEvidenceCollectionToDb(
  * Returns items with their transfers populated.
  */
 export async function loadCocItemsFromDb(
-  caseNumber?: string
+  caseNumber?: string, reportScope?: ReportProjectScope,
 ): Promise<COCItem[]> {
   if (!isTauri) {
     void caseNumber;
@@ -117,10 +120,10 @@ export async function loadCocItemsFromDb(
 
   try {
     const dbItems = await invoke<DbCocItem[]>("project_db_get_coc_items", {
-      caseNumber: caseNumber || null,
+      caseNumber: caseNumber || null, reportScope,
     });
     const allTransfers = await invoke<DbCocTransfer[]>(
-      "project_db_get_all_coc_transfers"
+      "project_db_get_all_coc_transfers", { reportScope },
     );
 
     // Group transfers by COC item ID

@@ -112,9 +112,10 @@ pub mod project_db; // Per-project SQLite database (.ffxdb)
 pub mod raw; // Raw disk images (.dd, .raw, .img, .001, etc.)
 pub mod ufed; // UFED containers (UFD, UFDR, UFDX)
 
+// Project merging in the shared persistence layer uses absolute timestamp ordering.
+pub mod activity_timeline;
+
 // --- Review/Full only (viewers, reports, search, analysis, processed DBs) ---
-#[cfg(feature = "flavor-review")]
-pub mod activity_timeline; // Enhanced activity timeline and visualization
 #[cfg(feature = "flavor-review")]
 pub mod dedup; // File deduplication engine
 #[cfg(feature = "flavor-review")]
@@ -218,7 +219,11 @@ fn deferred_init(app_handle: tauri::AppHandle, run_start: std::time::Instant) {
 
 /// Common window event handler shared by all build flavors.
 fn common_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::Focused(true) = event {
+        let _ = menu::refresh_project_menu(window);
+    }
     if let tauri::WindowEvent::Destroyed = event {
+        menu::forget_window(window.label());
         #[cfg(feature = "flavor-review")]
         search::remove_search_index(window.label());
         // Project cleanup cancels both pending and active hash work for this window.
@@ -317,6 +322,7 @@ fn run_full(context: tauri::Context) {
             // EWF/E01 verify
             commands::e01_v3_verify,
             commands::ad1_verify_embedded,
+            commands::evidence_segment_inventory,
             // RAW verify
             commands::raw_verify,
             // VFS commands
@@ -457,6 +463,7 @@ fn run_full(context: tauri::Context) {
             commands::project_db_analyze_source_and_insert,
             commands::project_db_upsert_bookmark,
             commands::project_db_get_bookmarks,
+            commands::project_db_recover_annotations,
             commands::project_db_delete_bookmark,
             commands::project_db_upsert_note,
             commands::project_db_get_notes,
@@ -820,6 +827,7 @@ pub fn run_acquire(context: tauri::Context) {
             // EWF/E01 verify
             commands::e01_v3_verify,
             commands::ad1_verify_embedded,
+            commands::evidence_segment_inventory,
             // RAW verify
             commands::raw_verify,
             // VFS commands
@@ -915,6 +923,7 @@ pub fn run_acquire(context: tauri::Context) {
             commands::project_db_is_open,
             commands::project_db_path,
             commands::project_db_get_stats,
+            commands::project_db_recover_annotations,
             commands::project_db_insert_activity,
             commands::project_db_query_activities,
             commands::project_db_count_activities,

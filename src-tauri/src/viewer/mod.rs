@@ -14,6 +14,16 @@
 
 #[cfg(feature = "flavor-review")]
 pub mod document; // Document/content viewers (PDF, DOCX, email, plist, binaries, etc.)
+
+// The acquisition edition registers artifact collectors but no viewer IPC.
+#[cfg(all(feature = "flavor-acquire", not(feature = "flavor-review")))]
+pub mod document {
+    pub mod binary;
+    pub mod database_viewer;
+    pub mod error;
+    pub mod exif;
+    pub mod registry_viewer;
+}
 pub mod parsers;
 pub mod types;
 

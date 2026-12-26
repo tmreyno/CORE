@@ -142,16 +142,25 @@ impl ProjectDatabase {
     // Session Operations
     // ========================================================================
 
-    /// Insert or update a session
+    /// A reused session ID must not transfer one examiner's closure to
+    /// another or let an earlier snapshot erase a committed end time.
     pub fn upsert_session(&self, session: &DbProjectSession) -> SqlResult<()> {
         let conn = self.conn.lock();
-        conn.execute(
+        let changed = conn.execute(
             "INSERT INTO sessions (session_id, user, started_at, ended_at, duration_seconds, hostname, app_version, summary)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(session_id) DO UPDATE SET
                 ended_at = excluded.ended_at,
                 duration_seconds = excluded.duration_seconds,
-                summary = excluded.summary",
+                summary = excluded.summary
+             WHERE sessions.user = excluded.user
+               AND sessions.started_at = excluded.started_at
+               AND sessions.hostname IS excluded.hostname
+               AND sessions.app_version = excluded.app_version
+               AND (sessions.ended_at IS NULL OR
+                   (sessions.ended_at IS excluded.ended_at
+                    AND sessions.duration_seconds IS excluded.duration_seconds
+                    AND sessions.summary IS excluded.summary))",
             params![
                 session.session_id,
                 session.user,
@@ -163,6 +172,11 @@ impl ProjectDatabase {
                 session.summary,
             ],
         )?;
+        if changed == 0 {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Session identity or recorded closure differs from the stored session".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -211,7 +225,7 @@ impl ProjectDatabase {
         };
 
         conn.execute(
-            "UPDATE sessions SET ended_at = ?1, duration_seconds = ?2, summary = COALESCE(?3, summary) WHERE session_id = ?4",
+            "UPDATE sessions SET ended_at = ?1, duration_seconds = ?2, summary = COALESCE(?3, summary) WHERE session_id = ?4 AND ended_at IS NULL",
             params![now, duration, summary, session_id],
         )?;
         Ok(())

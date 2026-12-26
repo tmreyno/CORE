@@ -4,97 +4,116 @@
 // Licensed under MIT License - see LICENSE file for details
 // =============================================================================
 
-import { getDocument, type PDFDocumentProxy, type PDFPageProxy } from "pdfjs-dist";
+import { getDocument, PDFDataRangeTransport, type PDFDocumentProxy, type PDFPageProxy } from "pdfjs-dist";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
-import type { HashSourceInput } from "../../api/commands";
+import type { HashSourceInput, ViewerBinaryBase64Chunk, ViewerBinaryInfo } from "../../api/commands";
 const log = logger.scope("PdfHelpers");
 
-/**
- * Load a PDF document from a file path via Tauri command
- * Reads in base64 chunks and converts to Uint8Array for PDF.js.
- */
-export async function loadPdfDocument(
-  path: string,
-  source?: HashSourceInput | null
-): Promise<PDFDocumentProxy> {
-  const bytes = await readBinaryFileChunked(path, source);
+const MIB = 1024 * 1024;
+const RANGE_THRESHOLD = 10 * MIB;
+// PDF.js 4.x reserves a length-sized typed array inside the worker, even
+// with automatic fetching disabled. Keep an explicit upper bound.
+const MAX_RANGE_PDF = 1024 * MIB;
+const DEFAULT_MAX_INLINE_PDF_BYTES = 100 * MIB;
 
-  const loadingTask = getDocument({ data: bytes });
-  return await loadingTask.promise;
-}
-
-interface BinaryInfo {
-  size: number;
-  maxInlineBytes?: number;
-}
-
-interface BinaryBase64Chunk {
-  offset: number;
-  bytesRead: number;
-  totalSize: number;
-  eof: boolean;
-  data: string;
-}
-
-const PDF_READ_CHUNK_SIZE = 4 * 1024 * 1024;
-const DEFAULT_MAX_INLINE_PDF_BYTES = 100 * 1024 * 1024;
-
-async function readBinaryFileChunked(
-  path: string,
-  source?: HashSourceInput | null
+async function readPdfBytes(
+  path: string, source: HashSourceInput | null | undefined, length: number,
+  begin: number, end: number, ranged: boolean, signal: AbortSignal,
 ): Promise<Uint8Array> {
-  const info = source
-    ? await invoke<BinaryInfo>("viewer_get_binary_info_source", { source })
-    : await invoke<BinaryInfo>("viewer_get_binary_info", { path });
-  if (!Number.isSafeInteger(info.size)) {
-    throw new Error(`PDF is too large to load in this browser process: ${info.size} bytes`);
+  if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) ||
+      begin < 0 || begin >= end || end > length) {
+    throw new Error("PDF reader requested an invalid range.");
   }
-  const maxInlineBytes = info.maxInlineBytes ?? DEFAULT_MAX_INLINE_PDF_BYTES;
-  if (info.size > maxInlineBytes) {
-    throw new Error(
-      `PDF is too large for inline preview (${info.size} bytes > ${maxInlineBytes} bytes). Use export or extraction instead.`
-    );
+  // PDF.js may combine adjacent chunks into one request and expects a
+  // single response for it. Refuse an unbounded repair/full-file request.
+  if (ranged && end - begin > 32 * MIB) {
+    throw new Error("This PDF needs a contiguous read larger than 32 MiB. Export it for full review.");
   }
-
-  const bytes = new Uint8Array(info.size);
-  let offset = 0;
-
-  while (offset < info.size) {
-    const chunkSize = Math.min(PDF_READ_CHUNK_SIZE, info.size - offset);
+  const bytes = new Uint8Array(end - begin);
+  for (let offset = begin; offset < end;) {
+    signal.throwIfAborted();
+    const size = Math.min(ranged ? MIB : 4 * MIB, end - offset);
     const chunk = source
-      ? await invoke<BinaryBase64Chunk>("viewer_read_binary_source_base64_chunk", {
-          source,
-          offset,
-          size: chunkSize,
-        })
-      : await invoke<BinaryBase64Chunk>("viewer_read_binary_base64_chunk", {
-          path,
-          offset,
-          size: chunkSize,
-        });
-
-    if (chunk.offset !== offset) {
-      throw new Error(`Unexpected PDF chunk offset: expected ${offset}, received ${chunk.offset}`);
+      ? await invoke<ViewerBinaryBase64Chunk>("viewer_read_binary_source_base64_chunk", { source, offset, size })
+      : await invoke<ViewerBinaryBase64Chunk>("viewer_read_binary_base64_chunk", { path, offset, size });
+    signal.throwIfAborted();
+    if (chunk.offset !== offset || chunk.totalSize !== length || chunk.bytesRead !== size ||
+        chunk.eof !== (offset + size === length)) {
+      throw new Error(`Incomplete or inconsistent PDF data at byte ${offset}. Check the image segments and retry.`);
     }
-    if (chunk.bytesRead === 0 && !chunk.eof) {
-      throw new Error(`PDF read stalled at offset ${offset}`);
-    }
-
-    const binaryString = atob(chunk.data);
-    if (binaryString.length !== chunk.bytesRead) {
-      throw new Error(`PDF chunk size mismatch at offset ${offset}`);
-    }
-
-    for (let i = 0; i < binaryString.length; i++) {
-      bytes[offset + i] = binaryString.charCodeAt(i);
-    }
-
-    offset += chunk.bytesRead;
-    if (chunk.eof) break;
+    const binary = atob(chunk.data);
+    if (binary.length !== size) throw new Error(`PDF chunk size mismatch at byte ${offset}.`);
+    for (let i = 0; i < size; i++) bytes[offset - begin + i] = binary.charCodeAt(i);
+    offset += size;
   }
-
   return bytes;
+}
+
+/** The request remains active for late page loads until the viewer closes. */
+export function loadPdfDocument(path: string, source?: HashSourceInput | null) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let task: ReturnType<typeof getDocument> | undefined;
+  let onError: ((error: Error) => void) | undefined;
+  let ranged = false;
+  const stop = (error?: Error) => {
+    if (signal.aborted) return;
+    controller.abort(error);
+    if (task) void task.destroy().catch(e => log.warn("PDF cleanup failed", e));
+  };
+  const failure = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+  const start = async () => {
+    const info = source
+      ? await invoke<ViewerBinaryInfo>("viewer_get_binary_info_source", { source })
+      : await invoke<ViewerBinaryInfo>("viewer_get_binary_info", { path });
+    signal.throwIfAborted();
+    const length = info.size;
+    if (!Number.isSafeInteger(length) || length <= 0) throw new Error("Empty or invalid PDF length.");
+    if (source?.entryPath && source.containerPath && !source.nestedArchivePath &&
+        !source.path && info.supportsRangeReads && length > RANGE_THRESHOLD &&
+        /^(?:ad1|e01|ex01|raw|dd|img)$/i.test(source.containerType ?? "")) {
+      if (length > MAX_RANGE_PDF) throw new Error("PDF exceeds the 1 GiB range preview limit. Export it for full review.");
+      ranged = true;
+      const range = new PDFDataRangeTransport(length, null);
+      range.requestDataRange = (begin, end) => {
+        if (signal.aborted) return;
+        void readPdfBytes(path, source, length, begin, end, true, signal)
+          .then(bytes => { if (!signal.aborted) range.onDataRange(begin, bytes); })
+          .catch(reason => {
+            if (signal.aborted) return;
+            const error = new Error(`Could not read PDF at byte ${begin}. ${reason instanceof Error ? reason.message : String(reason)}`);
+            // The public range transport has no reject callback. Reject the
+            // initial load ourselves and also notify an already mounted view.
+            stop(error);
+            onError?.(error);
+          });
+      };
+      range.abort = () => controller.abort();
+      task = getDocument({ range, length, rangeChunkSize: 256 * 1024, disableAutoFetch: true, disableStream: true });
+    } else {
+      const maxInline = info.maxInlineBytes ?? DEFAULT_MAX_INLINE_PDF_BYTES;
+      if (length > maxInline) {
+        throw new Error(`PDF is too large for inline preview (${length} bytes > ${maxInline} bytes). Use export or extraction instead.`);
+      }
+      const data = await readPdfBytes(path, source, length, 0, length, false, signal);
+      signal.throwIfAborted();
+      task = getDocument({ data });
+    }
+    return task.promise;
+  };
+  const promise = Promise.race([start(), failure]).catch(error => {
+    stop();
+    throw error;
+  });
+  return Object.assign(promise, {
+    cancel: () => stop(),
+    isRanged: () => ranged,
+    onRangeError: (listener: (error: Error) => void) => { onError = listener; },
+  });
 }
 
 /**

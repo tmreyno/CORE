@@ -6,7 +6,7 @@
 
 //! Tauri commands for evidence files, hashes, and verifications.
 
-use super::{with_project_db, with_project_db_result};
+use super::{with_project_db, with_project_db_result, ProjectOwner};
 use crate::commands::hash::{hash_source, HashSourceInput, HashSourceResult};
 use crate::project_db::{
     DbEvidenceFile, DbHashAlgorithmSummary, DbProjectHash, DbProjectVerification,
@@ -82,13 +82,11 @@ pub async fn project_db_upsert_evidence_file(
     window: tauri::Window,
     file: DbEvidenceFile,
 ) -> Result<(), String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     let file = bounded_evidence_file(file);
-    tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.upsert_evidence_file(&file))
-    })
-    .await
-    .map_err(|e| format!("Project DB evidence upsert task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || owner.with(|db| db.upsert_evidence_file(&file)))
+        .await
+        .map_err(|e| format!("Project DB evidence upsert task failed: {e}"))?
 }
 
 /// Batch insert or update evidence files in a single transaction.
@@ -99,10 +97,10 @@ pub async fn project_db_batch_upsert_evidence_files(
     window: tauri::Window,
     files: Vec<DbEvidenceFile>,
 ) -> Result<usize, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     let files: Vec<_> = files.into_iter().map(bounded_evidence_file).collect();
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.batch_upsert_evidence_files(&files))
+        owner.with(|db| db.batch_upsert_evidence_files(&files))
     })
     .await
     .map_err(|e| format!("Project DB evidence batch upsert task failed: {e}"))?
@@ -113,9 +111,9 @@ pub async fn project_db_batch_upsert_evidence_files(
 pub async fn project_db_get_evidence_files(
     window: tauri::Window,
 ) -> Result<Vec<DbEvidenceFile>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.get_evidence_files()).map(|files| {
+        owner.with(|db| db.get_evidence_files()).map(|files| {
             files
                 .into_iter()
                 .take(MAX_EVIDENCE_RESPONSE_ROWS)
@@ -133,9 +131,10 @@ pub async fn project_db_get_evidence_file_by_path(
     window: tauri::Window,
     path: String,
 ) -> Result<Option<DbEvidenceFile>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.get_evidence_file_by_path(&path))
+        owner
+            .with(|db| db.get_evidence_file_by_path(&path))
             .map(|file| file.map(bounded_evidence_file))
     })
     .await
@@ -152,13 +151,11 @@ pub async fn project_db_insert_hash(
     window: tauri::Window,
     hash: DbProjectHash,
 ) -> Result<(), String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     let hash = bounded_hash_record(hash);
-    tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.insert_hash(&hash))
-    })
-    .await
-    .map_err(|e| format!("Project DB hash insert task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || owner.with(|db| db.insert_hash(&hash)))
+        .await
+        .map_err(|e| format!("Project DB hash insert task failed: {e}"))?
 }
 
 /// Compute a hash from a local file or container entry and persist it to the
@@ -220,15 +217,17 @@ pub async fn project_db_get_hashes_for_file(
     window: tauri::Window,
     file_id: String,
 ) -> Result<Vec<DbProjectHash>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.get_hashes_for_file(&file_id)).map(|hashes| {
-            hashes
-                .into_iter()
-                .take(MAX_HASH_RESPONSE_ROWS)
-                .map(bounded_hash_record)
-                .collect()
-        })
+        owner
+            .with(|db| db.get_hashes_for_file(&file_id))
+            .map(|hashes| {
+                hashes
+                    .into_iter()
+                    .take(MAX_HASH_RESPONSE_ROWS)
+                    .map(bounded_hash_record)
+                    .collect()
+            })
     })
     .await
     .map_err(|e| format!("Project DB hash list task failed: {e}"))?
@@ -240,15 +239,17 @@ pub async fn project_db_get_hashes_for_source(
     window: tauri::Window,
     source_id: String,
 ) -> Result<Vec<DbProjectHash>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.get_hashes_for_source(&source_id)).map(|hashes| {
-            hashes
-                .into_iter()
-                .take(MAX_HASH_RESPONSE_ROWS)
-                .map(bounded_hash_record)
-                .collect()
-        })
+        owner
+            .with(|db| db.get_hashes_for_source(&source_id))
+            .map(|hashes| {
+                hashes
+                    .into_iter()
+                    .take(MAX_HASH_RESPONSE_ROWS)
+                    .map(bounded_hash_record)
+                    .collect()
+            })
     })
     .await
     .map_err(|e| format!("Project DB source hash list task failed: {e}"))?
@@ -259,9 +260,9 @@ pub async fn project_db_get_hashes_for_source(
 pub async fn project_db_summarize_hashes_by_algorithm(
     window: tauri::Window,
 ) -> Result<Vec<DbHashAlgorithmSummary>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.summarize_hashes_by_algorithm())
+        owner.with(|db| db.summarize_hashes_by_algorithm())
     })
     .await
     .map_err(|e| format!("Project DB hash summary task failed: {e}"))?
@@ -274,9 +275,10 @@ pub async fn project_db_get_latest_hash(
     file_id: String,
     algorithm: String,
 ) -> Result<Option<DbProjectHash>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.get_latest_hash(&file_id, &algorithm))
+        owner
+            .with(|db| db.get_latest_hash(&file_id, &algorithm))
             .map(|hash| hash.map(bounded_hash_record))
     })
     .await
@@ -290,12 +292,11 @@ pub async fn project_db_get_latest_hash_for_source(
     source_id: String,
     algorithm: String,
 ) -> Result<Option<DbProjectHash>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| {
-            db.get_latest_hash_for_source(&source_id, &algorithm)
-        })
-        .map(|hash| hash.map(bounded_hash_record))
+        owner
+            .with(|db| db.get_latest_hash_for_source(&source_id, &algorithm))
+            .map(|hash| hash.map(bounded_hash_record))
     })
     .await
     .map_err(|e| format!("Project DB latest source hash task failed: {e}"))?
@@ -308,9 +309,9 @@ pub async fn project_db_lookup_hash_by_path(
     path: String,
     algorithm: String,
 ) -> Result<Option<(String, String)>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.lookup_hash_by_path(&path, &algorithm))
+        owner.with(|db| db.lookup_hash_by_path(&path, &algorithm))
     })
     .await
     .map_err(|e| format!("Project DB hash path lookup task failed: {e}"))?
@@ -326,13 +327,11 @@ pub async fn project_db_insert_verification(
     window: tauri::Window,
     v: DbProjectVerification,
 ) -> Result<(), String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     let v = bounded_verification_record(v);
-    tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.insert_verification(&v))
-    })
-    .await
-    .map_err(|e| format!("Project DB verification insert task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || owner.with(|db| db.insert_verification(&v)))
+        .await
+        .map_err(|e| format!("Project DB verification insert task failed: {e}"))?
 }
 
 /// Get verifications for a hash.
@@ -341,15 +340,17 @@ pub async fn project_db_get_verifications_for_hash(
     window: tauri::Window,
     hash_id: String,
 ) -> Result<Vec<DbProjectVerification>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.get_verifications_for_hash(&hash_id)).map(|items| {
-            items
-                .into_iter()
-                .take(MAX_VERIFICATION_RESPONSE_ROWS)
-                .map(bounded_verification_record)
-                .collect()
-        })
+        owner
+            .with(|db| db.get_verifications_for_hash(&hash_id))
+            .map(|items| {
+                items
+                    .into_iter()
+                    .take(MAX_VERIFICATION_RESPONSE_ROWS)
+                    .map(bounded_verification_record)
+                    .collect()
+            })
     })
     .await
     .map_err(|e| format!("Project DB verification list task failed: {e}"))?
@@ -360,9 +361,9 @@ pub async fn project_db_get_verifications_for_hash(
 pub async fn project_db_summarize_verifications_by_result(
     window: tauri::Window,
 ) -> Result<Vec<DbVerificationResultSummary>, String> {
-    let label = window.label().to_string();
+    let owner = ProjectOwner::capture(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        with_project_db(&label, |db| db.summarize_verifications_by_result())
+        owner.with(|db| db.summarize_verifications_by_result())
     })
     .await
     .map_err(|e| format!("Project DB verification summary task failed: {e}"))?

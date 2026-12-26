@@ -18,12 +18,15 @@ use core_types::mobile::{
     MobileEvidenceCollectionPackage, MobileEvidenceCollectionPackageCollection, MobileProject,
 };
 
+pub(crate) use super::publication::recover_pending_reports;
 use super::{types::*, ForensicReport, OutputFormat, ReportGenerator};
+use crate::commands::project_db::{with_report_db, ReportProjectScope};
 use crate::common::hex::format_size_compact;
 use crate::project_db::{
     DbAnnotation, DbArtifactEvidenceSummary, DbArtifactExtractorSummary, DbEvidenceFile,
-    DbHashAlgorithmSummary, DbNormalizedArtifact, DbProjectHash, DbSourceAnalysisCategorySummary,
-    DbSourceAnalysisRecord, DbVerificationResultSummary, ProjectDatabase,
+    DbHashAlgorithmSummary, DbNormalizedArtifact, DbProjectHash, DbReportRecord,
+    DbSourceAnalysisCategorySummary, DbSourceAnalysisRecord, DbVerificationResultSummary,
+    ProjectDatabase,
 };
 
 const MAX_REPORT_DB_DETAIL_ROWS: i64 = 10_000;
@@ -69,33 +72,50 @@ impl Default for ReportState {
 /// Generate a report in the specified format
 #[tauri::command]
 pub async fn generate_report(
+    window: tauri::Window,
     report: ForensicReport,
     format: OutputFormat,
     output_path: String,
+    report_scope: Option<ReportProjectScope>,
+    report_intent: Option<DbReportRecord>,
     state: State<'_, ReportState>,
 ) -> Result<String, String> {
     let generator = state.generator.lock();
-
-    generator
-        .generate(&report, format, &output_path)
-        .map_err(|e| e.to_string())?;
-
-    Ok(output_path)
+    super::integrity::validate(&report).map_err(|e| e.to_string())?;
+    super::publication::publish(
+        window.label(),
+        output_path,
+        report_scope,
+        report_intent,
+        &format!("{format:?}").to_ascii_lowercase(),
+        |stage| generator.render(&report, format, stage),
+    )
 }
 
 /// Publish the wizard's portable JSON package without overwriting an existing file.
 #[tauri::command]
-pub fn write_report_package(output_path: String, content: String) -> Result<String, String> {
+pub fn write_report_package(
+    window: tauri::Window,
+    output_path: String,
+    content: String,
+    report_scope: Option<ReportProjectScope>,
+    report_intent: Option<DbReportRecord>,
+) -> Result<String, String> {
     let package: serde_json::Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
     if !package.is_object() {
         return Err("Expected a report object".into());
     }
-    super::integrity::publish(std::path::Path::new(&output_path), |stage| {
-        std::fs::write(stage, content.as_bytes())?;
-        Ok(())
-    })
-    .map_err(|e| e.to_string())?;
-    Ok(output_path)
+    super::publication::publish(
+        window.label(),
+        output_path,
+        report_scope,
+        report_intent,
+        "json",
+        |stage| {
+            std::fs::write(stage, content.as_bytes())?;
+            Ok(())
+        },
+    )
 }
 
 /// Generate a report preview (HTML)
@@ -469,8 +489,9 @@ pub fn extract_evidence_from_containers(
 #[tauri::command]
 pub fn extract_report_evidence_from_project_db(
     window: tauri::Window,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<ProjectDbReportEvidence, String> {
-    crate::commands::project_db::with_project_db(window.label(), project_db_report_evidence)
+    with_report_db(window.label(), report_scope, project_db_report_evidence)
 }
 
 fn project_db_report_evidence(db: &ProjectDatabase) -> rusqlite::Result<ProjectDbReportEvidence> {
@@ -1383,7 +1404,11 @@ pub async fn export_evidence_collection(
         "json" => {
             let package = build_evidence_collection_package(&data, &case_number, "CORE-FFX")?;
             let json = serde_json::to_string_pretty(&package).map_err(|e| e.to_string())?;
-            write_report_package(output_path.clone(), json)?;
+            super::integrity::publish(std::path::Path::new(&output_path), |stage| {
+                std::fs::write(stage, json.as_bytes())?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
         }
         "pdf" => {
             // Build a minimal ForensicReport to feed the PDF renderer

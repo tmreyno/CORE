@@ -65,7 +65,7 @@ export function createTagManager(
       tags: [...proj.tags, newTag],
     } as FFXProject);
 
-    dbSync.upsertTag(newTag);
+    dbSync.upsertTag(newTag, proj);
     logger.logActivity("tag", "add", `Created tag: ${tag.name}`);
     markModified();
     return newTag;
@@ -94,7 +94,7 @@ export function createTagManager(
       tags: proj.tags.map((t) => (t.id === tagId ? updatedTag : t)),
     } as FFXProject);
 
-    dbSync.upsertTag(updatedTag);
+    dbSync.upsertTag(updatedTag, proj);
     logger.logActivity("tag", "update", `Updated tag: ${updates.name || tag.name}`);
     markModified();
   };
@@ -113,7 +113,7 @@ export function createTagManager(
       tags: proj.tags.filter((t) => t.id !== tagId),
     } as FFXProject);
 
-    dbSync.deleteTag(tagId);
+    dbSync.deleteTag(tagId, proj);
     if (tag) {
       logger.logActivity("tag", "remove", `Removed tag: ${tag.name}`);
     }

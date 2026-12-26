@@ -20,7 +20,7 @@ type Phase =
   | "failed"
   | "verified"
   | "incomplete"
-  | "complete"
+  | "manifest"
   | "unknown";
 const pendingKey = "core.pendingNtfsExport";
 const [selection, select] = createSignal<Source>();
@@ -38,7 +38,7 @@ const labels: Record<Phase, string> = {
   failed: "Export failed",
   verified: "Export verified",
   incomplete: "Incomplete export detected",
-  complete: "Previous export completed",
+  manifest: "Export manifest found. Verification unconfirmed.",
   unknown: "Previous export status unknown",
 };
 
@@ -75,8 +75,9 @@ export function VerifiedExportDialog() {
     const result = await invoke<string>("vfs_export_status", { directory }).catch(() => "unknown");
     if (modal.open || busy()) return;
     select(undefined);
+    update(undefined);
     warn("");
-    change(result === "incomplete" || result === "complete" ? result : "unknown");
+    change(result === "incomplete" || result === "manifest" ? result : "unknown");
     notify(directory);
     modal.showModal();
   });

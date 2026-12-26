@@ -1,4 +1,4 @@
-import { useContext } from "solid-js";
+import { untrack, useContext } from "solid-js";
 import { ViewerContext,documentKey } from "../investigation/viewerMemory";
 // =============================================================================
 // CORE-FFX - Forensic File Explorer
@@ -12,7 +12,7 @@ import { createResizeObserver } from "@solid-primitives/resize-observer";
 import { debounce } from "@solid-primitives/scheduled";
 import { GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import PdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { loadPdfDocument, renderPdfPage, generateThumbnailsBatch } from "./pdfHelpers";
+import { loadPdfDocument, renderPdfPage, generateThumbnail, generateThumbnailsBatch } from "./pdfHelpers";
 import { logger } from "../../utils/logger";
 import type { HashSourceInput } from "../../api/commands";
 import { isTauri } from "../../utils/platform";
@@ -43,6 +43,21 @@ export function usePdfViewer(
   const [showThumbnails, setShowThumbnails] = createSignal(!options?.collapseThumbnails);
   const [thumbnails, setThumbnails] = createSignal<string[]>([]);
 
+  const [thumbnailStart, setThumbnailStart] = createSignal(1);
+  const [ranged, setRanged] = createSignal(false);
+  let request: ReturnType<typeof loadPdfDocument> | undefined;
+  const closePdf = () => {
+    const doc = untrack(pdfDoc);
+    if (request?.cancel) request.cancel();
+    else if (doc) void doc.destroy();
+    request = undefined;
+    setPdfDoc(null);
+    setNumPages(0);
+    setRanged(false);
+    setThumbnailStart(1);
+    setThumbnails([]);
+  };
+
   let canvasRef: HTMLCanvasElement | undefined;
   let containerRef: HTMLDivElement | undefined;
   let renderTaskRef: { cancel: () => void } | null = null;
@@ -59,6 +74,7 @@ export function usePdfViewer(
 
   const loadPdf = async () => {
     const generation = ++loadGeneration;
+    closePdf();
     activeKey="";
     const key=documentKey(getPath(),getSource?.());
     renderGeneration++;
@@ -66,18 +82,29 @@ export function usePdfViewer(
     setPageRendering(false);
     setLoading(true);
     setError(null);
-    setThumbnails([]);
 
     try {
       if (!isTauri) {
         throw new Error(BROWSER_PDF_VIEW_MESSAGE);
       }
 
-      const pdf = await loadPdfDocument(getPath(), getSource?.());
+      const current = loadPdfDocument(getPath(), getSource?.());
+      request = current;
+      current.onRangeError?.((reason) => {
+        if (generation !== loadGeneration) return;
+        loadGeneration++;
+        renderGeneration++;
+        closePdf();
+        setPageRendering(false);
+        setError(reason.message);
+        setLoading(false);
+      });
+      const pdf = await current;
       if (generation !== loadGeneration) {
-        pdf.destroy();
+        if (!current.cancel) void pdf.destroy();
         return;
       }
+      setRanged(current.isRanged?.() ?? false);
       setPdfDoc(pdf);
       setNumPages(pdf.numPages);
       activeKey=key;
@@ -91,7 +118,7 @@ export function usePdfViewer(
       await Promise.resolve();
       if(generation!==loadGeneration)return;
       await renderPage(page, pdf, generation);
-      if (showThumbnails() && generation === loadGeneration) void generateThumbnails(pdf, generation);
+      if (!ranged() && showThumbnails() && generation === loadGeneration) void generateThumbnails(pdf, generation);
     } catch (e) {
       if (generation !== loadGeneration) return;
       log.error("Failed to load PDF:", e);
@@ -146,7 +173,11 @@ export function usePdfViewer(
       if (e instanceof Error && e.message.includes("Rendering cancelled")) {
         // expected during rapid navigation
       } else {
+        if (generation !== loadGeneration || renderToken !== renderGeneration) return;
         log.error("Failed to render page:", e);
+        if (pendingRenderPage === null) {
+          setError(`Could not display page ${pageNum}. ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
     } finally {
       if (generation === loadGeneration && renderToken === renderGeneration) {
@@ -179,6 +210,29 @@ export function usePdfViewer(
       });
     });
   };
+
+  // A range preview must never traverse every page just to fill its rail.
+  // Show a moving group of five and stop as soon as that group is stale.
+  createEffect(on([ranged, showThumbnails, currentPage, pdfDoc, loading], ([lazy, show, page, doc, busy]) => {
+    if (!lazy || !show || !doc || busy) return;
+    const start = Math.max(1, Math.min(page - 2, doc.numPages - 4));
+    const count = Math.min(5, doc.numPages);
+    let stale = false;
+    onCleanup(() => { stale = true; });
+    const previous = thumbnails();
+    const offset = start - thumbnailStart();
+    const nearby = Array.from({ length: count }, (_, i) => previous[offset + i] ?? "");
+    setThumbnailStart(start);
+    setThumbnails(nearby);
+    void (async () => {
+      for (let i = 0; i < count; i++) {
+        if (nearby[i]) continue;
+        const thumbnail = await generateThumbnail(doc, start + i);
+        if (stale) return;
+        setThumbnails(prev => prev.map((thumb, j) => i === j ? thumbnail : thumb));
+      }
+    })();
+  }));
 
   // ── Navigation ────────────────────────────────────────────────────────
 
@@ -273,8 +327,7 @@ export function usePdfViewer(
     if (renderTaskRef) {
       try { renderTaskRef.cancel(); } catch { /* ignore */ }
     }
-    const doc = pdfDoc();
-    if (doc) doc.destroy();
+    closePdf();
   });
 
   return {
@@ -288,6 +341,8 @@ export function usePdfViewer(
     pdfDoc,
     showThumbnails,
     thumbnails,
+    thumbnailStart,
+    ranged,
     // Actions
     handleKeyDown,
     loadPdf,
@@ -300,7 +355,7 @@ export function usePdfViewer(
     toggleThumbnails: () => {
       setShowThumbnails(!showThumbnails());
       const doc = pdfDoc();
-      if (doc && showThumbnails() && !thumbnails().length && !loading()) {
+      if (!ranged() && doc && showThumbnails() && !thumbnails().length && !loading()) {
         void generateThumbnails(doc, loadGeneration);
       }
     },

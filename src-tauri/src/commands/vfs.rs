@@ -689,18 +689,9 @@ pub async fn vfs_export_verified(
                 PooledVfsKind::Ewf(v) => v,
                 PooledVfsKind::Raw(v) => v,
             };
-            crate::common::vfs::export::export_ntfs_selection(
-                image,
-                &job.root,
-                &job.parent,
-                Some(&job.container),
-                job.stream.as_deref(),
-                || flag.load(std::sync::atomic::Ordering::Relaxed),
-                |status| {
-                    staged.get_or_insert_with(|| status.directory.clone());
-                    let _ = progress.send(status.clone());
-                },
-            )
+            job.extract(image, &flag, staged, |status| {
+                let _ = progress.send(status.clone());
+            })
         })
     })
     .await;
@@ -717,11 +708,22 @@ pub fn vfs_export_status(directory: std::path::PathBuf) -> Result<String, String
     {
         return Err("Invalid export directory".into());
     }
-    if directory.join("manifest.partial").is_file() {
-        return Ok("incomplete".into());
+    // Only report markers. A crash may have published the manifest without
+    // committing the case receipt. Never follow a replacement symlink.
+    if !directory.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok("unknown".into());
     }
-    if directory.join("manifest.jsonl").is_file() {
-        return Ok("complete".into());
+    match directory.join("manifest.partial").symlink_metadata() {
+        Ok(_) => return Ok("incomplete".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Ok("unknown".into()),
+    }
+    if directory
+        .join("manifest.jsonl")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file())
+    {
+        return Ok("manifest".into());
     }
     Ok("unknown".into())
 }
@@ -775,8 +777,16 @@ mod tests {
         assert_eq!(vfs_export_status(output.clone()).unwrap(), "incomplete");
         std::fs::write(output.join("manifest.jsonl"), b"{}").unwrap();
         assert_eq!(vfs_export_status(output.clone()).unwrap(), "incomplete");
-        std::fs::remove_file(partial).unwrap();
-        assert_eq!(vfs_export_status(output).unwrap(), "complete");
+        std::fs::remove_file(&partial).unwrap();
+        assert_eq!(vfs_export_status(output.clone()).unwrap(), "manifest");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("missing", &partial).unwrap();
+            assert_eq!(vfs_export_status(output.clone()).unwrap(), "incomplete");
+            let alias = parent.path().join("core-export-symlink");
+            std::os::unix::fs::symlink(&output, &alias).unwrap();
+            assert_eq!(vfs_export_status(alias).unwrap(), "unknown");
+        }
         assert!(vfs_export_status(parent.path().to_owned()).is_err());
     }
 

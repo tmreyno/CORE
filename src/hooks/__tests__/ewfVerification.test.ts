@@ -2,7 +2,8 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { mockInvoke, mockListen } from "../../__tests__/setup";
-import type { DiscoveredFile } from "../../types";
+import type { ContainerInfo, DiscoveredFile } from "../../types";
+import { logAuditAction } from "../../utils/telemetry";
 import type { FileHashInfo } from "../../types/hash";
 import { useHashComputation } from "../useHashComputation";
 import { useHashHistory } from "../useHashHistory";
@@ -19,6 +20,74 @@ const hash = "1".repeat(32);
 const algorithm = "MD5";
 
 describe("EWF verification status", () => {
+  it.each(["success", "changed", "closed", "unavailable", "removed"])(
+    "publishes a guarded image check only with a stable source and current references (%s)",
+    async mode => {
+      await createRoot(async dispose => {
+        try {
+          const [fileHashMap, setFileHashMap] = createSignal(new Map<string, FileHashInfo>());
+          const [selectedFiles, setSelectedFiles] = createSignal(new Set([path]));
+          const info = (value: string) =>
+            ({ e01: { stored_hashes: [{ algorithm, hash: value }] } }) as ContainerInfo;
+          const recordHashToHistory = vi.fn();
+          const updateFileStatus = vi.fn();
+          const setOk = vi.fn();
+          const computation = useHashComputation({
+            discoveredFiles: () => [file], selectedFiles, setSelectedFiles, fileHashMap, setFileHashMap,
+            fileInfoMap: () => new Map([[path, info("2".repeat(32))]]), hashHistory: () => new Map(),
+            selectedHashAlgorithm: () => "SHA-256", recordHashToHistory,
+            updateFileStatus, updateFileStatusThrottled: vi.fn(), loadFileInfo: vi.fn(),
+            setWorking: vi.fn(), setOk, setError: vi.fn(),
+          });
+          const calls: string[] = [];
+          mockInvoke.mockImplementation(async command => {
+            calls.push(command);
+            if (command === "e01_v3_verify") return hash;
+            if (command === "logical_info_fast") {
+              if (mode === "unavailable") throw new Error("Read references failed");
+              return mode === "removed" ? {} : info(hash);
+            }
+          });
+          const task = computation.hashSingleFile(file, algorithm, async () => {
+            calls.push("guard");
+            expect(fileHashMap().has(path)).toBe(false);
+            expect(recordHashToHistory).not.toHaveBeenCalled();
+            expect(logAuditAction).not.toHaveBeenCalled();
+            if (mode === "changed") throw new Error("Segments changed");
+            if (mode === "closed") computation.detachProject();
+          });
+          if (mode === "changed" || mode === "unavailable") {
+            const error = mode === "changed" ? "Segments changed" : "Read references failed";
+            await expect(task).rejects.toThrow(error);
+            expect(updateFileStatus).toHaveBeenLastCalledWith(path, "error", 0, error);
+          } else {
+            await expect(task).resolves.toBe(mode === "closed" ? undefined : hash);
+          }
+          expect(mockInvoke).toHaveBeenCalledWith("e01_v3_verify", { inputPath: path, algorithm });
+          const order = ["e01_v3_verify", "logical_info_fast"];
+          if (mode !== "unavailable") order.push("guard");
+          if (mode === "success" || mode === "removed") {
+            order.push("project_db_insert_hash");
+            if (mode === "success") order.push("project_db_insert_verification");
+            expect(fileHashMap().get(path)).toMatchObject({
+              algorithm, hash, verified: mode === "success" ? true : null,
+            });
+            expect(recordHashToHistory).toHaveBeenCalledOnce();
+            expect(logAuditAction).toHaveBeenCalledOnce();
+          } else {
+            expect(fileHashMap().has(path)).toBe(false);
+            expect(recordHashToHistory).not.toHaveBeenCalled();
+            expect(logAuditAction).not.toHaveBeenCalled();
+            expect(setOk).not.toHaveBeenCalled();
+          }
+          expect(calls).toEqual(order);
+        } finally {
+          dispose();
+        }
+      });
+    },
+  );
+
   it.each(["E01", "application/x-ewf", "Ex01", "Lx01", "raw"])(
     "distinguishes container checks from measured batch progress for %s",
     async container_type => {

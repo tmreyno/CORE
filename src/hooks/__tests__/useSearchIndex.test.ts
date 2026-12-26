@@ -60,7 +60,7 @@ describe("useSearchIndex project binding", () => {
     await hook.retry();
     expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === "search_rebuild_index")).toHaveLength(2);
     expect(mockInvoke).toHaveBeenCalledWith("search_rebuild_index", {
-      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+      containerPaths: ["/evidence/disk.E01"], indexContent: true, progressId: expect.any(String),
     });
     expect(hook.indexError()).toBe("");
     expect(mockInvoke.mock.calls.filter(([name]) => name === "search_control_index")
@@ -79,7 +79,7 @@ describe("useSearchIndex project binding", () => {
     expect(hook.indexError()).toContain("Inconsistent search records");
     await hook.retry();
     expect(mockInvoke).toHaveBeenCalledWith("search_rebuild_index", {
-      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+      containerPaths: ["/evidence/disk.E01"], indexContent: true, progressId: expect.any(String),
     });
     expect(hook.indexError()).toBe("");
   });
@@ -141,7 +141,7 @@ describe("useSearchIndex project binding", () => {
     setSucceeded(true);
     setScanning(false);
     await tick();
-    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", { containerPaths: [], indexContent: false });
+    expect(mockInvoke).toHaveBeenCalledWith("search_index_all", { containerPaths: [], indexContent: false, progressId: expect.any(String) });
     expect(hook.stats()?.numDocs).toBe(0);
   });
 
@@ -183,7 +183,7 @@ describe("useSearchIndex project binding", () => {
     setScanning(false);
     await tick();
     expect(mockInvoke).toHaveBeenCalledWith("search_index_all", {
-      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+      containerPaths: ["/evidence/disk.E01"], indexContent: true, progressId: expect.any(String),
     });
     expect(hook.indexError()).toBe("");
     expect(hook.stats()?.contentIndexedDocs).toBe(4);
@@ -200,7 +200,7 @@ describe("useSearchIndex project binding", () => {
     disposeRoot = dispose;
     await tick();
     expect(mockInvoke).toHaveBeenCalledWith("search_index_all", {
-      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+      containerPaths: ["/evidence/disk.E01"], indexContent: true, progressId: expect.any(String),
     });
     expect(hook.indexing()).toBe(false);
     expect(hook.stats()?.contentIndexedDocs).toBe(4);
@@ -222,7 +222,7 @@ describe("useSearchIndex project binding", () => {
       "search_open_index", "search_index_all", "search_index_all",
     ]);
     expect(mockInvoke).toHaveBeenLastCalledWith("search_index_all", {
-      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+      containerPaths: ["/evidence/disk.E01"], indexContent: true, progressId: expect.any(String),
     });
     expect(hook.stats()).toEqual(emptyText);
     expect(hook.indexing()).toBe(false);
@@ -271,7 +271,7 @@ describe("useSearchIndex project binding", () => {
     expect(mockInvoke).not.toHaveBeenCalledWith("search_get_stats");
     await hook.retry();
     expect(mockInvoke).toHaveBeenCalledWith("search_rebuild_index", {
-      containerPaths: ["/evidence/disk.E01"], indexContent: true,
+      containerPaths: ["/evidence/disk.E01"], indexContent: true, progressId: expect.any(String),
     });
     expect(hook.indexError()).toBe("");
     expect(hook.stats()?.contentIndexedDocs).toBe(2);
@@ -294,7 +294,7 @@ describe("useSearchIndex project binding", () => {
     expect(hook.stats()).toBeNull();
     await tick();
     expect(hook.stats()).toEqual(copy);
-    const index = ["search_index_all", { containerPaths: ["/evidence/disk.E01"], indexContent: false }];
+    const index = ["search_index_all", { containerPaths: ["/evidence/disk.E01"], indexContent: false, progressId: expect.any(String) }];
     expect(mockInvoke.mock.calls).toEqual([
       ["search_open_index", { ffxdbPath: "/case/original.ffxdb" }],
       index,

@@ -97,6 +97,7 @@ export interface Coverage {
   limited?: number;
   inventoryRecorded?: boolean;
   textLimitBytes?: number;
+  streamTextLimitBytes?: number;
   sourceLimitBytes?: number;
 }
 
@@ -124,6 +125,8 @@ export interface IndexStats {
 
 /** Indexing progress event payload. */
 export interface IndexProgress {
+  /** Correlates each native update with the command that started it. */
+  progressId?: string;
   resumed?: number;
   checkpointError?: boolean;
   containerPath: string;
@@ -219,13 +222,14 @@ export async function getSearchIndexStats(): Promise<IndexStats> {
  */
 export async function indexContainer(
   containerPath: string,
-  indexContent: boolean = false
+  indexContent: boolean = false,
+  progressId?: string,
 ): Promise<void> {
   if (!isTauri) {
     return;
   }
 
-  return invoke("search_index_container", { containerPath, indexContent });
+  return invoke("search_index_container", { containerPath, indexContent, progressId });
 }
 
 /**
@@ -235,13 +239,14 @@ export async function indexContainer(
  */
 export async function indexAllContainers(
   containerPaths: string[],
-  indexContent: boolean = false
+  indexContent: boolean = false,
+  progressId?: string,
 ): Promise<number | null> {
   if (!isTauri) {
     return null;
   }
 
-  return invoke<number | null>("search_index_all", { containerPaths, indexContent });
+  return invoke<number | null>("search_index_all", { containerPaths, indexContent, progressId });
 }
 
 /**
@@ -250,13 +255,14 @@ export async function indexAllContainers(
  */
 export async function rebuildSearchIndex(
   containerPaths: string[],
-  indexContent: boolean = false
+  indexContent: boolean = false,
+  progressId?: string,
 ): Promise<void> {
   if (!isTauri) {
     return;
   }
 
-  return invoke("search_rebuild_index", { containerPaths, indexContent });
+  return invoke("search_rebuild_index", { containerPaths, indexContent, progressId });
 }
 
 // =============================================================================
@@ -291,8 +297,9 @@ export async function onIndexProgress(
   });
 }
 
-export function exportSearchResults(options: TantivySearchOptions, snapshot: string, destination: string) {
+export function exportSearchResults(options: TantivySearchOptions, snapshot: string, destination: string,
+  scope: { projectId: string; sessionId: string }) {
   return invoke<{ path: string; totalHits: number; sha256: string }>("search_export_results", {
-    options, snapshot, destination,
+    options, snapshot, destination, scope,
   });
 }

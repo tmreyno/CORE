@@ -7,7 +7,7 @@
 //! Tauri commands for export history, COC items
 //! (immutability model), amendments, audit log, and COC transfers.
 
-use super::with_project_db;
+use super::{with_project_db, with_report_db, ReportProjectScope};
 use crate::project_db::{
     DbCocAmendment, DbCocAuditEntry, DbCocItem, DbCocSnapshot, DbCocTransfer, DbExportRecord,
 };
@@ -84,6 +84,7 @@ pub fn project_db_sync_coc_items(
     window: tauri::Window,
     items: Vec<DbCocSnapshot>,
     performed_by: Option<String>,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<(), String> {
     check_text(
         performed_by.as_deref().unwrap_or_default(),
@@ -100,7 +101,7 @@ pub fn project_db_sync_coc_items(
             .iter()
             .try_for_each(validate_coc_transfer)?;
     }
-    with_project_db(window.label(), |db| {
+    with_report_db(window.label(), report_scope, |db| {
         db.sync_coc_items(&items, performed_by.as_deref())
     })
 }
@@ -110,12 +111,13 @@ pub fn project_db_sync_coc_items(
 pub fn project_db_get_coc_items(
     window: tauri::Window,
     case_number: Option<String>,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<Vec<DbCocItem>, String> {
     check_text(
         case_number.as_deref().unwrap_or_default(),
         MAX_FORENSIC_FIELD_CHARS,
     )?;
-    let rows = with_project_db(window.label(), |db| {
+    let rows = with_report_db(window.label(), report_scope, |db| {
         db.get_coc_items(case_number.as_deref())
     })?;
     complete_rows(rows, validate_coc_item)
@@ -127,10 +129,13 @@ pub fn project_db_lock_coc_item(
     window: tauri::Window,
     id: String,
     locked_by: String,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<String, String> {
     check_text(&id, MAX_FORENSIC_FIELD_CHARS)?;
     check_text(&locked_by, MAX_FORENSIC_FIELD_CHARS)?;
-    with_project_db(window.label(), |db| db.lock_coc_item(&id, &locked_by))
+    with_report_db(window.label(), report_scope, |db| {
+        db.lock_coc_item(&id, &locked_by)
+    })
 }
 
 /// Amend a field on a COC item (requires initials + date). Creates amendment record.
@@ -143,6 +148,7 @@ pub fn project_db_amend_coc_item(
     new_value: String,
     amended_by_initials: String,
     reason: Option<String>,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<DbCocAmendment, String> {
     check_text(&coc_item_id, MAX_FORENSIC_FIELD_CHARS)?;
     check_text(&field_name, MAX_FORENSIC_FIELD_CHARS)?;
@@ -164,7 +170,7 @@ pub fn project_db_amend_coc_item(
         reason.as_deref().unwrap_or_default(),
         MAX_FORENSIC_TEXT_CHARS,
     )?;
-    with_project_db(window.label(), |db| {
+    with_report_db(window.label(), report_scope, |db| {
         db.amend_coc_item(
             &coc_item_id,
             &field_name,
@@ -183,11 +189,12 @@ pub fn project_db_delete_coc_item(
     id: String,
     voided_by: String,
     reason: String,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<(), String> {
     check_text(&id, MAX_FORENSIC_FIELD_CHARS)?;
     check_text(&voided_by, MAX_FORENSIC_FIELD_CHARS)?;
     check_text(&reason, MAX_FORENSIC_TEXT_CHARS)?;
-    with_project_db(window.label(), |db| {
+    with_report_db(window.label(), report_scope, |db| {
         db.delete_coc_item(&id, &voided_by, &reason)
     })
 }
@@ -258,8 +265,11 @@ pub fn project_db_get_coc_transfers(
 #[tauri::command]
 pub fn project_db_get_all_coc_transfers(
     window: tauri::Window,
+    report_scope: Option<ReportProjectScope>,
 ) -> Result<Vec<DbCocTransfer>, String> {
-    let rows = with_project_db(window.label(), |db| db.get_all_coc_transfers())?;
+    let rows = with_report_db(window.label(), report_scope, |db| {
+        db.get_all_coc_transfers()
+    })?;
     complete_rows(rows, validate_coc_transfer)
 }
 

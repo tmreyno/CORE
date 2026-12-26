@@ -13,6 +13,7 @@ export type SearchResume = {
 };
 export interface ReviewWorkspace {
   version: 1;
+  integrity?: import("../../components/integrity/integrity").IntegritySnapshot;
   viewerPositions?: [
     string,
     import("../../components/investigation/viewerMemory").ViewPosition,
@@ -145,6 +146,7 @@ export function readWorkspace(ui: unknown): ReviewWorkspace | undefined {
   }
   return {
     version: 1,
+    integrity: raw.integrity,
     viewerPositions: raw.viewerPositions,
     fileReviews: raw.fileReviews,
     layout: raw.layout,

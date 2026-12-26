@@ -6,10 +6,10 @@
 
 /**
  * Reactive search hook — debounced query, search history,
- * project saves and profile-local search history.
+ * project saves and optional legacy per-project history.
  */
 
-import { createSignal, createEffect, onMount } from "solid-js";
+import { createSignal, createEffect, onCleanup, onMount } from "solid-js";
 import type { SearchFilter, SearchResult, SavedSearch, UseSearchOptions } from "./types";
 import { logger } from "../../utils/logger";
 import { readSavedSearches } from "../../hooks/project/reviewWorkspace";
@@ -20,7 +20,7 @@ const log = logger.scope("useSearch");
 export function useSearch(options: UseSearchOptions = {}) {
   const debounceMs = options.debounceMs ?? 300;
   const maxHistory = options.maxHistory ?? 20;
-  const storageKey = options.storageKey ?? "ffx-search-history";
+  const storageKey = options.storageKey;
 
   const [query, setQuery] = createSignal("");
   const [debouncedQuery, setDebouncedQuery] = createSignal("");
@@ -31,22 +31,23 @@ export function useSearch(options: UseSearchOptions = {}) {
   const [savedSearches, setSavedSearches] = createSignal<SavedSearch[]>(options.saved ?? []);
 
   // Debounce query
-  let debounceTimer: number | undefined;
   createEffect(() => {
     const q = query();
-    clearTimeout(debounceTimer);
-    debounceTimer = window.setTimeout(() => {
+    const debounceTimer = window.setTimeout(() => {
       setDebouncedQuery(q);
     }, debounceMs);
+    onCleanup(() => clearTimeout(debounceTimer));
   });
 
   // Load history from localStorage
   onMount(() => {
+    const key = storageKey ?? options.legacySavedKey;
+    if (!key) return;
     try {
-      const stored = localStorage.getItem(storageKey);
+      const stored = localStorage.getItem(key);
       if (stored) {
         const data = JSON.parse(stored);
-        if (Array.isArray(data.history)) setSearchHistory(data.history.filter((q: unknown) => typeof q === "string"));
+        if (storageKey && Array.isArray(data.history)) setSearchHistory(data.history.filter((q: unknown) => typeof q === "string"));
         // Migrate earlier per-project browser saves only if the project has
         // never captured a search list. An empty project list is intentional.
         if (options.saved === undefined) setSavedSearches(readSavedSearches(data.saved));
@@ -58,6 +59,7 @@ export function useSearch(options: UseSearchOptions = {}) {
 
   // Save history to localStorage
   const saveToStorage = () => {
+    if (!storageKey) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         history: searchHistory(),

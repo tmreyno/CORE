@@ -56,7 +56,7 @@ function makeProjectIO(projectPath: string | null = null) {
 
   return {
     io: createProjectIO(signals, setters, vi.fn(), logger, autoSave),
-    setters, logger,
+    setters, logger, signals,
   };
 }
 
@@ -286,7 +286,7 @@ describe("First project save and audit routing", () => {
         return { success: true, path };
       }
       if (cmd === "project_db_open") {
-        expect(args).toEqual({ cffxPath: path });
+        expect(args).toEqual({ cffxPath: path, expectedProjectId: expect.any(String), expectedGeneration: expect.any(String) });
         await Promise.resolve();
         order.push("paired");
       }
@@ -319,4 +319,60 @@ describe("First project save and audit routing", () => {
     expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "project_db_open")).toBe(false);
     expect(logger.logActivity).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("in-flight save ownership", () => {
+  const path = "/case/one.cffx";
+  it("keeps edits made while a snapshot is being written and advances its save generation", async () => {
+    const { io, setters, signals } = makeProjectIO(path);
+    mockInvoke.mockResolvedValue("0.1.126");
+    const seed = await io.createProject("/case");
+    vi.mocked(setters.setModified).mockClear();
+    let live = seed;
+    signals.project = () => live;
+    let token: string | undefined;
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd !== "project_save") return "0.1.126";
+      token = args.project.custom_data.annotation_generation;
+      live = { ...live, name: "Changed while saving" };
+      return { success: true, path };
+    });
+    expect((await io.saveProject({ rootPath: "/case", hashHistory: new Map() }, path)).success).toBe(false);
+    expect(token).toBeTruthy();
+    expect(token).not.toBe(seed.custom_data?.annotation_generation);
+    expect(setters.setProject).toHaveBeenCalledWith(expect.objectContaining({
+      name: live.name, custom_data: expect.objectContaining({ annotation_generation: token }),
+    }));
+    expect(setters.setModified).toHaveBeenCalledWith(true);
+  });
+
+  it("rejects late success for a different session at the same path", async () => {
+    const { io, logger, setters, signals } = makeProjectIO(path);
+    mockInvoke.mockImplementation(async cmd => {
+      if (cmd !== "project_save") return "0.1.126";
+      signals.currentSessionId = () => "replacement";
+      return { success: true, path };
+    });
+    expect((await io.saveProject({ rootPath: "/case", hashHistory: new Map() }, path)).success).toBe(false);
+    expect(setters.setModified).not.toHaveBeenCalled();
+    expect(setters.setProject).not.toHaveBeenCalled();
+    expect(logger.logActivity).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps the case open on a drain timeout or failed native close", async () => {
+  const { io, setters } = makeProjectIO("/case/demo.cffx");
+  const flush = vi.spyOn(dbSync, "flushPendingWrites").mockResolvedValueOnce({ pendingCount: 1, timedOut: true });
+  try {
+    await expect(io.clearProject()).resolves.toMatchObject({ success: false, flushTimedOut: true });
+    expect(setters.setCurrentSessionId).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalledWith("project_db_close");
+    mockInvoke.mockImplementation(async cmd => {
+      if (cmd === "project_db_close") throw new Error("close failed");
+    });
+    await expect(io.clearProject()).resolves.toMatchObject({ success: false, error: "close failed" });
+    expect(setters.setProject).not.toHaveBeenCalledWith(null);
+  } finally {
+    flush.mockRestore();
+  }
 });

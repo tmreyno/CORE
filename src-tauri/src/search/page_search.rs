@@ -78,7 +78,13 @@ fn query(
             .or_insert_with(|| {
                 inventory::inventory(std::slice::from_ref(&hit.container_path), true)
             });
-        if live.as_ref() != Some(&stamp) {
+        // v8 changes extraction only. Existing page recognition remains
+        // valid when the exact segment inventory still matches.
+        if !live.as_ref().is_some_and(|value| {
+            value == &stamp
+                || (stamp.starts_with("[\"core-image-index-v7-vision\"")
+                    && value == &stamp.replacen("v7-vision", "v8-vision", 1))
+        }) {
             continue;
         }
         if skip > 0 {
@@ -161,6 +167,20 @@ mod tests {
             .unwrap()
             .is_empty());
 
+        #[cfg(all(target_os = "macos", core_macos_ocr))]
+        {
+            let db = Connection::open(ocr::cache_path(&index.index_path)).unwrap();
+            db.execute(
+                "UPDATE page_inventories SET stamp=?",
+                [stamp.replacen("v8-vision", "v7-vision", 1)],
+            )
+            .unwrap();
+            assert_eq!(
+                search().len(),
+                1,
+                "upgrade must preserve existing page hits"
+            );
+        }
         header.push(0); // Detect a change even with coarse timestamp resolution.
         std::fs::write(&second, &header).unwrap();
         assert_ne!(inventory::inventory(&sources, true), Some(stamp));

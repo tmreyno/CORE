@@ -16,6 +16,7 @@
  * the appropriate method after mutating local state.
  */
 
+import { reportHistoryRow } from "../../report/history";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
 import { getBasename } from "../../utils/pathUtils";
@@ -31,7 +32,6 @@ import type {
   DbEvidenceFile,
   DbProjectHash,
   DbProjectVerification,
-  DbReportRecord,
   DbSavedSearch,
   DbCaseDocument,
   DbRecentSearch,
@@ -47,6 +47,7 @@ import type {
   DbExportRecord,
 } from "../../types/projectDb";
 import type {
+  FFXProject,
   ProjectBookmark,
   ProjectNote,
   ActivityLogEntry,
@@ -54,6 +55,7 @@ import type {
   ProjectReportRecord,
   SavedSearch,
 } from "../../types/project";
+import { annotationGenerations } from "./annotationRecovery";
 import type { CaseDocument } from "../../types/caseDocument";
 import type { ProcessedDatabase } from "../../types/processed";
 
@@ -144,14 +146,16 @@ function toDbBookmark(b: ProjectBookmark): DbBookmark {
   };
 }
 
-function syncUpsertBookmark(bookmark: ProjectBookmark): void {
+function syncUpsertBookmark(bookmark: ProjectBookmark, project?: FFXProject): void {
   syncInvoke("project_db_upsert_bookmark", {
     bookmark: toDbBookmark(bookmark),
+    generations: annotationGenerations(project),
+    labels: bookmark.tags ?? [],
   });
 }
 
-function syncDeleteBookmark(bookmarkId: string): void {
-  syncInvoke("project_db_delete_bookmark", { id: bookmarkId });
+function syncDeleteBookmark(bookmarkId: string, project?: FFXProject): void {
+  syncInvoke("project_db_delete_bookmark", { id: bookmarkId, generations: annotationGenerations(project) });
 }
 
 // =============================================================================
@@ -173,12 +177,18 @@ function toDbNote(n: ProjectNote): DbNote {
   };
 }
 
-function syncUpsertNote(note: ProjectNote): void {
-  syncInvoke("project_db_upsert_note", { note: toDbNote(note) });
+function syncUpsertNote(note: ProjectNote, project?: FFXProject): void {
+  syncInvoke("project_db_upsert_note", {
+    note: toDbNote(note),
+    generations: annotationGenerations(project),
+    labels: note.tags ?? [],
+    // The native manifest also supports note context from existing cases.
+    context: (note as ProjectNote & { context?: Record<string, unknown> }).context,
+  });
 }
 
-function syncDeleteNote(noteId: string): void {
-  syncInvoke("project_db_delete_note", { id: noteId });
+function syncDeleteNote(noteId: string, project?: FFXProject): void {
+  syncInvoke("project_db_delete_note", { id: noteId, generations: annotationGenerations(project) });
 }
 
 // =============================================================================
@@ -220,12 +230,12 @@ function toDbTag(t: ProjectTag): DbTag {
   };
 }
 
-function syncUpsertTag(tag: ProjectTag): void {
-  syncInvoke("project_db_upsert_tag", { tag: toDbTag(tag) });
+function syncUpsertTag(tag: ProjectTag, project?: FFXProject): void {
+  syncInvoke("project_db_upsert_tag", { tag: toDbTag(tag), generations: annotationGenerations(project) });
 }
 
-function syncDeleteTag(tagId: string): void {
-  syncInvoke("project_db_delete_tag", { id: tagId });
+function syncDeleteTag(tagId: string, project?: FFXProject): void {
+  syncInvoke("project_db_delete_tag", { id: tagId, generations: annotationGenerations(project) });
 }
 
 function syncAssignTag(
@@ -310,21 +320,19 @@ function syncInsertVerification(v: DbProjectVerification): void {
 // Report sync
 // =============================================================================
 
-function syncInsertReport(report: ProjectReportRecord): void {
-  const dbReport: DbReportRecord = {
-    id: report.id,
-    title: report.title,
-    reportType: report.report_type,
-    format: report.format,
-    outputPath: report.output_path,
-    generatedAt: report.generated_at,
-    generatedBy: report.generated_by,
-    status: report.status,
-    error: report.error,
-    config: report.config?.projectOnly
-      ? JSON.stringify({ projectOnly: true })
-      : report.config ? JSON.stringify(report.config) : undefined,
-  };
+/** The project and examiner session that opened the report wizard. */
+export interface ReportProjectScope {
+  projectId: string;
+  projectPath: string;
+  sessionId: string;
+  user: string;
+}
+
+function syncInsertReport(report: ProjectReportRecord, reportScope?: ReportProjectScope) {
+  const dbReport = reportHistoryRow(report);
+  // Wizard exports must confirm history before marking an output issued.
+  // Legacy import still uses the background write-through path.
+  if (reportScope) return asyncInvoke<void>("project_db_insert_report", { report: dbReport, reportScope });
   syncInvoke("project_db_insert_report", { report: dbReport });
 }
 

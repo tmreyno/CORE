@@ -169,7 +169,9 @@ export function useAppLifecycle(deps: UseAppLifecycleDeps) {
       log.debug("AutoSave callback triggered");
       const options = getSaveOptions();
       const currentPath = projectManager.projectPath();
-      if (options && currentPath) await projectManager.saveProject(options, currentPath);
+      if (!options || !currentPath) throw new Error("The project is no longer available for autosave.");
+      const result = await projectManager.saveProject(options, currentPath);
+      if (!result.success) throw new Error(result.error || "Autosave failed");
     });
 
     // Welcome modal for first-time users

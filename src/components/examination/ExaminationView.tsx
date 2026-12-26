@@ -10,6 +10,7 @@ import {
   Switch,
   type JSX,
 } from "solid-js";
+import { isGenericDatabase } from "../../api/artifactExamination";
 import { isMac } from "../../utils/platform";
 import type { ExaminationProps } from "./types";
 import { examinerFor, examinationTerm } from "./navigation";
@@ -38,7 +39,10 @@ export function ExaminationView(
       ],
       () => {
         setExamining(
-          kind() !== "page" || !!props.initialId || props.coverage === "ocr",
+          !!props.initialId ||
+            (kind() === "page"
+              ? props.coverage === "ocr"
+              : !isGenericDatabase(props.entry.name) || props.coverage === "forensic"),
         );
       },
     ),

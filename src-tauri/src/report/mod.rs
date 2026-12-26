@@ -65,6 +65,7 @@ pub mod markdown;
 pub mod pdf;
 pub mod pdf_coc_form7;
 pub mod pdf_evidence_collection;
+mod publication;
 pub mod template;
 pub mod types;
 
@@ -204,8 +205,18 @@ impl ReportGenerator {
         output_path: impl AsRef<Path>,
     ) -> ReportResult<()> {
         integrity::validate(report)?;
-        integrity::publish(output_path.as_ref(), |output_path| {
-            match format {
+        integrity::publish(output_path.as_ref(), |path| {
+            self.render(report, format, path)
+        })
+    }
+
+    fn render(
+        &self,
+        report: &ForensicReport,
+        format: OutputFormat,
+        output_path: &Path,
+    ) -> ReportResult<()> {
+        match format {
             OutputFormat::Pdf => self.pdf_generator.generate(report, output_path),
             OutputFormat::Docx => self.docx_generator.generate(report, output_path),
             OutputFormat::Html => self.html_generator.generate(report, output_path),
@@ -217,7 +228,6 @@ impl ReportGenerator {
                 "Typst support requires the 'typst-reports' feature. Rebuild with: cargo build --features typst-reports".to_string()
             )),
         }
-        })
     }
 
     /// Render the canonical HTML preview used by the report wizard.

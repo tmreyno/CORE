@@ -2,16 +2,16 @@
 use super::{
     append_message, decode,
     examination::{filetime, Attachment, MAX_ATTACHMENTS, PREVIEW_BYTES},
-    Message, Output, HTML, MAX_FOLDERS, MAX_MESSAGES, MAX_TEXT, TAGS,
+    Message, Output, RangeReader, HTML, MAX_FOLDERS, MAX_MESSAGES, MAX_TEXT, TAGS,
 };
 use outlook_pst::{ltp::prop_context::PropertyValue, messaging::message::UnicodeMessage};
 use std::{
     collections::{HashSet, VecDeque},
-    io::{Cursor, Read},
+    io::Read,
     rc::Rc,
 };
 
-type Compound = cfb::CompoundFile<Cursor<Vec<u8>>>;
+type Compound = cfb::CompoundFile<RangeReader>;
 
 fn stream(file: &mut Compound, name: &str, limit: usize) -> Option<Vec<u8>> {
     let mut data = Vec::new();
@@ -36,8 +36,8 @@ fn msg_field(file: &mut Compound, root: &str, id: u16) -> Option<String> {
     None
 }
 
-pub(super) fn msg(data: Vec<u8>, out: &mut Output<'_>) -> Option<()> {
-    let mut file = cfb::CompoundFile::open(Cursor::new(data)).ok()?;
+pub(super) fn msg(data: RangeReader, out: &mut Output<'_>) -> Option<()> {
+    let mut file = cfb::CompoundFile::open(data).ok()?;
     if !file.is_stream("/__properties_version1.0") {
         return None;
     }
@@ -221,12 +221,12 @@ fn pst_details(message: &UnicodeMessage, record: &mut Message) {
     }
 }
 
-pub(super) fn pst(data: Vec<u8>, out: &mut Output<'_>) -> Option<()> {
+pub(super) fn pst(data: RangeReader, out: &mut Output<'_>) -> Option<()> {
     use outlook_pst::{
         messaging::{folder::UnicodeFolder, store::UnicodeStore},
         UnicodePstFile,
     };
-    let pst = UnicodePstFile::read_from(Box::new(Cursor::new(data))).ok()?;
+    let pst = UnicodePstFile::read_from(Box::new(data)).ok()?;
     let store = UnicodeStore::read(Rc::new(pst)).ok()?;
     let root = store.properties().ipm_sub_tree_entry_id().ok()?;
     let mut visited = HashSet::from([u32::from(root.node_id())]);

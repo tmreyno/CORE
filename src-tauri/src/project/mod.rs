@@ -43,12 +43,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Helper functions for serde defaults (used by FFXProject's serde attributes)
 fn generate_id() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock after UNIX_EPOCH")
-        .as_millis();
-    format!("proj_{}", timestamp)
+    format!("proj_{}", uuid::Uuid::new_v4())
 }
 
 fn default_app_version() -> String {
@@ -66,7 +61,7 @@ pub struct FFXProject {
     /// Project file format version
     pub version: u32,
     /// Project unique identifier
-    #[serde(default = "generate_id")]
+    #[serde(default)]
     pub project_id: String,
     /// Project name
     pub name: String,

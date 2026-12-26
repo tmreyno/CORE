@@ -83,8 +83,40 @@ pub fn project_db_wal_checkpoint(
 /// Create a backup copy of the project database.
 #[tauri::command]
 pub fn project_db_backup(window: tauri::Window, dest_path: String) -> Result<(), String> {
-    let dest_path = truncate_utility_text(&dest_path, MAX_UTILITY_TEXT_CHARS);
-    with_project_db(window.label(), |db| db.backup_to(&dest_path))
+    backup_case(window.label(), &dest_path)
+}
+
+pub(super) fn backup_case(label: &str, destination: &str) -> Result<(), String> {
+    use std::path::Path;
+    if destination.chars().nth(MAX_UTILITY_TEXT_CHARS).is_some() {
+        return Err("Database backup path is too long.".into());
+    }
+    let path = Path::new(destination);
+    let filename = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid backup path")?
+        .to_ascii_lowercase();
+    if [
+        ".cffx",
+        ".ffxdb-lock",
+        ".ffxdb-index",
+        "-wal",
+        "-shm",
+        "-journal",
+    ]
+    .iter()
+    .any(|extension| filename.ends_with(*extension))
+    {
+        return Err("A database backup cannot replace a manifest or SQLite companion.".into());
+    }
+    let _lease = if filename.ends_with(".ffxdb") {
+        let manifest = path.with_extension("cffx");
+        Some(super::claim_new_destination(&manifest)?)
+    } else {
+        None
+    };
+    super::with_project_db_result(label, |db| db.backup_to(destination))
 }
 
 /// Vacuum the database to reclaim space.

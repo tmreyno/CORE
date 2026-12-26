@@ -33,7 +33,8 @@ impl ProjectDatabase {
             project.users.len(),
         );
 
-        let conn = self.conn.lock();
+        let mut guard = self.conn.lock();
+        let conn = guard.transaction()?;
 
         // --- Users ---
         for u in &project.users {
@@ -46,6 +47,12 @@ impl ProjectDatabase {
 
         // --- Sessions ---
         for s in &project.sessions {
+            // Older manifests may contain a session without a users entry.
+            // Use only the examiner and timestamp attested by that session.
+            conn.execute(
+                "INSERT OR IGNORE INTO users(username,first_access,last_access) VALUES (?1,?2,?2)",
+                params![s.user, s.started_at],
+            )?;
             conn.execute(
                 "INSERT OR IGNORE INTO sessions (session_id, user, started_at, ended_at, duration_seconds, hostname, app_version, summary)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -471,6 +478,11 @@ impl ProjectDatabase {
             }
         }
 
+        conn.execute(
+            "DELETE FROM schema_meta WHERE key='pending_cffx_import'",
+            [],
+        )?;
+        conn.commit()?;
         info!(
             "Migration complete for project '{}' (including {} processed databases)",
             project.name,

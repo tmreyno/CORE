@@ -30,9 +30,8 @@
 //! - `verify_item_with_progress()` - Verify stored hashes
 //! - `extract_item_with_progress()` - Extract to filesystem
 
-use flate2::read::ZlibDecoder;
 use rayon::prelude::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -119,6 +118,27 @@ pub(crate) struct VerifyParams<'a, F> {
 pub(crate) struct CacheEntry {
     pub data: Arc<Vec<u8>>,
     pub access_count: u32,
+}
+
+/// A failed pointer-table read has no known block. Carry block locations
+/// separately so verification never has to parse a formatted diagnostic.
+#[derive(Debug)]
+struct RangeFailure {
+    error: ContainerError,
+    block: Option<BlockFailure>,
+}
+
+#[derive(Debug)]
+struct BlockFailure {
+    logical_offset: u64,
+    file_offset: u64,
+    reason: String,
+}
+
+impl From<ContainerError> for RangeFailure {
+    fn from(error: ContainerError) -> Self {
+        Self { error, block: None }
+    }
 }
 
 // Manual Debug impl for Session since File doesn't impl Debug
@@ -338,8 +358,8 @@ impl Session {
         let mut next_addr = offset;
 
         while next_addr != 0 {
-            match self.read_item_shallow(next_addr) {
-                Ok((item, next)) => {
+            match self.read_item_shallow(next_addr, false) {
+                Ok((item, next, _)) => {
                     items.push(item);
                     next_addr = next;
                 }
@@ -359,9 +379,13 @@ impl Session {
     }
 
     /// Read a single item without recursing into children
-    /// Returns the item and next_item_addr, with first_child_addr stored in the item
-    /// for lazy loading later
-    fn read_item_shallow(&mut self, offset: u64) -> Result<(Item, u64), String> {
+    /// Return both links so verification can walk children without retaining
+    /// the full tree. Browsing can still show entries with missing metadata.
+    fn read_item_shallow(
+        &mut self,
+        offset: u64,
+        verifying: bool,
+    ) -> Result<(Item, u64, u64), String> {
         // Read core item fields
         let next_item_addr = self
             .read_u64(offset)
@@ -416,6 +440,11 @@ impl Session {
         })?;
         let name_length = checked_ad1_length(name_length_raw)
             .ok_or_else(|| format!("name_length too large: {}", name_length_raw))?;
+        if verifying && name_length > 32 * 1024 {
+            return Err(format!(
+                "Oversized AD1 item name at logical offset {offset}"
+            ));
+        }
         let name_offset = checked_ad1_offset(offset, ITEM_NAME_OFFSET)
             .ok_or_else(|| format!("name offset overflow at 0x{:x}", offset))?;
         let name_bytes = self
@@ -428,6 +457,11 @@ impl Session {
         let metadata = if first_metadata_addr != 0 {
             match self.read_metadata_list(first_metadata_addr) {
                 Ok(meta) => meta,
+                Err(e) if verifying => {
+                    return Err(format!(
+                        "Could not read metadata for item at logical offset {offset}: {e}"
+                    ));
+                }
                 Err(e) => {
                     trace!("Skipping metadata for '{}' due to: {}", name, e);
                     Vec::new()
@@ -442,7 +476,8 @@ impl Session {
         // to communicate first_child_addr for later loading
         self.item_counter += 1;
         let item = Item {
-            id: self.item_counter,
+            // The logical item address is stable across lazy and full traversal.
+            id: offset,
             name,
             item_type,
             decompressed_size,
@@ -457,7 +492,7 @@ impl Session {
             children: Vec::new(), // Empty - will be loaded on-demand
         };
 
-        Ok((item, next_item_addr))
+        Ok((item, next_item_addr, first_child_addr))
     }
 
     /// Read a chain of items starting at the given offset
@@ -582,7 +617,7 @@ impl Session {
 
         self.item_counter += 1;
         let item = Item {
-            id: self.item_counter,
+            id: offset,
             name,
             item_type,
             decompressed_size,
@@ -598,8 +633,16 @@ impl Session {
     fn read_metadata_list(&mut self, offset: u64) -> Result<Vec<Metadata>, ContainerError> {
         let mut list = Vec::new();
         let mut next_addr = offset;
+        let mut seen = HashSet::new();
+        let mut remaining = 64 * 1024 * 1024;
         while next_addr != 0 {
-            let meta = self.read_metadata(next_addr)?;
+            if !seen.insert(next_addr) || seen.len() > 65_536 {
+                return Err(ContainerError::ParseError(format!(
+                    "Repeated or excessive metadata records at logical offset {next_addr}"
+                )));
+            }
+            let meta = self.read_metadata(next_addr, remaining)?;
+            remaining -= meta.data.len();
             next_addr = meta.next_metadata_addr;
             list.push(meta);
         }
@@ -607,7 +650,7 @@ impl Session {
     }
 
     /// Read a single metadata entry
-    fn read_metadata(&mut self, offset: u64) -> Result<Metadata, ContainerError> {
+    fn read_metadata(&mut self, offset: u64, remaining: usize) -> Result<Metadata, ContainerError> {
         let next_metadata_addr = self.read_u64(offset)?;
         let category_offset =
             checked_ad1_offset(offset, METADATA_CATEGORY_OFFSET).ok_or_else(|| {
@@ -631,6 +674,11 @@ impl Session {
                 "AD1 metadata length is larger than memory limits".to_string(),
             )
         })?;
+        if data_length > remaining {
+            return Err(ContainerError::ParseError(format!(
+                "AD1 item metadata exceeds 64 MiB at logical offset {offset}"
+            )));
+        }
         let data = self.read_bytes(data_offset, data_length)?;
 
         Ok(Metadata {
@@ -826,8 +874,19 @@ impl Session {
         else {
             return Ok(Vec::new());
         };
-        let addresses = self.read_zlib_chunk_addresses(item)?;
-        self.decompress_range(&addresses, range_start, range_end)
+        let mut output = Vec::new();
+        self.walk_range(item, range_start, range_end, |chunk, start, end| {
+            Self::append_overlapping_chunk_range(
+                &mut output,
+                chunk,
+                start,
+                end,
+                range_start,
+                range_end,
+            )
+        })
+        .map_err(|failure| failure.error)?;
+        Ok(output)
     }
 
     fn read_zlib_chunk_addresses(&mut self, item: &Item) -> Result<Vec<u64>, ContainerError> {
@@ -947,82 +1006,110 @@ impl Session {
         Ok(output)
     }
 
-    fn decompress_range(
+    /// Read only the table slots needed by this range. Process a bounded
+    /// window at a time so whole-file verification needs no large address list.
+    /// A partial read validates its entire zlib block, including the trailer.
+    fn walk_range(
         &mut self,
-        addresses: &[u64],
+        item: &Item,
         range_start: u64,
         range_end: u64,
-    ) -> Result<Vec<u8>, ContainerError> {
-        let output_len = usize::try_from(range_end.saturating_sub(range_start)).map_err(|_| {
-            ContainerError::ParseError("AD1 requested output range is too large".to_string())
-        })?;
-        let mut output = Vec::with_capacity(output_len);
-        let chunk_count = addresses.len().saturating_sub(1);
-        let mut decompressed_pos = 0u64;
-        let declared_chunk_size = u64::from(self.logical_header.zlib_chunk_size);
-
-        for index in 0..chunk_count {
-            let chunk_start = if declared_chunk_size > 0 {
-                declared_ad1_chunk_start(index, declared_chunk_size)?
-            } else {
-                decompressed_pos
-            };
-
-            if chunk_start >= range_end {
-                break;
-            }
-
-            if declared_chunk_size > 0 {
-                let declared_chunk_end = declared_ad1_chunk_end(chunk_start, declared_chunk_size)?;
-                if declared_chunk_end <= range_start {
-                    decompressed_pos = declared_chunk_end;
-                    continue;
+        mut visit: impl FnMut(&[u8], u64, u64) -> Result<(), ContainerError>,
+    ) -> Result<(), RangeFailure> {
+        const WINDOW: u64 = 1024;
+        const MAX_BLOCK: usize = 64 * 1024 * 1024;
+        let table = item.zlib_metadata_addr;
+        let count = self.read_u64(table)?;
+        let size = u64::from(self.logical_header.zlib_chunk_size);
+        if count == 0
+            || count > item.decompressed_size
+            || count > 16_777_216
+            || (size != 0 && count != item.decompressed_size.div_ceil(size))
+        {
+            return Err(ContainerError::ParseError(format!(
+                "Invalid AD1 chunk count at logical offset {table}"
+            ))
+            .into());
+        }
+        // With no declared block size, only a sequential pass can locate
+        // the range. Otherwise go directly to the first relevant block.
+        let mut index = range_start.checked_div(size).unwrap_or(0);
+        let limit = if size == 0 {
+            count
+        } else {
+            range_end.div_ceil(size)
+        };
+        let mut pos = declared_ad1_chunk_start(index as usize, size)?;
+        let mut decoder = flate2::Decompress::new(true);
+        let mut compressed = Vec::new();
+        let mut decoded = Vec::new();
+        while index < limit && pos < range_end {
+            let n = (limit - index).min(WINDOW);
+            let at = Self::checked_zlib_chunk_table_entry_addr(table, index)
+                .ok_or_else(|| ContainerError::ParseError("AD1 chunk table overflow".into()))?;
+            let slots = self.read_bytes(at, (n as usize + 1) * 8)?;
+            let mut addresses = slots
+                .chunks_exact(8)
+                .map(|v| u64::from_le_bytes(v.try_into().unwrap()));
+            let mut offset = addresses.next().unwrap();
+            for next in addresses {
+                let problem = |reason: &str| RangeFailure {
+                    error: ContainerError::IoError(format!(
+                        "AD1 block at logical offset {offset} (file offset {pos}): {reason}"
+                    )),
+                    block: Some(BlockFailure {
+                        logical_offset: offset,
+                        file_offset: pos,
+                        reason: reason.to_owned(),
+                    }),
+                };
+                let len = Self::checked_compressed_len(offset, next)
+                    .map_err(|err| problem(&err.to_string()))?;
+                if len == 0 || len > MAX_BLOCK {
+                    return Err(problem("invalid compressed length"));
+                }
+                compressed.resize(len, 0);
+                self.read_into(offset, &mut compressed)
+                    .map_err(|err| problem(&err.to_string()))?;
+                let remaining = item.decompressed_size - pos;
+                if size == 0 {
+                    decoded = Self::read_zlib_chunk_limited(
+                        &compressed,
+                        remaining.min(MAX_BLOCK as u64) as usize,
+                    )
+                    .map_err(|err| problem(&err.to_string()))?;
+                } else {
+                    let expected = remaining.min(size) as usize;
+                    if expected > MAX_BLOCK {
+                        return Err(problem("declared AD1 block exceeds 64 MiB"));
+                    }
+                    decoded.resize(expected + 1, 0);
+                    decoder.reset(true);
+                    let status = decoder
+                        .decompress(&compressed, &mut decoded, flate2::FlushDecompress::Finish)
+                        .map_err(|err| problem(&err.to_string()))?;
+                    if status != flate2::Status::StreamEnd
+                        || decoder.total_in() != len as u64
+                        || decoder.total_out() != expected as u64
+                    {
+                        return Err(problem("incomplete or oversized zlib block"));
+                    }
+                    decoded.truncate(expected);
+                }
+                let end = declared_ad1_chunk_end(pos, decoded.len() as u64)?;
+                visit(&decoded, pos, end)?;
+                pos = end;
+                offset = next;
+                if pos >= range_end {
+                    return Ok(());
                 }
             }
-
-            let start = addresses[index];
-            let end = addresses[index + 1];
-            let compressed_len = Self::checked_compressed_len(start, end)?;
-            if compressed_len == 0 {
-                continue;
-            }
-            let compressed = self.read_bytes(start, compressed_len)?;
-            let max_needed =
-                usize::try_from(range_end.saturating_sub(chunk_start)).map_err(|_| {
-                    ContainerError::ParseError("AD1 range chunk prefix is too large".to_string())
-                })?;
-            let chunk = Self::read_zlib_chunk_prefix(&compressed, max_needed)?;
-
-            let chunk_len = u64::try_from(chunk.len()).map_err(|_| {
-                ContainerError::ParseError("AD1 decompressed chunk is too large".to_string())
-            })?;
-            let chunk_end = chunk_start.checked_add(chunk_len).ok_or_else(|| {
-                ContainerError::ParseError("AD1 decompressed range offset overflow".to_string())
-            })?;
-            Self::append_overlapping_chunk_range(
-                &mut output,
-                &chunk,
-                chunk_start,
-                chunk_end,
-                range_start,
-                range_end,
-            )?;
-            decompressed_pos = if declared_chunk_size > 0 {
-                declared_ad1_chunk_end(chunk_start, declared_chunk_size)?
-            } else {
-                chunk_end
-            };
+            index += n;
         }
-
-        if output.len() < output_len {
-            return Err(ContainerError::IoError(format!(
-                "AD1 decompressed range ended early: expected {} bytes, got {} bytes",
-                output_len,
-                output.len()
-            )));
-        }
-
-        Ok(output)
+        Err(ContainerError::IoError(format!(
+            "AD1 decompressed range ended early at file offset {pos}, expected {range_end}"
+        ))
+        .into())
     }
 
     /// O(1) cache lookup using HashMap
@@ -1078,30 +1165,43 @@ impl Session {
         compressed: &[u8],
         max_output_len: usize,
     ) -> Result<Vec<u8>, ContainerError> {
-        let read_limit = max_output_len.checked_add(1).ok_or_else(|| {
-            ContainerError::ParseError("AD1 zlib output limit is too large".to_string())
-        })?;
-        let chunk = Self::read_zlib_chunk_prefix(compressed, read_limit)?;
-        if chunk.len() > max_output_len {
-            return Err(ContainerError::ParseError(
-                "AD1 zlib chunk inflated beyond declared output size".to_string(),
-            ));
-        }
-        Ok(chunk)
-    }
-
-    fn read_zlib_chunk_prefix(
-        compressed: &[u8],
-        max_output_len: usize,
-    ) -> Result<Vec<u8>, ContainerError> {
-        let mut decoder = ZlibDecoder::new(compressed);
+        // Without a declared block size, decode incrementally. A complete
+        // plaintext prefix can precede a missing or invalid zlib trailer.
+        // Require the stream end to coincide with the next address slot.
+        let mut decoder = flate2::Decompress::new(true);
         let mut chunk = Vec::new();
-        decoder
-            .by_ref()
-            .take(max_output_len as u64)
-            .read_to_end(&mut chunk)
-            .map_err(|e| ContainerError::IoError(format!("Zlib inflate error: {e}")))?;
-        Ok(chunk)
+        let mut buffer = [0u8; 16 * 1024];
+        loop {
+            let start = decoder.total_in() as usize;
+            let remaining = max_output_len - chunk.len();
+            let limit = buffer.len().min(remaining.saturating_add(1));
+            let status = decoder
+                .decompress(
+                    &compressed[start..],
+                    &mut buffer[..limit],
+                    flate2::FlushDecompress::None,
+                )
+                .map_err(|e| ContainerError::IoError(format!("Zlib inflate error: {e}")))?;
+            let consumed = decoder.total_in() as usize;
+            let written = decoder.total_out() as usize - chunk.len();
+            if written > remaining {
+                return Err(ContainerError::ParseError(
+                    "AD1 zlib chunk inflated beyond declared output size".to_string(),
+                ));
+            }
+            chunk.extend_from_slice(&buffer[..written]);
+            if status == flate2::Status::StreamEnd {
+                if consumed != compressed.len() {
+                    return Err(ContainerError::IoError(
+                        "Trailing bytes in AD1 zlib block".into(),
+                    ));
+                }
+                return Ok(chunk);
+            }
+            if consumed == start && written == 0 {
+                return Err(ContainerError::IoError("Incomplete AD1 zlib block".into()));
+            }
+        }
     }
 
     fn checked_output_end_index(
@@ -1353,9 +1453,23 @@ fn checked_ad1_item_output_path(
     Ok(output_dir.join(item_name))
 }
 
-// =============================================================================
-// TESTS
-// =============================================================================
+/// First failed block per unreadable file. A block can span segments. Physical
+/// coordinates identify its start, which may precede the damaged bytes.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedFailure {
+    pub path: String,
+    pub item_addr: u64,
+    pub data_addr: u64,
+    pub size: u64,
+    pub logical_offset: Option<u64>,
+    pub file_offset: Option<u64>,
+    /// One-based segment number, as in .ad1, .ad2, ...
+    pub segment: Option<u32>,
+    /// Byte offset relative to the beginning of the physical segment file.
+    pub physical_offset: Option<u64>,
+    pub reason: String,
+}
 
 /// Verify the embedded MD5 and SHA-1 values in one pass. Counts refer to
 /// files, including those for which only one of the digests was stored.
@@ -1367,6 +1481,7 @@ pub struct EmbeddedCheck {
     pub no_digest: u64,
     pub unreadable: u64,
     pub read_errors: Vec<String>,
+    pub failures: Vec<EmbeddedFailure>,
     pub md5_checked: u64,
     pub sha1_checked: u64,
     pub examples: Vec<String>,
@@ -1377,15 +1492,59 @@ pub fn verify_embedded(path: &str) -> Result<EmbeddedCheck, String> {
     if !status.is_complete {
         return Err(status.status_message);
     }
-    let mut session = Session::open(path).map_err(|e| e.to_string())?;
-    let mut result = EmbeddedCheck::default();
-    for item in std::mem::take(&mut session.root_items) {
-        session.check_embedded_item(&item, "", &mut result)?;
-    }
-    Ok(result)
+    let mut session = Session::open_lazy(path).map_err(|e| e.to_string())?;
+    session.check_embedded_tree()
 }
 
 impl Session {
+    /// A directory preview may stop at a missing sibling or skip malformed
+    /// metadata. An integrity check must never report that prefix as complete.
+    fn check_embedded_tree(&mut self) -> Result<EmbeddedCheck, String> {
+        if !self.missing_segments.is_empty() {
+            return Err(format!("Missing AD1 segments {:?}", self.missing_segments));
+        }
+        let mut result = EmbeddedCheck::default();
+        let mut pending = vec![(self.first_item_addr(), 0)];
+        let mut parent = String::new();
+        let mut seen = HashSet::new();
+        while let Some((addr, parent_len)) = pending.pop() {
+            if addr == 0 {
+                continue;
+            }
+            if !seen.insert(addr) || seen.len() > 4_194_304 {
+                return Err(format!(
+                    "Repeated or excessive AD1 items at logical offset {addr}"
+                ));
+            }
+            parent.truncate(parent_len);
+            let (item, next, first_child) = self.read_item_shallow(addr, true)?;
+            if parent.len() + item.name.len() + 1 > 32 * 1024 {
+                return Err(format!("AD1 path exceeds 32 KiB at logical offset {addr}"));
+            }
+            self.check_embedded_item(&item, &parent, &mut result)?;
+            if next != 0 {
+                pending.push((next, parent_len));
+            }
+            if first_child != 0 {
+                parent = join_path(&parent, &item.name);
+                pending.push((first_child, parent.len()));
+            }
+        }
+        Ok(result)
+    }
+
+    fn physical_block_start(&self, logical: u64) -> Option<(u32, u64)> {
+        let span = segment_span(self.segment_header.fragments_size);
+        let index = usize::try_from(logical.checked_div(span)?).ok()?;
+        let relative = logical % span;
+        // A corrupt address slot may point outside the available image.
+        if relative >= *self.file_sizes.get(index)? {
+            return None;
+        }
+        let number = u32::try_from(index).ok()?.checked_add(1)?;
+        Some((number, relative + AD1_LOGICAL_MARGIN))
+    }
+
     fn check_embedded_item(
         &mut self,
         item: &Item,
@@ -1398,12 +1557,32 @@ impl Session {
             let sha1 = find_hash(&item.metadata, SHA1_HASH);
             if md5.is_none() && sha1.is_none() {
                 result.no_digest += 1;
-            } else if let Ok((m, s)) = self.embedded_digests(item).inspect_err(|error| {
+            } else if let Ok((m, s)) = self.embedded_digests(item).inspect_err(|failure| {
                 // Entries have independent offsets. A broken payload does not
                 // invalidate checks on other files in a readable directory.
                 result.unreadable += 1;
-                if result.read_errors.len() < 5 {
-                    result.read_errors.push(format!("{path} — {error}"));
+                if result.read_errors.len() < 512 {
+                    result
+                        .read_errors
+                        .push(format!("{path} — {}", failure.error));
+                    let block = failure.block.as_ref();
+                    let logical_offset = block.map(|b| b.logical_offset);
+                    let file_offset = block.map(|b| b.file_offset);
+                    let (segment, physical_offset) = logical_offset
+                        .and_then(|offset| self.physical_block_start(offset))
+                        .unzip();
+                    result.failures.push(EmbeddedFailure {
+                        path: path.clone(),
+                        item_addr: item.id,
+                        data_addr: item.zlib_metadata_addr,
+                        size: item.decompressed_size,
+                        logical_offset,
+                        file_offset,
+                        segment,
+                        physical_offset,
+                        reason: block
+                            .map_or_else(|| failure.error.to_string(), |b| b.reason.clone()),
+                    });
                 }
             }) {
                 result.md5_checked += u64::from(md5.is_some());
@@ -1420,49 +1599,24 @@ impl Session {
                 }
             }
         }
-        for child in &item.children {
-            self.check_embedded_item(child, &path, result)?;
-        }
         Ok(())
     }
 
-    fn embedded_digests(&mut self, item: &Item) -> Result<(String, String), ContainerError> {
+    fn embedded_digests(&mut self, item: &Item) -> Result<(String, String), RangeFailure> {
         use ffx_common::hash::StreamingHasher;
         let mut md5 = StreamingHasher::new(HashAlgorithm::Md5);
         let mut sha1 = StreamingHasher::new(HashAlgorithm::Sha1);
-        let mut remaining = item.decompressed_size;
-        if remaining > 0 {
+        if item.decompressed_size > 0 {
             if item.zlib_metadata_addr == 0 {
-                return Err(ContainerError::ParseError(
-                    "Missing compressed data address".into(),
-                ));
+                return Err(
+                    ContainerError::ParseError("Missing compressed data address".into()).into(),
+                );
             }
-            // Read each block once without caching a decompressed multi-GB file.
-            const MAX_BLOCK: usize = 64 * 1024 * 1024;
-            for pair in self.read_zlib_chunk_addresses(item)?.windows(2) {
-                let len = Self::checked_compressed_len(pair[0], pair[1])?;
-                if len == 0 {
-                    continue;
-                }
-                if len > MAX_BLOCK {
-                    return Err(ContainerError::ParseError(
-                        "AD1 compressed block exceeds 64 MiB".into(),
-                    ));
-                }
-                let compressed = self.read_bytes(pair[0], len)?;
-                let chunk = Self::read_zlib_chunk_limited(
-                    &compressed,
-                    remaining.min(MAX_BLOCK as u64) as usize,
-                )?;
-                md5.update(&chunk);
-                sha1.update(&chunk);
-                remaining -= chunk.len() as u64;
-            }
-        }
-        if remaining != 0 {
-            return Err(ContainerError::ParseError(format!(
-                "Missing {remaining} decompressed bytes"
-            )));
+            self.walk_range(item, 0, item.decompressed_size, |chunk, _, _| {
+                md5.update(chunk);
+                sha1.update(chunk);
+                Ok(())
+            })?;
         }
         Ok((md5.finalize(), sha1.finalize()))
     }
@@ -1502,6 +1656,12 @@ mod tests {
         session.check_embedded_item(&item, "", &mut result).unwrap();
         assert_eq!(result.unreadable, 1);
         assert!(result.read_errors[0].contains("broken"));
+        let failure = &result.failures[0];
+        assert_eq!(failure.path, "broken");
+        assert_eq!(failure.logical_offset, None);
+        assert_eq!(failure.file_offset, None);
+        assert_eq!(failure.segment, None);
+        assert_eq!(failure.physical_offset, None);
         assert_eq!(result.matched, 1);
         assert_eq!(result.md5_checked, 1);
         assert_eq!(result.mismatched, 0);
@@ -1751,12 +1911,23 @@ mod tests {
     }
 
     #[test]
-    fn test_read_zlib_chunk_prefix_allows_bounded_range_decode() {
-        let compressed = zlib_bytes(b"abcdef");
-
-        let chunk = Session::read_zlib_chunk_prefix(&compressed, 3).unwrap();
-
-        assert_eq!(chunk, b"abc");
+    fn zlib_fallback_checks_the_trailer_across_buffer_boundaries() {
+        let plain = vec![7u8; 65536];
+        let compressed = zlib_bytes(&plain);
+        assert_eq!(
+            Session::read_zlib_chunk_limited(&compressed, plain.len()).unwrap(),
+            plain
+        );
+        let mut extra = compressed.clone();
+        extra.push(0);
+        for bad in [compressed[..compressed.len() - 1].to_vec(), extra] {
+            let tmp = TempDir::new().unwrap();
+            let (mut session, item) = range_fixture(tmp.path(), &[bad], plain.len() as u64);
+            session.logical_header.zlib_chunk_size = 0;
+            assert!(session.read_file_data(&item).is_err());
+            assert!(session.read_file_data_range(&item, 0, 1).is_err());
+            assert!(session.embedded_digests(&item).is_err());
+        }
     }
 
     #[test]
@@ -1844,6 +2015,174 @@ mod tests {
         assert_eq!(data, b"cccc");
         // A successful preview does not cover earlier compressed blocks.
         assert!(session.embedded_digests(&item).is_err());
+    }
+
+    fn range_fixture(dir: &Path, blocks: &[Vec<u8>], len: u64) -> (Session, Item) {
+        let path = dir.join("ranges.ad1");
+        let mut logical = vec![0u8; (48 + blocks.len() * 8).max(128)];
+        write_u64_le(&mut logical, 32, blocks.len() as u64);
+        for (i, bytes) in blocks.iter().enumerate() {
+            let offset = logical.len() as u64;
+            write_u64_le(&mut logical, 40 + i * 8, offset);
+            logical.extend(bytes);
+        }
+        let end = logical.len() as u64;
+        write_u64_le(&mut logical, 40 + blocks.len() * 8, end);
+        let mut physical = vec![0u8; AD1_LOGICAL_MARGIN as usize];
+        physical.extend(logical);
+        std::fs::write(&path, physical).unwrap();
+        let mut session = test_session_for_logical_data(&path, end);
+        session.segment_header.fragments_size = 16;
+        let item = Item {
+            id: 1,
+            name: "range.bin".into(),
+            item_type: 0,
+            decompressed_size: len,
+            zlib_metadata_addr: 32,
+            metadata: vec![],
+            children: vec![],
+        };
+        (session, item)
+    }
+
+    #[test]
+    fn prefix_validates_full_block_and_reports_logical_offset() {
+        let tmp = TempDir::new().unwrap();
+        let mut bad = zlib_bytes(&[42; 65536]);
+        *bad.last_mut().unwrap() ^= 1;
+        let (mut session, item) = range_fixture(tmp.path(), &[bad], 65536);
+        session.logical_header.zlib_chunk_size = 65536;
+        for err in [
+            session.read_file_data_range(&item, 0, 1).unwrap_err(),
+            session.embedded_digests(&item).unwrap_err().error,
+        ] {
+            assert!(err
+                .to_string()
+                .contains("logical offset 128 (file offset 0)"));
+        }
+    }
+
+    #[test]
+    fn range_handles_a_partial_last_block_across_table_windows() {
+        let tmp = TempDir::new().unwrap();
+        let mut blocks = vec![zlib_bytes(b"abcd"); 1024];
+        blocks.push(zlib_bytes(b"ef"));
+        let (mut session, item) = range_fixture(tmp.path(), &blocks, 4098);
+        let data = session.read_file_data_range(&item, 1, 4097).unwrap();
+        assert_eq!(data.len(), 4097);
+        assert_eq!(&data[4091..], b"abcdef");
+        assert_eq!(
+            session.read_file_data_range(&item, 4095, 3).unwrap(),
+            b"def"
+        );
+        session.logical_header.zlib_chunk_size = 0;
+        assert_eq!(
+            session.read_file_data_range(&item, 4095, 3).unwrap(),
+            b"def"
+        );
+    }
+
+    #[test]
+    fn embedded_error_samples_are_bounded_without_capping_error_count() {
+        let tmp = TempDir::new().unwrap();
+        let (mut session, mut item) = range_fixture(tmp.path(), &[b"bad".to_vec()], 4);
+        item.metadata.push(Metadata {
+            next_metadata_addr: 0,
+            category: crate::types::HASH_INFO,
+            key: MD5_HASH,
+            data: b"d41d8cd98f00b204e9800998ecf8427e".to_vec(),
+        });
+        let mut result = EmbeddedCheck::default();
+        for i in 0..513 {
+            item.name = format!("{i}.bin");
+            session.check_embedded_item(&item, "", &mut result).unwrap();
+        }
+        assert_eq!(result.unreadable, 513);
+        assert_eq!(result.read_errors.len(), 512);
+        assert!(result.read_errors[511].contains("511.bin"));
+        assert_eq!(result.failures.len(), 512);
+        assert_eq!(result.failures[511].path, "511.bin");
+    }
+
+    #[test]
+    fn embedded_failure_maps_the_block_start_to_the_correct_physical_part() {
+        let tmp = TempDir::new().unwrap();
+        let span = segment_span(1) as usize;
+        let good = zlib_bytes(b"abcd");
+        let bad = b"bad!";
+        // The good block spans two parts. The bad block starts 3 bytes
+        // into the second part's data, after its physical header.
+        let pos = span + 3;
+        let end = pos + bad.len();
+        let mut bytes = vec![0u8; end];
+        write_u64_le(&mut bytes, 32, 2);
+        write_u64_le(&mut bytes, 40, (pos - good.len()) as u64);
+        write_u64_le(&mut bytes, 48, pos as u64);
+        write_u64_le(&mut bytes, 56, end as u64);
+        bytes[pos - good.len()..pos].copy_from_slice(&good);
+        bytes[pos..].copy_from_slice(bad);
+        // Folder 80 contains item 160, whose MD5 record starts at 240.
+        write_u64_le(&mut bytes, 88, 160);
+        bytes[120..124].copy_from_slice(&AD1_FOLDER_SIGNATURE.to_le_bytes());
+        bytes[124] = 3;
+        bytes[128..131].copy_from_slice(b"dir");
+        write_u64_le(&mut bytes, 176, 240);
+        write_u64_le(&mut bytes, 184, 32);
+        write_u64_le(&mut bytes, 192, 8);
+        bytes[204] = 4;
+        bytes[208..212].copy_from_slice(b"file");
+        bytes[248..252].copy_from_slice(&HASH_INFO.to_le_bytes());
+        bytes[252..256].copy_from_slice(&MD5_HASH.to_le_bytes());
+        bytes[256] = 32;
+        bytes[260..292].fill(b'0');
+        let write_part = |name: &str, data: &[u8]| {
+            let path = tmp.path().join(name);
+            let mut part = vec![0; AD1_LOGICAL_MARGIN as usize];
+            part.extend_from_slice(data);
+            fs::write(&path, part).unwrap();
+            path
+        };
+        let first = write_part("split.ad1", &bytes[..span]);
+        let second = write_part("split.ad2", &bytes[span..]);
+        let mut session = test_session_for_logical_data(&first, span as u64);
+        session.files.push(Some(File::open(second).unwrap()));
+        session.file_sizes.push((end - span) as u64);
+        session.segment_header.segment_number = 2;
+        session.logical_header.first_item_addr = 80;
+        let result = session.check_embedded_tree().unwrap();
+        assert_eq!(result.unreadable, 1);
+        let value = serde_json::to_value(result).unwrap();
+        let row = &value["failures"][0];
+        assert_eq!(row["path"], "dir/file");
+        assert_eq!(row["itemAddr"], 160);
+        assert_eq!(row["dataAddr"], 32);
+        assert_eq!(row["size"], 8);
+        assert_eq!(row["logicalOffset"], pos);
+        assert_eq!(row["fileOffset"], 4);
+        assert_eq!(row["segment"], 2);
+        assert_eq!(row["physicalOffset"], AD1_LOGICAL_MARGIN + 3);
+        assert!(!row["reason"].as_str().unwrap().contains("file offset"));
+        assert!(value["readErrors"][0]
+            .as_str()
+            .unwrap()
+            .contains("file offset 4"));
+        assert_eq!(session.physical_block_start(end as u64), None);
+    }
+
+    #[test]
+    fn embedded_verification_rejects_incomplete_tree_and_metadata_chains() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("broken.ad1");
+        for (field, addr) in [(0, 16), (0, 1024), (8, 16), (16, 1024), (16, 90)] {
+            let mut data = vec![0u8; AD1_LOGICAL_MARGIN as usize + 128];
+            let bytes = &mut data[AD1_LOGICAL_MARGIN as usize..];
+            write_u64_le(bytes, 16 + field, addr);
+            write_u64_le(bytes, 90, 90);
+            fs::write(&file, data).unwrap();
+            let mut session = test_session_for_logical_data(&file, 128);
+            session.logical_header.first_item_addr = 16;
+            assert!(session.check_embedded_tree().is_err());
+        }
     }
 
     #[test]

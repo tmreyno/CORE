@@ -48,7 +48,7 @@ export function createBookmarkManager(
       bookmarks: [...proj.bookmarks, newBookmark],
     } as FFXProject);
     
-    dbSync.upsertBookmark(newBookmark);
+    dbSync.upsertBookmark(newBookmark, proj);
     logger.logActivity('bookmark', 'add', `Added bookmark: ${bookmark.name}`, bookmark.target_path);
     log.debug("addBookmark: Calling markModified...");
     markModified();
@@ -76,7 +76,7 @@ export function createBookmarkManager(
       ),
     } as FFXProject);
 
-    dbSync.upsertBookmark(updatedBookmark);
+    dbSync.upsertBookmark(updatedBookmark, proj);
     logger.logActivity('bookmark', 'update', `Updated bookmark: ${updates.name || bookmark.name}`, bookmark.target_path);
     markModified();
   };
@@ -95,7 +95,7 @@ export function createBookmarkManager(
       bookmarks: proj.bookmarks.filter(b => b.id !== bookmarkId),
     } as FFXProject);
     
-    dbSync.deleteBookmark(bookmarkId);
+    dbSync.deleteBookmark(bookmarkId, proj);
     if (bookmark) {
       logger.logActivity('bookmark', 'remove', `Removed bookmark: ${bookmark.name}`, bookmark.target_path);
     }
@@ -115,7 +115,7 @@ export function createBookmarkManager(
 
     // Delete each from DB
     for (const bookmark of proj.bookmarks) {
-      dbSync.deleteBookmark(bookmark.id);
+      dbSync.deleteBookmark(bookmark.id, proj);
     }
 
     setters.setProject({

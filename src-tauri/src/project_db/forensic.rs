@@ -44,6 +44,17 @@ fn validate_transfer_parties(transfer: &DbCocTransfer) -> SqlResult<()> {
     require_text(&transfer.received_by, "Missing transfer recipient")
 }
 
+// These workers own the transition from durable intent to an audited result.
+// Generic history commands cannot authorize or replace their receipts.
+fn require_generic_export(kind: &str) -> SqlResult<()> {
+    if matches!(kind, "ntfs" | "search_jsonl") {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "This export record is managed by the native export worker".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl ProjectDatabase {
     // ========================================================================
     // Export History Operations
@@ -89,6 +100,7 @@ impl ProjectDatabase {
 
     /// Insert a new export record.
     pub fn insert_export(&self, record: &DbExportRecord) -> SqlResult<()> {
+        require_generic_export(&record.export_type)?;
         if record.status == "completed" && matches!(record.export_type.as_str(), "raw" | "e01") {
             return Err(rusqlite::Error::InvalidParameterName(
                 "Complete acquisitions through the recorded job".into(),
@@ -122,6 +134,7 @@ impl ProjectDatabase {
 
     /// Update an export record (typically to set completed_at/status/error)
     pub fn update_export(&self, record: &DbExportRecord) -> SqlResult<()> {
+        require_generic_export(&record.export_type)?;
         let mut guard = self.conn.lock();
         let conn = guard.transaction()?;
         // Bind both the update and any receipt to the job that actually started.
@@ -249,9 +262,21 @@ impl ProjectDatabase {
 
     /// Delete an export record by ID
     pub fn delete_export(&self, id: &str) -> SqlResult<()> {
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM export_history WHERE id = ?1", params![id])?;
-        Ok(())
+        // Serialize the ownership check and delete against worker connections.
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let active: Option<String> = tx
+            .query_row(
+                "SELECT export_type FROM export_history WHERE id=?1 AND status='in_progress'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(kind) = active {
+            require_generic_export(&kind)?;
+        }
+        tx.execute("DELETE FROM export_history WHERE id = ?1", params![id])?;
+        tx.commit()
     }
 
     // ========================================================================

@@ -153,7 +153,9 @@ review = ["flavor-review"]                 # Review-only (viewers, reports, sear
 # Capability Modules — composable building blocks for custom editions
 # =============================================================================
 # Internal flavor markers (not meant to be selected directly)
-flavor-acquire = []  # Enables acquisition command surface (always-compiled core)
+# The acquisition IPC also exposes normalized artifact collection. Compile
+# just its shared parsers without enabling the Review command surface.
+flavor-acquire = ["dep:goblin", "dep:notatin", "dep:image", "dep:kamadak-exif"]
 flavor-review = [    # Enables review/analysis surface — pulls in all sub-modules
   "mod-viewers",
   "mod-search",

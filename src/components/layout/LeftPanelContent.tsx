@@ -22,7 +22,7 @@ import type { LeftPanelTab, LeftPanelMode } from "./Sidebar";
 
 const DriveSourcePanel = lazy(() => import("../drives/DriveSourcePanel"));
 import { Findings } from "../bookmarks/Findings";
-import { resolveEntry } from "../bookmarks/entryTarget";
+import { resolveEntry, resolveIntegrityTarget } from "../bookmarks/entryTarget";
 import type { SelectedEntry, TreeExpansionState } from "../index";
 import type {
   DiscoveredFile,
@@ -53,6 +53,7 @@ export interface LeftPanelContentProps {
   busy: Accessor<boolean>;
   onSelectContainer: (file: DiscoveredFile) => void;
   onSelectEntry: (entry: SelectedEntry) => void;
+  onIntegrityFinding?: (source: string, path: string) => void;
   onOpenFinding?: (entry: SelectedEntry, context?: Record<string, unknown>) => void;
   typeFilter: Accessor<string | null>;
   onToggleTypeFilter: (type: string) => void;
@@ -147,6 +148,8 @@ export const LeftPanelContent: Component<LeftPanelContentProps> = (props) => {
   };
 
   const navigate = (item: import("../../types/project").ProjectBookmark | import("../../types/project").ProjectNote) => {
+    const issue = resolveIntegrityTarget(item, props.discoveredFiles());
+    if (issue && props.onIntegrityFinding) return props.onIntegrityFinding(issue.source, issue.path);
     const entry = resolveEntry(item,props.discoveredFiles());
     if (entry && props.onOpenFinding) props.onOpenFinding(entry, "context" in item ? item.context : undefined);
     else if (entry) props.onSelectEntry(entry);

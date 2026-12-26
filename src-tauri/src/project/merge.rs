@@ -732,12 +732,7 @@ pub fn merge_projects(projects: &[FFXProject], merged_name: &str, merged_root: &
 
 /// Generate a unique project ID for the merged project
 fn generate_merge_id() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock after UNIX_EPOCH")
-        .as_millis();
-    format!("merged_{}", timestamp)
+    format!("merged_{}", uuid::Uuid::new_v4())
 }
 
 // =============================================================================
@@ -777,15 +772,42 @@ pub fn execute_merge(
         let project_dir = cffx_path.parent().unwrap_or(Path::new("."));
 
         match super::read_project_json_with_limit(cffx_path, "merge source project") {
-            Ok(json) => match serde_json::from_str::<FFXProject>(&json) {
+            Ok(json) => match super::parse_manifest(&json) {
                 Ok(mut project) => {
                     // Resolve relative paths to absolute for merging
                     make_paths_absolute(&mut project, project_dir);
+                    let project_id = project.project_id.clone();
                     projects.push(project);
 
                     // Check for companion .ffxdb
                     let ffxdb = cffx_path.with_extension("ffxdb");
                     if ffxdb.exists() {
+                        use rusqlite::{Connection, OpenFlags, OptionalExtension};
+                        let binding =
+                            Connection::open_with_flags(&ffxdb, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                                .and_then(|c| {
+                                    c.query_row(
+                                        "SELECT value FROM schema_meta WHERE key='project_id'",
+                                        [],
+                                        |r| r.get::<_, String>(0),
+                                    )
+                                    .optional()
+                                });
+                        if !matches!(binding, Ok(None))
+                            && !matches!(binding,Ok(Some(ref id)) if id==&project_id)
+                        {
+                            return MergeResult {
+                                success: false,
+                                cffx_path: None,
+                                ffxdb_path: None,
+                                error: Some(format!(
+                                    "Cannot confirm project database identity for {}",
+                                    ffxdb.display()
+                                )),
+                                stats: None,
+                                sources: None,
+                            };
+                        }
                         source_db_paths.push(ffxdb);
                     }
                 }
@@ -892,6 +914,13 @@ pub fn execute_merge(
 
     // 5. Save merged .cffx
     let output = Path::new(output_path);
+    // An in-place merge keeps the open database and its case identity.
+    if cffx_paths
+        .first()
+        .is_some_and(|path| Path::new(path) == output)
+    {
+        merged.project_id.clone_from(&projects[0].project_id);
+    }
     let save_result = super::save_project(&merged, Some(output_path));
     if !save_result.success {
         return MergeResult {
@@ -924,55 +953,28 @@ pub fn execute_merge(
         ffxdb_tables_merged: 0,
     };
 
+    let failure = |reason: String| MergeResult {
+        success: false,
+        cffx_path: save_result.path.clone(),
+        ffxdb_path: None,
+        error: Some(format!(
+            "The merged manifest was written but the database merge failed: {reason}"
+        )),
+        stats: None,
+        sources: None,
+    };
+    if let Err(e) =
+        crate::project_db::ProjectDatabase::open_for_project(&target_ffxdb, &merged.project_id)
+            .and_then(|db| db.migrate_from_project(&merged))
+    {
+        return failure(e.to_string());
+    }
     if !source_db_paths.is_empty() {
-        // Create the target .ffxdb with schema by opening via ProjectDatabase
-        {
-            use crate::project_db::ProjectDatabase;
-            match ProjectDatabase::open(&target_ffxdb) {
-                Ok(db) => {
-                    // Migrate .cffx data into the new database
-                    if let Err(e) = db.migrate_from_project(&merged) {
-                        warn!("Migration from merged .cffx had errors: {}", e);
-                    }
-                    // db drops here, closing the connection
-                }
-                Err(e) => {
-                    return MergeResult {
-                        success: false,
-                        cffx_path: save_result.path,
-                        ffxdb_path: None,
-                        error: Some(format!("Failed to create target .ffxdb: {}", e)),
-                        stats: None,
-                        sources: None,
-                    };
-                }
-            }
-        }
-
-        // Now merge source databases into target
         let default_exclusions = MergeExclusions::default();
         let eff_exclusions = exclusions.unwrap_or(&default_exclusions);
         match merge_databases(&target_ffxdb, &source_db_paths, eff_exclusions) {
-            Ok(stats) => {
-                db_stats = stats;
-            }
-            Err(e) => {
-                warn!("Database merge had errors: {}", e);
-                // Continue — partial merge is better than no merge
-            }
-        }
-    } else {
-        // No source .ffxdb files — just create from merged .cffx
-        use crate::project_db::ProjectDatabase;
-        match ProjectDatabase::open(&target_ffxdb) {
-            Ok(db) => {
-                if let Err(e) = db.migrate_from_project(&merged) {
-                    warn!("Migration from merged .cffx had errors: {}", e);
-                }
-            }
-            Err(e) => {
-                warn!("Failed to create .ffxdb: {}", e);
-            }
+            Ok(stats) => db_stats = stats,
+            Err(e) => return failure(e),
         }
     }
 

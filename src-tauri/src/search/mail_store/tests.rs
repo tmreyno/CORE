@@ -1,14 +1,90 @@
 use super::*;
+use crate::common::{EvidenceSourceError, EvidenceSourceRef, EvidenceSourceResult};
 use std::io::Write;
 
+struct Fixture {
+    bytes: Vec<u8>,
+    // When set, bytes after 12 KiB are located at this absolute offset.
+    tail: Option<u64>,
+    archive: bool,
+}
+
+impl EvidenceByteSource for Fixture {
+    fn source_ref(&self) -> EvidenceSourceRef {
+        if self.archive {
+            EvidenceSourceRef::VfsEntry {
+                container_path: "fixture.zip".into(),
+                entry_path: "fixture.pst".into(),
+                container_type: Some("archive".into()),
+            }
+        } else {
+            EvidenceSourceRef::LocalFile {
+                path: "test".into(),
+            }
+        }
+    }
+    fn len(&self) -> EvidenceSourceResult<u64> {
+        Ok(self.bytes.len() as u64 + self.tail.map_or(0, |n| n - 12288))
+    }
+    fn read_range(&self, offset: u64, size: usize) -> EvidenceSourceResult<Vec<u8>> {
+        if size > 65536 {
+            return Err(EvidenceSourceError::TooLarge {
+                size: size as u64,
+                max_size: 65536,
+            });
+        }
+        let offset = match self.tail {
+            Some(n) if offset >= n => offset - n + 12288,
+            Some(_) if offset >= 12288 => {
+                return Err(EvidenceSourceError::Io {
+                    source_id: "fixture".into(),
+                    message: "read unreferenced range".into(),
+                })
+            }
+            _ => offset,
+        } as usize;
+        let mut bytes = vec![0; size];
+        let limit = if self.tail.is_some() && offset < 12288 {
+            12288
+        } else {
+            self.bytes.len()
+        };
+        let n = size.min(limit - offset);
+        bytes[..n].copy_from_slice(&self.bytes[offset..offset + n]);
+        Ok(bytes)
+    }
+}
+
+fn fixture(bytes: Vec<u8>) -> Arc<dyn EvidenceByteSource> {
+    Arc::new(Fixture {
+        bytes,
+        tail: None,
+        archive: false,
+    })
+}
+
+fn parse(data: Vec<u8>, ext: &str) -> (String, &'static str) {
+    let len = data.len() as u64;
+    extract(fixture(data), len, ext).unwrap()
+}
+
+fn inspect_data(data: Vec<u8>, ext: &str) -> Result<MailExamination, String> {
+    inspect_source(fixture(data), ext)
+}
+
 #[test]
-fn respects_store_size_before_reading_and_propagates_io_failures() {
-    let absent = crate::common::LocalFileByteSource::new("");
+fn respects_non_streaming_archive_limit_and_propagates_io_failures() {
+    let absent = Arc::new(crate::common::LocalFileByteSource::new(""));
+    let archive = Arc::new(Fixture {
+        bytes: vec![],
+        tail: None,
+        archive: true,
+    });
     assert_eq!(
-        extract(&absent, MAX_STORE + 1, "pst").unwrap().1,
+        extract(archive, (64 << 20) + 1, "pst").unwrap().1,
         "oversized"
     );
-    assert!(extract(&absent, 1, "ost").is_err());
+    assert!(extract(absent, 1, "ost").is_err());
     assert_eq!(parse(b"unrelated data".to_vec(), "msg").1, "unsupported");
     let ost = b"!BDN\0\0\0\0SO\x17\0\x13\0";
     assert_eq!(parse(ost.to_vec(), "ost").1, "unsupported");
@@ -47,9 +123,9 @@ fn msg_reads_top_level_mapi_fields_and_skips_attachments() {
 
 #[test]
 fn text_limit_is_a_utf8_boundary() {
-    let mut text = "x".repeat(MAX_TEXT - 1);
+    let mut text = "x".repeat(MAX_STREAM_TEXT_BYTES - 1);
     append_message(&mut text, |_| Some("🚲".into()));
-    assert!(text.len() <= MAX_TEXT);
+    assert!(text.len() <= MAX_STREAM_TEXT_BYTES);
     assert!(!text.contains('\u{fffd}'));
 }
 
@@ -263,4 +339,124 @@ fn review_budget_clips_text_and_reports_incomplete_results() {
     assert!(view.messages.len() < 32);
     assert!(view.messages[0].truncated);
     assert_eq!(view.messages[0].body.len(), MAX_TEXT);
+}
+
+#[test]
+fn large_ost_seeks_over_gaps_and_follows_a_branch_to_the_correct_block_page() {
+    let tail = 1u64 << 32;
+    let mut bytes = ost();
+    bytes.extend_from_slice(&[0; 4096]);
+    // Move all data blocks and the BBT leaf above the 32-bit boundary.
+    bytes.copy_within(8192..12288, 16384);
+    let leaf = &mut bytes[16384..];
+    for i in 0..4 {
+        put(leaf, i * 24 + 8, (tail + 512 * i as u64).to_le_bytes());
+    }
+    seal_page(leaf, 0x80, 3, 4, 24);
+    let branch = &mut bytes[8192..12288];
+    branch.fill(0);
+    put(branch, 0, 4u64.to_le_bytes());
+    put(branch, 8, 3u64.to_le_bytes());
+    put(branch, 16, (tail + 4096).to_le_bytes());
+    // A second branch points into an unreadable hole. No live node
+    // references it, so neither the indexer nor the viewer needs it.
+    put(branch, 24, 32u64.to_le_bytes());
+    put(branch, 32, 5u64.to_le_bytes());
+    put(branch, 40, (tail / 2).to_le_bytes());
+    seal_page(branch, 0x80, 2, 2, 24);
+    branch[4061] = 1;
+    let crc = checksum(&branch[..4072]);
+    put(branch, 4076, crc);
+    put(&mut bytes, 184, (tail + 8192).to_le_bytes());
+    let crc = checksum(&bytes[8..524]);
+    put(&mut bytes, 524, crc);
+    let source = Arc::new(Fixture {
+        bytes,
+        tail: Some(tail),
+        archive: false,
+    });
+    let (text, status) = extract(source.clone(), source.len().unwrap(), "ost").unwrap();
+    assert_eq!(status, "partial");
+    assert_eq!(text.trim(), "News\nTravel itinerary");
+    let view = inspect_source(source, "ost").unwrap();
+    assert_eq!(
+        view.messages[0].attachments[0].preview.as_deref(),
+        Some("notes")
+    );
+}
+
+#[test]
+fn mbox_crosses_cache_boundary_and_continues_after_large_message() {
+    let mut raw = b"From alpha@example.org\nSubject: Alpha\n\n".to_vec();
+    raw.resize(11 * 1024 * 1024 - 3, b'x');
+    raw.push(b'\n');
+    raw.extend_from_slice(b"From beta@example.org\n");
+    let offset = raw.len();
+    raw.extend_from_slice(b"Subject: Beta\nTo: archive@example.org\n\nEnd of mailbox\n");
+    let (text, status) = parse(raw.clone(), "mbox");
+    assert_eq!(status, "partial");
+    assert!(text.contains("Alpha"));
+    assert!(text.contains("Beta"));
+    assert!(text.contains("archive@example.org"));
+    assert!(text.contains("End of mailbox"));
+    let view = inspect_data(raw, "mbox").unwrap();
+    assert!(view.truncated);
+    assert_eq!(view.messages.len(), 2);
+    assert!(view.messages[0].truncated);
+    assert_eq!(view.messages[1].id, format!("mime-{offset:x}"));
+    assert_eq!(view.messages[1].subject, "Beta");
+    assert_eq!(view.messages[1].body, "End of mailbox");
+}
+
+#[test]
+fn outlook_data_tree_joins_live_fragments_and_rejects_damaged_bodies() {
+    let mut bytes = ost();
+    // Redirect the existing external HTML property to an XXBLOCK. Its only
+    // XBLOCK references the original body and one additional data block.
+    let sub = &mut bytes[12800..13312];
+    put(sub, 16, 30u64.to_le_bytes());
+    let crc = checksum(&sub[..56]);
+    put(sub, 492, crc);
+    let suffix = b"<p>Follow-up appointment</p>";
+    let total = (b"<p>Travel itinerary</p>".len() + suffix.len()) as u32;
+    let mut x = [0u8; 24];
+    put(&mut x, 0, [1, 1, 2, 0]);
+    put(&mut x, 4, total.to_le_bytes());
+    put(&mut x, 8, 12u64.to_le_bytes());
+    put(&mut x, 16, 20u64.to_le_bytes());
+    let mut xx = [0u8; 16];
+    put(&mut xx, 0, [1, 2, 1, 0]);
+    put(&mut xx, 4, total.to_le_bytes());
+    put(&mut xx, 8, 26u64.to_le_bytes());
+    for (i, (bid, block)) in [(20u64, &suffix[..]), (26, &x[..]), (30, &xx[..])]
+        .into_iter()
+        .enumerate()
+    {
+        let offset = 14336 + i * 512;
+        let len = (block.len() as u16).to_le_bytes();
+        let row = &mut bytes[8192 + (i + 4) * 24..];
+        put(row, 0, bid.to_le_bytes());
+        put(row, 8, (offset as u64).to_le_bytes());
+        put(row, 16, len);
+        put(row, 18, len);
+        bytes[offset..offset + block.len()].copy_from_slice(block);
+        let trailer = &mut bytes[offset + 488..];
+        put(trailer, 0, len);
+        put(trailer, 4, checksum(block));
+        put(trailer, 8, bid.to_le_bytes());
+        put(trailer, 18, len);
+    }
+    seal_page(&mut bytes[8192..12288], 0x80, 2, 7, 24);
+    let (text, _) = parse(bytes.clone(), "ost");
+    assert!(text.contains("Travel itinerary"));
+    assert!(text.contains("Follow-up appointment"));
+    let view = inspect_data(bytes.clone(), "ost").unwrap();
+    assert!(view.messages[0].body.contains("Follow-up appointment"));
+    assert!(!view.messages[0].truncated);
+    bytes[14336] ^= 1;
+    let (text, _) = parse(bytes.clone(), "ost");
+    assert_eq!(text.trim(), "News");
+    let view = inspect_data(bytes, "ost").unwrap();
+    assert!(view.messages[0].body.is_empty());
+    assert!(view.messages[0].truncated);
 }

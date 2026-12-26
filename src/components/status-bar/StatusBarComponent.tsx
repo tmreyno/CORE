@@ -146,7 +146,7 @@ export function StatusBar(props: StatusBarProps) {
             <Show when={(props.bookmarkCount ?? 0) > 0}>
               <button type="button" disabled={!props.onBookmarkClick}
                 class={`flex items-center gap-0.5 ${props.onBookmarkClick ? "cursor-pointer hover:opacity-100 hover:text-accent" : ""}`}
-                title={`${props.bookmarkCount} bookmarks — click to show`}
+                title={`${props.bookmarkCount} ${props.bookmarkCount === 1 ? "bookmark" : "bookmarks"} — click to show`}
                 onClick={props.onBookmarkClick}
               >
                 <HiOutlineBookmark class="w-3 h-3" /> {props.bookmarkCount}
@@ -154,7 +154,7 @@ export function StatusBar(props: StatusBarProps) {
             </Show>
             <Show when={(props.noteCount ?? 0) > 0}>
               <button type="button" disabled={!props.onNoteClick} onClick={props.onNoteClick}
-                class="flex items-center gap-0.5 hover:text-accent" title={`${props.noteCount} notes`}>
+                class="flex items-center gap-0.5 hover:text-accent" title={`${props.noteCount} ${props.noteCount === 1 ? "note" : "notes"}`}>
                 <HiOutlineDocumentText class="w-3 h-3" /> {props.noteCount}
               </button>
             </Show>

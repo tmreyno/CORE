@@ -5,10 +5,13 @@ import type { ReviewFile } from "../investigation/Workspace";
 import type { SearchIndexTask } from "../search/IndexControls";
 import { IndexControls, indexingLabel } from "../search/IndexControls";
 import { coverageLabel } from "../search/EvidenceCoverage";
+import { Ad1EmbeddedCheck } from "../detail-panel/Ad1EmbeddedCheck";
+import { IntegrityWorkspace, type IntegrityActions } from "../integrity/IntegrityWorkspace";
 import { formatBytes } from "../../utils";
 import "./CoverageDashboard.css";
 
 export interface CoverageProps {
+  integrity?: IntegrityActions;
   files: DiscoveredFile[];
   index: SearchIndexTask;
   reviews: ReviewFile[];
@@ -38,6 +41,27 @@ export function verificationState(
 }
 
 export function CoverageDashboard(props: CoverageProps) {
+  const review=props.integrity?.review;
+  if (!review) return <CoverageContents {...props}/>;
+  return <div class="space-y-3">
+    <div role="group" aria-label="Evidence view" class="flex flex-wrap gap-1 border-b border-border text-sm">
+      <For each={["Search coverage","Evidence integrity"]}>{(label,i) => {
+        const selected=()=>review.showing()===(i()===1);
+        return <button type="button" aria-pressed={selected()}
+          class="px-2.5 py-2 border-b-2 hover:text-accent"
+          classList={{"border-accent text-accent":selected(),"border-transparent text-txt-secondary":!selected()}}
+          onClick={()=>review.navigate(i()===1)}>
+          {label}{i()===1&&review.running()?" · Running":""}
+        </button>;
+      }}</For>
+    </div>
+    <Show when={review.showing()} fallback={<CoverageContents {...props}/>}>
+      <IntegrityWorkspace {...props} actions={props.integrity!}/>
+    </Show>
+  </div>;
+}
+
+function CoverageContents(props: CoverageProps) {
   const index = props.index;
   const [filter, setFilter] = createSignal("");
   const sources = createMemo(() => {
@@ -93,7 +117,7 @@ export function CoverageDashboard(props: CoverageProps) {
             [
               ["Files with text", () => count(totals().text)],
               ["Awaiting review", () => count(totals().remaining)],
-              ["Read failures", () => count(totals().unreadable)],
+              ["Index read failures", () => count(totals().unreadable)],
               ["Images to verify", () => totals().verify.toLocaleString()],
             ] as const
           }
@@ -153,7 +177,8 @@ export function CoverageDashboard(props: CoverageProps) {
       </Show>
       <p class="text-xs text-txt-muted">
         Counts include file paths and aliases. Text can be partial. Files await
-        review until you mark a decision.
+        review until you mark a decision. Index failures count only attempted
+        reads. A file with searchable text can still contain damaged blocks.
         <Show when={index.indexing()}>
           {" "}
           Counts reflect the last saved index.
@@ -281,6 +306,17 @@ export function CoverageDashboard(props: CoverageProps) {
                   </div>
                 </>
               )}
+            </Show>
+            <Show when={props.integrity}>
+              <button class="text-xs text-accent hover:underline" onClick={()=>props.integrity?.review.navigate(true,row.file.path)}>
+                Review integrity
+              </button>
+            </Show>
+            <Show when={/\.ad1$/i.test(row.file.filename) && !props.offline.includes(row.file.path)}>
+              <details class="text-xs">
+                <summary class="cursor-pointer text-accent py-1">Check embedded file hashes</summary>
+                <Ad1EmbeddedCheck path={row.file.path} busy={index.indexing()} />
+              </details>
             </Show>
           </article>
         )}

@@ -16,6 +16,9 @@ mod bookmarks;
 mod collections;
 mod evidence;
 mod forensic;
+#[cfg(test)]
+mod isolation_tests;
+mod ownership;
 mod processed;
 mod save_as;
 mod search;
@@ -30,13 +33,14 @@ pub use collections::*;
 pub use evidence::*;
 pub use forensic::*;
 pub use processed::*;
-pub(super) use save_as::save_project_as;
+pub(super) use save_as::{claim_new_destination, WindowSave};
 pub use search::*;
 pub use source_analysis::*;
 pub use utilities::*;
 pub use workflow::*;
 
 use crate::project_db::ProjectDatabase;
+use ownership::{OpeningWindow, ProjectOwner};
 use parking_lot::Mutex;
 use rusqlite::params;
 use std::collections::HashMap;
@@ -101,56 +105,113 @@ where
 /// The database is associated with the calling window's label so each window
 /// can have its own project open independently.
 #[tauri::command]
-pub async fn project_db_open(window: tauri::Window, cffx_path: String) -> Result<String, String> {
-    let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || project_db_open_blocking(label, cffx_path))
-        .await
-        .map_err(|e| format!("Project DB open task failed: {}", e))?
+pub async fn project_db_open(
+    window: tauri::Window,
+    cffx_path: String,
+    expected_project_id: Option<String>,
+    expected_saved_at: Option<String>,
+    expected_generation: Option<String>,
+) -> Result<String, String> {
+    let opening = OpeningWindow::begin(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        open_checked(
+            opening,
+            cffx_path,
+            expected_project_id,
+            expected_saved_at,
+            expected_generation,
+        )
+    })
+    .await
+    .map_err(|e| format!("Project DB open task failed: {}", e))?
 }
 
-fn project_db_open_blocking(label: String, cffx_path: String) -> Result<String, String> {
+#[cfg(test)]
+fn project_db_open_blocking(opening: OpeningWindow, cffx_path: String) -> Result<String, String> {
+    open_checked(opening, cffx_path, None, None, None)
+}
+
+fn open_checked(
+    opening: OpeningWindow,
+    cffx_path: String,
+    expected_project_id: Option<String>,
+    expected_saved_at: Option<String>,
+    expected_generation: Option<String>,
+) -> Result<String, String> {
+    opening.check()?;
+    let label = &opening.label;
     let t0 = std::time::Instant::now();
     let cffx = PathBuf::from(&cffx_path);
     let db_path = ProjectDatabase::db_path_for_project(&cffx);
 
-    let is_new = !db_path.exists();
-    info!(window = %label, "project_db_open: starting (is_new: {}, path: {})", is_new, db_path.display());
-
-    let db =
-        ProjectDatabase::open(&db_path).map_err(|e| format!("Failed to open project DB: {}", e))?;
-    info!(window = %label, "project_db_open: ProjectDatabase::open took {:?}", t0.elapsed());
-
-    // Use the same resolved project state as the UI so .ffxdb evidence IDs
-    // and paths stay aligned with project_load().
-    match load_project_states_for_db_open(&cffx) {
-        Ok(Some((raw_project, resolved_project))) => {
-            if is_new {
-                if let Err(e) = db.migrate_from_project(&resolved_project) {
-                    warn!("Migration from .cffx had errors: {}", e);
-                }
-            } else if let Err(e) =
-                repair_existing_project_db_paths(&db, &raw_project, &resolved_project)
+    let lock = opening.lease(&cffx)?;
+    let (raw_project, resolved_project, digest) =
+        load_project_states_for_db_open(&cffx)?.ok_or("No project in the manifest")?;
+    let generation = resolved_project
+        .custom_data
+        .as_ref()
+        .and_then(|map| map.get("annotation_generation"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if expected_generation
+        .as_deref()
+        .is_some_and(|v| v != generation)
+        || expected_saved_at.is_some_and(|stamp| stamp != resolved_project.saved_at)
+        || expected_project_id.is_some_and(|id| id != resolved_project.project_id)
+        || raw_project.project_id != resolved_project.project_id
+        || raw_project.saved_at != resolved_project.saved_at
+    {
+        return Err("Project changed while opening. Reload the case.".into());
+    }
+    opening.check()?;
+    let is_new = !db_path.try_exists().map_err(|e| e.to_string())?;
+    if is_new {
+        for extension in ["ffxdb-wal", "ffxdb-shm", "ffxdb-journal"] {
+            if db_path
+                .with_extension(extension)
+                .try_exists()
+                .map_err(|e| e.to_string())?
             {
-                warn!("Existing .ffxdb path repair had errors: {}", e);
+                return Err("Missing companion database with orphaned SQLite files. Preserve them for recovery.".into());
             }
         }
-        Ok(None) => {}
-        Err(e) => warn!("Could not prepare .cffx migration data: {}", e),
     }
+    info!(window = %label, "project_db_open: starting (is_new: {}, path: {})", is_new, db_path.display());
+
+    let mut db = ProjectDatabase::open_for_project(&db_path, &resolved_project.project_id)
+        .map_err(|e| format!("Failed to open project DB: {}", e))?;
+    db.window_lock = Some((cffx.clone(), lock));
+    db.manifest_digest = Some(digest);
+    info!(window = %label, "project_db_open: ProjectDatabase::open took {:?}", t0.elapsed());
+
+    // A failed initial import is retried in full. Never install a partial DB.
+    let importing: bool = db
+        .conn
+        .lock()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key='pending_cffx_import')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Cannot check database import state: {e}"))?;
+    if importing {
+        db.migrate_from_project(&resolved_project)
+            .map_err(|e| format!("Cannot import project into database: {e}"))?;
+    } else {
+        repair_existing_project_db_paths(&db, &raw_project, &resolved_project)
+            .map_err(|e| format!("Cannot reconcile project database paths: {e}"))?;
+    }
+    // Reconcile outstanding work before exposing this handle to commands.
+    crate::commands::vfs::export_audit::recover(&db)
+        .map_err(|e| format!("Failed to reconcile interrupted NTFS exports: {e}"))?;
+    #[cfg(feature = "flavor-review")]
+    crate::report::commands::recover_pending_reports(&db)?;
+    #[cfg(feature = "flavor-review")]
+    crate::search::export_history::recover(&db)?;
 
     let db_path_str = db_path.to_string_lossy().to_string();
+    let old_db = opening.install(&cffx, db)?;
     info!(window = %label, "Project DB opened: {} (new: {})", db_path_str, is_new);
-
-    // Start project-scoped audit logging alongside the project files
-    if let Some(project_dir) = db_path.parent() {
-        crate::logging::set_project_log_dir(project_dir);
-    }
-
-    // Store keyed by the calling window's label
-    let old_db = {
-        let mut guard = PROJECT_DBS.lock();
-        guard.insert(label.clone(), db)
-    };
     if let Some(old_db) = old_db {
         match old_db.wal_checkpoint() {
             Ok((log_size, frames)) => {
@@ -176,17 +237,28 @@ fn project_db_open_blocking(label: String, cffx_path: String) -> Result<String, 
 
 fn load_project_states_for_db_open(
     cffx: &Path,
-) -> Result<Option<(crate::project::FFXProject, crate::project::FFXProject)>, String> {
+) -> Result<
+    Option<(
+        crate::project::FFXProject,
+        crate::project::FFXProject,
+        [u8; 32],
+    )>,
+    String,
+> {
     let content = crate::project::read_project_json_with_limit(cffx, "project file")?;
-    let raw_project = serde_json::from_str::<crate::project::FFXProject>(&content)
+    let raw_project = crate::project::parse_manifest(&content)
         .map_err(|e| format!("Failed to parse project file: {e}"))?;
     let path = cffx.to_string_lossy();
     let result = crate::project::load_project(path.as_ref());
 
     if result.success {
-        Ok(result
-            .project
-            .map(|resolved_project| (raw_project, resolved_project)))
+        Ok(result.project.map(|resolved_project| {
+            (
+                raw_project,
+                resolved_project,
+                crate::project::snapshot_digest(content.as_bytes()),
+            )
+        }))
     } else {
         Err(result
             .error
@@ -384,7 +456,7 @@ mod tests {
         });
         std::fs::write(&project_path, serde_json::to_string(&project).unwrap()).unwrap();
 
-        let (_, resolved) = load_project_states_for_db_open(&project_path)
+        let (_, resolved, _) = load_project_states_for_db_open(&project_path)
             .unwrap()
             .unwrap();
         let resolved_path = &resolved.evidence_cache.as_ref().unwrap().discovered_files[0].path;
@@ -516,19 +588,16 @@ mod tests {
 #[tauri::command]
 pub async fn project_db_close(window: tauri::Window) -> Result<(), String> {
     let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || project_db_close_blocking(label))
+    // Detach before scheduling the checkpoint. A queued close must never
+    // remove a new database that subsequently reused this window label.
+    let db = take_window_project(&label);
+    tauri::async_runtime::spawn_blocking(move || project_db_close_blocking(label, db))
         .await
         .map_err(|e| format!("Project DB close task failed: {}", e))?
 }
 
 fn take_window_project(label: &str) -> Option<ProjectDatabase> {
-    let (db, last_project) = {
-        let mut guard = PROJECT_DBS.lock();
-        super::hash_queue::close_project(label);
-        let db = guard.remove(label);
-        let last = db.is_some() && guard.is_empty();
-        (db, last)
-    };
+    let (db, last_project) = OpeningWindow::detach(label);
     // The reader pools are shared across windows. Leave other projects' caches intact.
     if last_project {
         super::vfs::clear_image_readers();
@@ -536,8 +605,8 @@ fn take_window_project(label: &str) -> Option<ProjectDatabase> {
     db
 }
 
-fn project_db_close_blocking(label: String) -> Result<(), String> {
-    if let Some(db) = take_window_project(&label) {
+fn project_db_close_blocking(label: String, db: Option<ProjectDatabase>) -> Result<(), String> {
+    if let Some(db) = db {
         // Checkpoint WAL before closing — best-effort, don't fail the close
         match db.wal_checkpoint() {
             Ok((log_size, frames)) => {
@@ -551,8 +620,6 @@ fn project_db_close_blocking(label: String) -> Result<(), String> {
             }
         }
         info!(window = %label, "Project DB closed");
-        // Stop project-scoped audit logging
-        crate::logging::clear_project_log();
     }
     Ok(())
 }
@@ -577,8 +644,8 @@ pub fn project_db_path(window: tauri::Window) -> Result<String, String> {
 pub async fn project_db_get_stats(
     window: tauri::Window,
 ) -> Result<crate::project_db::ProjectDbStats, String> {
-    let label = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || with_project_db(&label, |db| db.get_stats()))
+    let owner = ProjectOwner::capture(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || owner.with(|db| db.get_stats()))
         .await
         .map_err(|e| format!("Project DB stats task failed: {}", e))?
 }
@@ -607,7 +674,5 @@ pub fn cleanup_window_project_db(label: &str) {
             }
         }
         info!(window = %label, "Project DB cleaned up on window destroy");
-        // Stop project-scoped audit logging (safety net)
-        crate::logging::clear_project_log();
     }
 }

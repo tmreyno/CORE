@@ -251,6 +251,24 @@ export function useHashComputation(deps: UseHashComputationDeps) {
     }
   };
 
+  const readReferenceInfo = async (file: DiscoveredFile, requireFresh = false) => {
+    const cached = fileInfoMap().get(file.path);
+    if (!isTauri || !/\.(?:[el]x?01|ad1)$/i.test(file.filename)) return cached;
+    // Restored segments and replacement logs can invalidate cached references.
+    // Guarded image checks must always compare against freshly read metadata.
+    const isAd1 = /\.ad1$/i.test(file.filename);
+    if (!requireFresh && !isAd1 && collectStoredHashes(file.path, cached).length) return cached;
+    try {
+      const info = await invoke<ContainerInfo>("logical_info_fast", { inputPath: file.path });
+      if (requireFresh && !info) throw new Error("Reference metadata unavailable.");
+      return info;
+    } catch (error) {
+      log.warn("Could not read reference hashes", error);
+      if (requireFresh || isAd1) throw error;
+      return cached;
+    }
+  };
+
   // ── Shared completion handler ─────────────────────────────────────────
 
   /**
@@ -259,22 +277,6 @@ export function useHashComputation(deps: UseHashComputationDeps) {
    *
    * Used by both hashSingleFile and the batch event handler.
    */
-  const readReferenceInfo = async (file: DiscoveredFile) => {
-    const cached = fileInfoMap().get(file.path);
-    if (!isTauri || !/\.(?:[el]x?01|ad1)$/i.test(file.filename)) return cached;
-    // An examiner may replace a companion log while restoring segments.
-    // Re-read AD1 references even if the previous set had stored hashes.
-    const isAd1 = /\.ad1$/i.test(file.filename);
-    if (!isAd1 && collectStoredHashes(file.path, cached).length) return cached;
-    try {
-      return await invoke<ContainerInfo>("logical_info_fast", { inputPath: file.path });
-    } catch (error) {
-      log.warn("Could not read reference hashes", error);
-      if (isAd1) throw error;
-      return cached;
-    }
-  };
-
   const handleHashCompleted = (
     filePath: string,
     hash: string,
@@ -351,7 +353,11 @@ export function useHashComputation(deps: UseHashComputationDeps) {
 
   // ── hashSingleFile ────────────────────────────────────────────────────
 
-  const hashSingleFile = async (file: DiscoveredFile): Promise<string | undefined> => {
+  const hashSingleFile = async (
+    file: DiscoveredFile,
+    requestedAlgorithm?: HashAlgorithmName,
+    beforePublish?: () => Promise<void>,
+  ): Promise<string | undefined> => {
     const current = generation;
     log.debug(`hashSingleFile called for ${file.filename}, path=${file.path}, size=${file.size}`);
     console.warn(`[HASH-DIAG] hashSingleFile: file=${file.filename}, container_type=${file.container_type}, path=${file.path}, size=${file.size}`);
@@ -373,7 +379,7 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       }
     }
 
-    const algorithm = selectedHashAlgorithm();
+    const algorithm = requestedAlgorithm ?? selectedHashAlgorithm();
     log.debug(`Starting hash with algorithm=${algorithm}`);
     if (current !== generation) return;
     clearCurrentHashes([file.path]);
@@ -400,8 +406,13 @@ export function useHashComputation(deps: UseHashComputationDeps) {
       console.warn(`[HASH-DIAG] hashContainer returned: hash=${hash?.substring(0, 16)}...`);
 
       if (current !== generation) return;
-      const reference = await readReferenceInfo(file);
+      const reference = await readReferenceInfo(file, !!beforePublish);
       if (current !== generation) return;
+      if (beforePublish) {
+        // Recheck the segment set before any result reaches history, reports or the DB.
+        await beforePublish();
+        if (current !== generation) return;
+      }
       // Verify, persist, and record using shared handler
       const { computedAt, verified, verifiedAgainst, comparisonSource } = handleHashCompleted(
         file.path,

@@ -24,11 +24,16 @@ const browserStores = new Set([
   "favicons", "formhistory.sqlite",
 ]);
 
-/** Keep generic SQLite databases in the database viewer. */
+// A .db suffix alone does not prove SQLite. Offer records alongside the
+// original viewer and let the native reader validate the file header.
+export function isGenericDatabase(name: string): boolean {
+  const leaf = name.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  return /\.(db|sqlite|sqlite3)$/.test(leaf) && !browserStores.has(leaf);
+}
 export function isArtifactName(name: string): boolean {
   const leaf = name.split(/[\\/]/).pop()?.toLowerCase() ?? "";
   return /\.(evtx|pf|lnk|automaticdestinations-ms|customdestinations-ms)$/.test(leaf)
-    || browserStores.has(leaf);
+    || browserStores.has(leaf) || isGenericDatabase(leaf);
 }
 
 export function examineArtifact(entry: SelectedEntry): Promise<ArtifactView> {

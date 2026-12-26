@@ -7,7 +7,7 @@ const labels: Record<string, string> = {
   empty: "Zero-byte files",
   metadata_only: "Names and paths only",
   forensic: "Forensic artifact fields",
-  mail: "Outlook message text",
+  mail: "Mail message text",
   legacy: "Legacy Office text",
   ocr: "OCR text",
   ocr_skipped: "Too small for OCR",
@@ -31,7 +31,7 @@ export function coverageLabel(key: string) {
     case "forensic":
       return "Selected forensic fields";
     case "mail":
-      return "Outlook · selected message fields";
+      return "Mail · selected message fields";
     case "legacy":
       return "Legacy Office · partial text";
     case "partial":
@@ -120,7 +120,7 @@ export function EvidenceCoverage(props: {
         <Show when={counts().unreadable}>
           <p class="text-warning">
             For read failures, check that all image segments are available and
-            retry indexing.
+            retry indexing. Only requested ranges are checked. For AD1, use Verify embedded files to check whole files against their stored hashes.
           </p>
         </Show>
         <Show when={entries().length > 0}>
@@ -155,13 +155,13 @@ export function EvidenceCoverage(props: {
             </p>
           </Show>
           <Show when={counts().mail}>
-            <p>Outlook results identify a file. Search terms can occur in different messages. Check the original before attributing a match to a specific message.</p>
+            <p>Mail results identify a file. Search terms can occur in different messages. Check the original before attributing a match to a specific message.</p>
           </Show>
           <Show when={hasRecognition()}>
             <p>
               Verify OCR against the original. CORE samples eligible images and
-              up to three TIFF frames or scanned PDF pages. PDFs with embedded
-              text skip OCR.
+              up to three TIFF frames or PDF pages. Large PDFs use page previews.
+              Open Page OCR to recognize more pages.
             </p>
           </Show>
           <Show when={counts().ocr_skipped}>
@@ -174,12 +174,17 @@ export function EvidenceCoverage(props: {
             </p>
           </Show>
           <p class="text-txt-muted">
-            CORE indexes up to{" "}
-            {(props.coverage.textLimitBytes ?? 256 * 1024) / 1024} KiB of text
-            per file. Source limits are{" "}
-            {(props.coverage.sourceLimitBytes ?? 10 * 1024 ** 2) / 1024 ** 2}{" "}
-            MiB for structured files and 64 MiB for Outlook files. Plain text
-            can be read from a prefix.
+            Mail, SQLite, EVTX and Office readers can fetch ranges within large
+            files. Streaming readers index up to{" "}
+            {(props.coverage.streamTextLimitBytes ?? 2 * 1024 ** 2) / 1024 ** 2} MiB
+            of text per file. Record and format limits also apply.
+          </p>
+          <p class="text-txt-muted">
+            Other readers index up to{" "}
+            {(props.coverage.textLimitBytes ?? 256 * 1024) / 1024} KiB of text.
+            Plain text may be limited to a prefix. Formats requiring a full read
+            generally have a{" "}
+            {(props.coverage.sourceLimitBytes ?? 10 * 1024 ** 2) / 1024 ** 2} MiB limit.
           </p>
         </Show>
       </div>

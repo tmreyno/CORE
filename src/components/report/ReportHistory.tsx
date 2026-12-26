@@ -48,7 +48,9 @@ export function ReportHistory(props: {
   const rows = createMemo(() => {
     const all = new Map(history().map((row) => [row.id, row]));
     for (const item of [...props.records, props.issued]) {
-      if (!item || (all.has(item.id) && item !== props.issued)) continue;
+      if (!item) continue;
+      const existing = all.get(item.id);
+      if (existing && (item !== props.issued || existing.status !== "completed")) continue;
       all.set(item.id, {
         ...item,
         reportType: item.report_type,
@@ -107,7 +109,7 @@ export function ReportHistory(props: {
                 {row.title} · {row.format.toUpperCase()}
               </h3>
               <p>
-                {row.id === props.issued?.id ? "Report saved" : row.status} ·{" "}
+                {row.status === "completed" && row.id === props.issued?.id ? "Report saved" : row.status} ·{" "}
                 {new Date(row.generatedAt).toLocaleString()} · {row.generatedBy}
               </p>
               <Show when={largeDrafts().has(row.id)}>
@@ -116,7 +118,12 @@ export function ReportHistory(props: {
                 </p>
               </Show>
               <Show when={row.error}>
-                <p class="text-warning">{row.error}</p>
+                <p class="text-warning break-all select-text">{row.error}</p>
+              </Show>
+              <Show when={row.status !== "completed" && row.outputPath}>
+                <p class="text-xs text-txt-muted break-all select-text">
+                  Intended destination · {row.outputPath}
+                </p>
               </Show>
               <Show when={row.status === "completed" && row.outputPath}>
                 {(path) => (

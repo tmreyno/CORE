@@ -229,6 +229,39 @@ pub(super) fn publish(
     path: &Path,
     render: impl FnOnce(&Path) -> ReportResult<()>,
 ) -> ReportResult<()> {
+    stage(path, render)?.commit(path)
+}
+
+pub(super) struct StagedReport {
+    file: tempfile::NamedTempFile,
+    expected: (u64, String),
+}
+
+impl StagedReport {
+    pub(super) fn description(&self) -> String {
+        let name = self
+            .file
+            .path()
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let (bytes, hash) = &self.expected;
+        format!("{bytes} bytes, SHA-256 {hash}. Temporary filename {name}")
+    }
+
+    pub(super) fn commit(self, path: &Path) -> ReportResult<()> {
+        self.file.persist_noclobber(path).map_err(|e| e.error)?;
+        check(
+            file_sha(path)? == self.expected,
+            "Published report failed readback",
+        )
+    }
+}
+
+pub(super) fn stage(
+    path: &Path,
+    render: impl FnOnce(&Path) -> ReportResult<()>,
+) -> ReportResult<StagedReport> {
     check(!path.try_exists()?, "Report destination already exists")?;
     let parent = path
         .parent()
@@ -239,11 +272,10 @@ pub(super) fn publish(
     render(stage.path())?;
     stage.as_file().sync_all()?;
     let expected = file_sha(stage.path())?;
-    stage.persist_noclobber(path).map_err(|e| e.error)?;
-    check(
-        file_sha(path)? == expected,
-        "Published report failed readback",
-    )
+    Ok(StagedReport {
+        file: stage,
+        expected,
+    })
 }
 
 #[derive(Deserialize)]
@@ -677,6 +709,56 @@ mod tests {
         })
         .is_err());
         assert_eq!(fs::read(&p).unwrap(), b"racing writer");
+    }
+
+    #[test]
+    fn concurrent_report_writers_publish_one_intact_file_without_clobbering() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("report.json");
+        let payloads = ["case-A", "case-B-with-a-longer-identifier"].map(|case| {
+            let mut report = ForensicReport::default();
+            report.case_info.case_number = case.into();
+            serde_json::to_vec_pretty(&report).unwrap()
+        });
+        let results = thread::scope(|scope| {
+            let (ready, staged) = mpsc::channel();
+            let workers = payloads.each_ref().map(|bytes| {
+                let (release, wait) = mpsc::channel();
+                let ready = ready.clone();
+                let dest = &dest;
+                let handle = scope.spawn(move || {
+                    publish(dest, |stage| {
+                        fs::write(stage, bytes)?;
+                        ready.send(stage.to_owned()).unwrap();
+                        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                        Ok(())
+                    })
+                });
+                (release, handle)
+            });
+            // Both writers passed the initial existence check and rendered
+            // separate files. Neither may publish until both are ready.
+            let first = staged.recv_timeout(Duration::from_secs(10)).unwrap();
+            let second = staged.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_ne!(first, second);
+            assert!(!dest.try_exists().unwrap());
+            for (release, _) in &workers {
+                release.send(()).unwrap();
+            }
+            workers.map(|(_, handle)| handle.join().unwrap())
+        });
+        let (winner, loser) = match &results {
+            [Ok(()), Err(ReportError::Io(err))] => (0, err),
+            [Err(ReportError::Io(err)), Ok(())] => (1, err),
+            other => panic!("Expected one exclusive publication, got {other:?}"),
+        };
+        assert_eq!(loser.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&dest).unwrap(), payloads[winner]);
+        assert!(publish(&dest, |_| panic!("existing output must be rejected")).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), payloads[winner]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

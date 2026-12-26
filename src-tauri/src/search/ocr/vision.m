@@ -78,14 +78,15 @@ static BOOL recognize(CGImageRef image, NSMutableString *result,
     return YES;
 }
 
-// The examiner holds one immutable PDF for the duration of a page range.
-// Core Graphics owns the backing bytes, including across a worker timeout.
-CGPDFDocumentRef core_vision_open_pdf(const unsigned char *input, size_t length, int *pages) {
+// Direct access avoids copying the entire PDF. The provider owns the reader
+// context until the last referencing page or background task releases it.
+CGPDFDocumentRef core_vision_open_provider(void *info, off_t length, int *pages,
+    CGDataProviderGetBytesAtPositionCallback readAt, CGDataProviderReleaseInfoCallback release) {
     @autoreleasepool {
         *pages = Failed;
-        NSData *bytes = [NSData dataWithBytes:input length:length];
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)bytes);
-        if (!provider) return NULL;
+        CGDataProviderDirectCallbacks callbacks = {0, NULL, NULL, readAt, release};
+        CGDataProviderRef provider = CGDataProviderCreateDirect(info, length, &callbacks);
+        if (!provider) { release(info); return NULL; }
         CGPDFDocumentRef pdf = CGPDFDocumentCreateWithProvider(provider);
         CGDataProviderRelease(provider);
         if (!pdf) return NULL;

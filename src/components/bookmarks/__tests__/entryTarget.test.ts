@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { entryTarget, resolveEntry } from "../entryTarget";
+import { entryTarget, integrityTarget, resolveEntry, resolveIntegrityTarget } from "../entryTarget";
 
 const entry = {
   name: "Dispatch.txt", entryPath: "records/Dispatch.txt", size: 88,
@@ -26,4 +26,14 @@ it("retains direct paths for case documents", () => {
   const disk = { ...entry, isDiskFile: true, entryPath: "/case/Dispatch.txt" };
   expect(entryTarget(disk).target_path).toBe(disk.entryPath);
   expect(resolveEntry({ ...bookmark, ...entryTarget(disk) }, files)).toBeUndefined();
+});
+
+it("routes integrity findings to the saved diagnostic without reviving old block addresses", () => {
+  const target = integrityTarget({ ...entry, itemAddr: 12, dataAddr: 18 }, "2026-01-01T12:00:00Z");
+  expect(target.context).not.toHaveProperty("entry");
+  expect(resolveEntry(target, files)).toBeUndefined();
+  expect(resolveIntegrityTarget(target, files)).toEqual({ source: entry.containerPath, path: entry.entryPath });
+  expect(resolveIntegrityTarget(target, [])).toBeUndefined();
+  expect(resolveIntegrityTarget({ ...target, target_path: "other" }, files)).toBeUndefined();
+  expect(resolveEntry({ ...target, context: { ...target.context, entry } }, files)).toBeUndefined();
 });

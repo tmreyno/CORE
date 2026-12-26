@@ -96,6 +96,7 @@ export interface AppModalsProps {
   
   // Project Setup Wizard
   projectKey?: string;
+  projectPath?: string | null;
   resumeSearch?: import("../../hooks/project/reviewWorkspace").SearchResume;
   registerSearch?: (get: () => import("../../hooks/project/reviewWorkspace").SearchResume) => void;
   onSearchChange?: SearchPanelProps["onSearchChange"];
@@ -158,10 +159,10 @@ export const AppModals: Component<AppModalsProps> = (props) => {
       
       {/* Search Panel (full edition only) */}
       <Show when={isFullEdition()}>
-        <Show keyed when={props.projectKey || "no-project"}>
         <SearchPanel
           sources={props.sources}
           projectKey={props.projectKey}
+          projectPath={props.projectPath}
           sessionId={props.searchSessionId}
           onExportActivity={props.onSearchExport}
           resumeSearch={props.resumeSearch}
@@ -178,7 +179,6 @@ export const AppModals: Component<AppModalsProps> = (props) => {
           initialSource={props.searchInitialSource?.()}
           onInitialQueryConsumed={props.onSearchInitialQueryConsumed}
         />
-        </Show>
       </Show>
       
       {/* Deduplication Panel (full edition only) */}

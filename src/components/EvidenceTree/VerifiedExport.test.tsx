@@ -221,13 +221,16 @@ describe("verified desktop export", () => {
     fail("Export cancelled");
     await vi.waitFor(() => expect(phase()).toBe("cancelled"));
   });
-  it.each(["incomplete", "complete", "unknown"])(
+  it.each(["incomplete", "manifest", "unknown", "complete"])(
     "reports %s on restart without claiming verification",
     async (state) => {
       localStorage.setItem("core.pendingNtfsExport", "/output/core-export-test");
       invoke.mockResolvedValueOnce(state);
       launch();
-      await vi.waitFor(() => expect(phase()).toBe(state));
+      await vi.waitFor(() => expect(phase()).toBe(state === "complete" ? "unknown" : state));
+      const title = document.querySelector("#verified-export-title")?.textContent;
+      if (state === "manifest") expect(title).toContain("Verification unconfirmed");
+      expect(title).not.toMatch(/completed|verified/i);
       expect(document.querySelector("code")).toBeNull();
     },
   );

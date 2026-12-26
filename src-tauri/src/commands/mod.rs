@@ -60,6 +60,7 @@ pub mod project;
 pub mod project_db; // Per-project .ffxdb database commands
 pub mod raw;
 pub mod raw_export; // Raw disk image (.dd/.img) export
+pub mod segment_inventory;
 pub mod segment_verify; // Post-acquisition segment hashing
 pub mod system;
 pub mod triage; // Forensic triage collection + credential scanning
@@ -114,6 +115,7 @@ pub use project::*;
 pub use project_db::*;
 pub use raw::*;
 pub use raw_export::*;
+pub use segment_inventory::*;
 pub use segment_verify::*;
 pub use system::*;
 pub use vfs::*;

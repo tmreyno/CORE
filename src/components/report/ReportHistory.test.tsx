@@ -167,3 +167,29 @@ it("opens all 500 findings from a saved project when the database has only a mar
     host.remove();
   }
 });
+
+it("keeps interrupted outputs unconfirmed even with a stale issued record", async () => {
+  const host = document.createElement("div");
+  const row = {
+    id: "interrupted", title: "Review", format: "pdf" as const,
+    report_type: "detailed" as const, generated_at: "2026-01-01T00:00:00Z",
+    generated_by: "Examiner", output_path: "/case/review.pdf", status: "completed" as const,
+  };
+  mockInvoke.mockResolvedValueOnce([{
+    id: row.id, title: row.title, format: row.format, outputPath: row.output_path,
+    generatedAt: row.generated_at, generatedBy: row.generated_by, status: "failed",
+    error: "Publication interrupted. Output unconfirmed.",
+  }]);
+  const dispose = render(() => (
+    <ReportHistory records={[row]} issued={row} onNew={vi.fn()}
+      onClose={vi.fn()} onFindings={vi.fn()} onProject={vi.fn()} />
+  ), host);
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("Output unconfirmed"));
+    expect(host.textContent).toContain(row.output_path);
+    expect(host.textContent).not.toContain("Report saved");
+    expect(host.querySelectorAll("article button")).toHaveLength(0);
+  } finally {
+    dispose();
+  }
+});

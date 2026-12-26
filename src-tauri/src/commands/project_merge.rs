@@ -27,6 +27,7 @@ pub async fn project_merge_analyze(cffx_paths: Vec<String>) -> Vec<merge::Projec
 ///   (skip entire categories, individual evidence files, COC items, collections, or form submissions)
 #[tauri::command]
 pub async fn project_merge_execute(
+    window: tauri::Window,
     cffx_paths: Vec<String>,
     output_path: String,
     merged_name: String,
@@ -34,15 +35,27 @@ pub async fn project_merge_execute(
     owner_assignments: Option<Vec<merge::MergeSourceAssignment>>,
     exclusions: Option<merge::MergeExclusions>,
 ) -> merge::MergeResult {
+    let owner = super::project_db::WindowSave::capture(window.label());
     tauri::async_runtime::spawn_blocking(move || {
-        merge::execute_merge(
-            &cffx_paths,
-            &output_path,
-            &merged_name,
-            new_root.as_deref(),
-            owner_assignments.as_deref(),
-            exclusions.as_ref(),
-        )
+        owner
+            .with_merge_destination(&cffx_paths, &output_path, || {
+                merge::execute_merge(
+                    &cffx_paths,
+                    &output_path,
+                    &merged_name,
+                    new_root.as_deref(),
+                    owner_assignments.as_deref(),
+                    exclusions.as_ref(),
+                )
+            })
+            .unwrap_or_else(|error| merge::MergeResult {
+                success: false,
+                cffx_path: None,
+                ffxdb_path: None,
+                error: Some(error),
+                stats: None,
+                sources: None,
+            })
     })
     .await
     .unwrap_or_else(|e| merge::MergeResult {

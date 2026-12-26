@@ -293,6 +293,21 @@ describe("projectLoader", () => {
     );
   });
 
+  it("does not claim a rejected project opened when the previous one is still active", async () => {
+    const original = { name: "Previous" };
+    const toast = { error: vi.fn(), warning: vi.fn() };
+    await handleLoadProject({
+      fileManager: { scanDir: () => "/previous", setScanDir: vi.fn() },
+      projectManager: {
+        project: () => original,
+        loadProject: vi.fn().mockResolvedValue({ project: null, error: "already open" }),
+      },
+      toast,
+    } as any);
+    expect(toast.error).toHaveBeenCalledWith("Load Failed", "already open");
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
   it("reports a warning when project state loaded but post-load setup reports an error", async () => {
     const loadedProject = {
       name: "26-000",
@@ -314,7 +329,7 @@ describe("projectLoader", () => {
       },
       hashManager: {},
       projectManager: {
-        project: () => loadedProject,
+        project: vi.fn().mockReturnValueOnce(null).mockReturnValue(loadedProject),
         loadProject: vi.fn().mockResolvedValue({
           project: null,
           error: "Post-load setup warning: audit storage unavailable",
@@ -367,7 +382,7 @@ describe("projectLoader", () => {
       },
       hashManager: {},
       projectManager: {
-        project: () => loadedProject,
+        project: vi.fn().mockReturnValueOnce(null).mockReturnValue(loadedProject),
         loadProject: vi.fn().mockRejectedValue(new Error("audit storage unavailable")),
       },
       processedDbManager: {},

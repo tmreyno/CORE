@@ -7,6 +7,8 @@ use serde::Serialize;
 
 mod history;
 mod links;
+mod sqlite;
+pub(super) use sqlite::text as sqlite_text;
 
 const MAX_ROWS: usize = 4_096;
 const MAX_FIELDS: usize = 72;
@@ -112,6 +114,18 @@ fn date_at(data: &[u8], offset: usize) -> Option<DateTime<Utc>> {
     filetime(u64::from_le_bytes(*data.get(offset..)?.first_chunk()?))
 }
 
+pub(super) fn inspect_stream(
+    source: std::sync::Arc<dyn crate::common::EvidenceByteSource>,
+    size: u64,
+    ext: &str,
+) -> Result<ArtifactView, String> {
+    let result = super::stream::with_reader(source, size, |reader| match ext {
+        "evtx" => events(reader),
+        _ => browser::query(reader, history::rows),
+    })?;
+    explain(result, ext)
+}
+
 pub(super) fn parse(path: &str, data: &[u8]) -> Result<ArtifactView, String> {
     let leaf = path
         .rsplit(['/', '\\'])
@@ -120,7 +134,7 @@ pub(super) fn parse(path: &str, data: &[u8]) -> Result<ArtifactView, String> {
         .to_ascii_lowercase();
     let ext = leaf.rsplit_once('.').map_or("", |(_, ext)| ext);
     let parsed = std::panic::catch_unwind(|| match ext {
-        "evtx" => events(data),
+        "evtx" => events(std::io::Cursor::new(data)),
         "pf" if data.starts_with(b"MAM") => Err("compressed"),
         "pf" => prefetch(data),
         "lnk" => links::single(data),
@@ -130,11 +144,18 @@ pub(super) fn parse(path: &str, data: &[u8]) -> Result<ArtifactView, String> {
         _ => Err("unsupported"),
     })
     .unwrap_or(Err(FAILED));
+    explain(parsed, ext)
+}
+
+fn explain(parsed: Parsed<ArtifactView>, ext: &str) -> Result<ArtifactView, String> {
     parsed.map_err(|why| {
         match why {
+            "oversized" => {
+                "The file or the amount of data read exceeds the structured reader’s limit."
+            }
             "compressed" => "Compressed Prefetch is not supported. Review the original file.",
             "unsupported" if matches!(ext, "" | "db" | "sqlite" | "sqlite3") => {
-                "No supported browser tables were found in this database."
+                "No supported physical SQLite tables were found in this file."
             }
             "unsupported" => "This artifact format or version is not supported.",
             _ => "Could not decode this artifact. The data may be damaged or incomplete.",
@@ -205,8 +226,7 @@ fn prefetch(bytes: &[u8]) -> Parsed<ArtifactView> {
     Ok(view)
 }
 
-fn events(data: &[u8]) -> Parsed<ArtifactView> {
-    use evtx::{EvtxFileHeader, EvtxParser, HeaderFlags, ParserSettings};
+fn events(data: impl std::io::Read + std::io::Seek) -> Parsed<ArtifactView> {
     use serde_json::Value;
     fn scalar(value: &Value) -> String {
         match value {
@@ -251,40 +271,10 @@ fn events(data: &[u8]) -> Parsed<ArtifactView> {
         }
     }
     let mut view=ArtifactView::new("Windows event log","Event creation and the log record write are separate timestamps. Record IDs may differ for forwarded events.");
-    let header = EvtxFileHeader::from_bytes(data).map_err(|_| FAILED)?;
-    let declared = usize::from(header.chunk_count);
-    let end = 4096 + declared * 65536;
-    // EVTX preallocates space in whole chunks. After an orderly close, the
-    // unused tail of a non-wrapped log can contain arbitrary bytes. Never
-    // parse these as records or count them as failed events.
-    let clean = header.validate_checksum() && !header.flags.contains(HeaderFlags::DIRTY);
-    let data = if clean
-        && header.first_chunk_number == 0
-        && header.last_chunk_number.checked_add(1) == Some(declared as u64)
-        && header.header_block_size == 4096
-        && end < data.len()
-        && data[4096..end]
-            .as_chunks::<65536>()
-            .0
-            .iter()
-            .all(|chunk| chunk.starts_with(b"ElfChnk\0"))
-    {
-        view.notes
-            .push("Unused space after the declared event chunks was excluded.");
-        &data[..end]
-    } else {
-        if !clean || end > data.len() {
-            view.notes.push("The log header is dirty, inconsistent or incomplete. Treat the displayed records as a partial sample.");
-        }
-        data
-    };
-    let settings = ParserSettings::default()
-        .validate_checksums(true)
-        .recover_records(false)
-        .separate_json_attributes(true);
-    let mut parser = EvtxParser::from_read_seek(std::io::Cursor::new(data))
-        .map_err(|_| FAILED)?
-        .with_configuration(settings);
+    let (mut parser, note) = super::stream::events(data, true)?;
+    if let Some(note) = note {
+        view.notes.push(note);
+    }
     for (n, record) in parser.records_json_value().enumerate() {
         if n >= MAX_ROWS {
             view.truncated = true;

@@ -13,7 +13,7 @@
  * - Provides indexing progress and stats
  */
 
-import { createSignal, createEffect, createMemo, on, onCleanup } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
 import {
   openSearchIndex,
   closeSearchIndex,
@@ -36,6 +36,8 @@ export interface UseSearchIndexDeps {
   hasProject: () => boolean;
   /** The .cffx project file path (null when no project) */
   projectPath: () => string | null;
+  /** Distinguish a project switch from a Save As with the same inventory. */
+  projectId?: () => string | undefined;
   /** Discovered evidence file paths */
   discoveredFilePaths: () => string[];
   scanningEvidence?: () => boolean;
@@ -46,6 +48,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   const [indexReady, setIndexReady] = createSignal(false);
   const [indexError, setIndexError] = createSignal("");
   const [opening, setOpening] = createSignal(false);
+  const [closeFailed, setCloseFailed] = createSignal(false);
   const [paused, setPaused] = createSignal(false);
   const [stopping, setStopping] = createSignal(false);
   const [changing, setChanging] = createSignal(false);
@@ -70,6 +73,13 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     const path = deps.hasProject() && deps.projectPath();
     return path ? path.replace(/(?:\.cffx)?$/i, ".ffxdb") : null;
   });
+  // Capture the owner when the file manager publishes an inventory. A change
+  // of project alone must never relabel the old paths as belonging to it.
+  const projectId = createMemo(() => deps.projectId?.());
+  const inventory = createMemo(() => ({ paths: deps.discoveredFilePaths(), owner: untrack(projectId) }));
+  const staleInventory = createMemo(() => !!inventory().paths.length && !!inventory().owner &&
+    inventory().owner !== projectId());
+  const queryBlocked = () => staleInventory() || closeFailed();
 
   let lastInventory = "";
   let rescanPending = false;
@@ -94,8 +104,8 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     lastInventory = "";
     rescanPending = false;
     wantsContent = false;
-    setIndexError("");
-    setOpening(!!dbPath && searchAvailable());
+    setIndexError(staleInventory() ? "Waiting for the current project's evidence. Rescan before searching." : "");
+    setOpening((!!dbPath || opened || opening()) && searchAvailable());
     setIndexReady(false);
     setIndexing(false);
     setStats(null);
@@ -109,6 +119,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       if (opened) {
         await closeSearchIndex();
         opened = false;
+        setCloseFailed(false);
       }
       if (!dbPath || current !== binding) return;
       const next = await openSearchIndex(dbPath);
@@ -119,18 +130,23 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       setIndexReady(true);
       log.info(`Search index opened: ${next.numDocs} docs, ${next.numSegments} segments`);
     }).catch((err) => {
-      if (current === binding) setIndexError("Could not open the evidence index. Search coverage is limited.");
+      if (current === binding) {
+        setCloseFailed(opened);
+        setIndexError(opened
+          ? "Could not close the previous evidence index. Retry before searching."
+          : "Could not open the evidence index. Search coverage is limited.");
+      }
       log.warn("Failed to switch search index:", err);
     }).finally(() => {
       if (current === binding) setOpening(false);
     });
   };
-  createEffect(on(ffxdbPath, bindIndex));
+  createEffect(on([ffxdbPath, projectId, staleInventory], ([path, , stale]) => bindIndex(stale ? null : path)));
 
   // A restored part changes neither the container path nor the number of images.
   // Ignore partial streaming batches and queue the final inventory behind active work.
   createEffect(on(
-    () => [indexReady(), deps.scanningEvidence?.(), deps.discoveredFilePaths(), indexing()] as const,
+    () => [indexReady(), deps.scanningEvidence?.(), inventory().paths, indexing()] as const,
     ([ready, scanning, paths, busy]) => {
       if (scanning) {
         rescanPending = true;
@@ -149,21 +165,11 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
       const content = shouldIndexContent();
       // A rescan can restore a missing segment without changing any primary path.
       // Refresh metadata counts too, but avoid reading every document again on reopen.
-      void runIndex(() => indexAllContainers(paths, content), content, rescanned);
+      void runIndex(paths, id => indexAllContainers(paths, content, id), content, rescanned);
     }
   ));
 
-  // --- Listen for indexing progress events ---
-  const listen = onIndexProgress((progress) => {
-    if (!indexReady()) return;
-    setIndexProgress(progress);
-    // A terminal progress event can arrive before the command's error or stats.
-    // Only the command that started this work may release the busy state.
-  });
-  onCleanup(() => {
-    bindIndex(null);
-    void listen.then((unlisten) => unlisten());
-  });
+  onCleanup(() => bindIndex(null));
 
   // --- Public API ---
 
@@ -184,10 +190,23 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     }
   };
 
-  const runIndex = async (command: () => Promise<unknown>, includeContent: boolean, refresh = false) => {
-    if (!searchAvailable() || !indexReady() || indexing()) return;
+  const runIndex = async (paths: string[], command: (id: string) => Promise<unknown>, includeContent: boolean, refresh = false) => {
+    if (!searchAvailable() || !indexReady() || indexing() || queryBlocked()) return;
     const current = binding;
     resetControls();
+    const activeJob = job;
+    const progressId = crypto.randomUUID();
+    const sources = new Set(paths);
+    // A window may be reused while messages for an old job are still queued.
+    // The backend uses "" and "Evidence" for aggregate progress.
+    const listen = onIndexProgress(progress => {
+      if (current !== binding || activeJob !== job || !indexing() || progress.progressId !== progressId) return;
+      if (progress.containerPath && progress.containerPath !== "Evidence" && !sources.has(progress.containerPath)) return;
+      setIndexProgress(progress);
+    }).catch(err => {
+      log.warn("Could not listen for index progress:", err);
+      return () => {};
+    });
     wantsContent ||= includeContent;
     setIndexError("");
     setIndexProgress(null);
@@ -195,7 +214,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     refresh ||= includeContent;
     let stopped = false;
     try {
-      const count = await command();
+      const count = await command(progressId);
       // Only an explicit inventory hit can skip the second stats pass. A
       // replacement with the same entry count can have different coverage.
       if (count === null) refresh = !stats();
@@ -215,6 +234,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
           ? message : "Indexing failed. Check evidence access and retry.");
       }
     } finally {
+      void listen.then(unlisten => unlisten()).catch(err => log.warn("Index progress listener failed:", err));
       if (current === binding && refresh) await refreshStats();
       if (current === binding) {
         if (stopped && !indexError()) {
@@ -233,16 +253,16 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   };
 
   const indexSingleContainer = (containerPath: string, includeContent = false) =>
-    runIndex(() => indexContainer(containerPath, includeContent), includeContent, true);
+    runIndex([containerPath], id => indexContainer(containerPath, includeContent, id), includeContent, true);
 
   const indexAllDiscovered = async (includeContent = false) => {
     const paths = deps.discoveredFilePaths();
-    if (paths.length) await runIndex(() => indexAllContainers(paths, includeContent), includeContent);
+    if (paths.length) await runIndex(paths, id => indexAllContainers(paths, includeContent, id), includeContent);
   };
 
   const rebuildIndex = async (includeContent = false) => {
     const paths = deps.discoveredFilePaths();
-    if (paths.length) await runIndex(() => rebuildSearchIndex(paths, includeContent), includeContent, true);
+    if (paths.length) await runIndex(paths, id => rebuildSearchIndex(paths, includeContent, id), includeContent, true);
   };
 
   /**
@@ -264,7 +284,7 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
   };
 
   const retry = () => {
-    if (indexing() || opening() || deps.scanningEvidence?.()) return;
+    if (indexing() || opening() || staleInventory() || deps.scanningEvidence?.()) return;
     if (!indexReady()) return bindIndex(ffxdbPath());
     const paths = deps.discoveredFilePaths();
     if (!paths.length && deps.scanSucceeded?.() === false) return;
@@ -272,13 +292,14 @@ export function useSearchIndex(deps: UseSearchIndexDeps) {
     // An explicit retry must bypass both inventory reuse and a failed
     // selective upgrade, even when the old inventory is unconfirmed.
     if (paths.length) return rebuildIndex(content);
-    return runIndex(() => indexAllContainers(paths, content), content, true);
+    return runIndex(paths, id => indexAllContainers(paths, content, id), content, true);
   };
 
   return {
     paused, stopping, changing, controlError, control, retry,
     /** Whether the search index is open and ready for queries */
     indexReady,
+    queryBlocked,
     opening,
     indexError,
     /** Whether indexing is currently in progress */

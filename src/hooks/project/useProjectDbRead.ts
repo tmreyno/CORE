@@ -15,6 +15,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../../utils/logger";
+import { recoverAnnotations } from "./annotationRecovery";
 import { dbSync } from "./useProjectDbSync";
 import { generateId } from "../../types/project";
 import type { CaseDocument } from "../../types";
@@ -53,6 +54,7 @@ export async function restoreSessionClosures(project: FFXProject): Promise<void>
  * skip seeding to avoid duplicate inserts. This makes the operation idempotent.
  */
 export async function seedDatabaseFromProject(project: FFXProject): Promise<void> {
+  await recoverAnnotations(project);
   try {
     // Get current DB stats to decide what needs seeding
     const stats = await invoke<ProjectDbStats>("project_db_get_stats");

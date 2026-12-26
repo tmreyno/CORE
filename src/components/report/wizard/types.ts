@@ -93,6 +93,8 @@ export interface SectionVisibility {
 
 /** Props for the main ReportWizard component */
 export interface ReportWizardProps {
+  /** The active case and session. Null while a desktop project is unavailable. */
+  projectScope?: import("../../../hooks/project/useProjectDbSync").ReportProjectScope | null;
   /** Files discovered in the workspace */
   files: DiscoveredFile[];
   /** Map of file path to container info */

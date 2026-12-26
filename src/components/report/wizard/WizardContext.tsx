@@ -41,6 +41,7 @@ import { useWizardActions } from "./useWizardActions";
 export interface WizardContextType {
   // Props
   props: ReportWizardProps;
+  requireReportScope: import("./useWizardActions").WizardActions["requireReportScope"];
 
   // Report Type
   reportType: Accessor<ReportType>;
@@ -206,6 +207,7 @@ export function WizardProvider(providerProps: WizardProviderProps) {
 
   const contextValue: WizardContextType = {
     props,
+    requireReportScope: actions.requireReportScope,
 
     // Navigation
     currentStep: state.currentStep,

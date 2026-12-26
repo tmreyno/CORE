@@ -18,6 +18,7 @@ import { getBasename } from "../../utils/pathUtils";
 import { isTauri } from "../../utils/platform";
 import { recordedComparison } from "../../types/hash";
 import { dbSync } from "./useProjectDbSync";
+import { beginAnnotationSave, endAnnotationSave } from "./annotationRecovery";
 import { restoreSessionClosures, seedDatabaseFromProject } from "./useProjectDbRead";
 
 const log = appLogger.scope("ProjectIO");
@@ -214,8 +215,6 @@ export function createProjectIO(
     });
 
     setters.setProject({ ...proj, sessions } as FFXProject);
-    setters.setCurrentSessionId(null);
-
     // Write-through: end session in .ffxdb
     const endedSession = sessions.find(s => s.session_id === sessionId);
     dbSync.endSession(sessionId, endedSession?.summary);
@@ -225,6 +224,7 @@ export function createProjectIO(
       durationSeconds: sessions.find(s => s.session_id === sessionId)?.duration_seconds,
     });
     logger.flushActivity();
+    setters.setCurrentSessionId(null);
   };
 
   /**
@@ -602,7 +602,7 @@ export function createProjectIO(
       settings: existingProject?.settings || createDefaultSettings(),
 
       // Custom data
-      custom_data: existingProject?.custom_data,
+      custom_data: { ...existingProject?.custom_data, annotation_generation: generateId() },
 
       // Preserve fields that are set during creation or load but not rebuilt here
       owner_name: existingProject?.owner_name,
@@ -701,8 +701,14 @@ export function createProjectIO(
     }
     saveInProgress = true;
     const sourcePath = signals.projectPath();
+    const session = signals.currentSessionId();
+    const id = signals.project()?.project_id;
+    const sameOwner = () => signals.projectPath() === sourcePath &&
+      signals.currentSessionId() === session && signals.project()?.project_id === id;
+    let annotationSave = false;
     try {
       logger.flushActivity();
+      const snapshot = signals.project();
       setters.setLoading(true);
 
       // Build project from current state
@@ -829,11 +835,13 @@ export function createProjectIO(
         }
         proj.db_path = getBasename(savePath).replace(/\.cffx$/i, ".ffxdb");
       }
-      if (signals.projectPath() !== sourcePath) {
+      if (!sameOwner() || signals.project() !== snapshot) {
         throw new Error("The active project changed while saving. Retry with the current project.");
       }
 
       log.debug(`saveProject: Invoking project_save for ${savePath}`);
+      beginAnnotationSave(proj);
+      annotationSave = true;
       const result = await invoke<ProjectSaveResult>("project_save", {
         project: proj,
         path: savePath,
@@ -841,6 +849,9 @@ export function createProjectIO(
       });
 
       log.debug(`saveProject: Result success=${result.success}, path=${result.path}`);
+      if (!sameOwner()) {
+        return { success: false, error: "The active session changed while saving. Check the original destination." };
+      }
       if (result.success) {
         const savedPath = result.path || savePath;
         if (!sourcePath) {
@@ -848,23 +859,39 @@ export function createProjectIO(
           // before publishing the save event so this window can persist it.
           // Save As already switches the database in the native command.
           try {
-            await invoke("project_db_open", { cffxPath: savedPath });
+            await invoke("project_db_open", {
+              cffxPath: savedPath, expectedProjectId: proj.project_id,
+              expectedGeneration: proj.custom_data?.annotation_generation,
+            });
           } catch (err) {
             const error = `Project file written, but the project database could not be opened: ${String(err)}`;
             setters.setError(error);
             return { success: false, path: savedPath, error };
           }
         }
+        if (!sameOwner()) {
+          return { success: false, path: savedPath, error: "Session changed while opening the saved case." };
+        }
+        // The on-disk generation advanced, but concurrent edits still need saving.
+        const latest = signals.project();
+        const edited = latest !== snapshot;
         batch(() => {
-          setters.setProject(proj);
+          setters.setProject(edited && latest ? {
+            ...latest, db_path: proj.db_path, saved_at: proj.saved_at,
+            custom_data: { ...latest.custom_data, annotation_generation: proj.custom_data?.annotation_generation },
+          } : proj);
           setters.setProjectPath(savedPath);
-          setters.setModified(false);
+          setters.setModified(edited);
           setters.setError(null);
           setters.setLastAutoSave(new Date());
         });
         // A first save and Save As both create a new destination for Resume.
         if (savedPath !== sourcePath) addRecentProject(savedPath, proj.name);
-        log.debug("saveProject: State updated, modified=false");
+        if (edited) {
+          const error = "A snapshot was written. Save again to include changes made during the save.";
+          setters.setError(error);
+          return { success: false, path: savedPath, error };
+        }
 
         // Log the save
         logger.logActivity('project', 'save', `Project saved to ${savedPath}`, savedPath);
@@ -893,11 +920,12 @@ export function createProjectIO(
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
       log.error(`saveProject: EXCEPTION - ${errorMsg}`);
-      setters.setError(errorMsg);
+      if (sameOwner()) setters.setError(errorMsg);
       return { success: false, error: errorMsg };
     } finally {
+      if (annotationSave) endAnnotationSave();
       saveInProgress = false;
-      setters.setLoading(false);
+      if (signals.currentSessionId() === session) setters.setLoading(false);
     }
   };
 
@@ -929,9 +957,17 @@ export function createProjectIO(
   /**
    * Load a project from file
    */
+  let openingProject = false;
   const loadProject = async (
     customPath?: string
   ): Promise<{ project: FFXProject | null; error?: string; warnings?: string[] }> => {
+    // The app closes and drains the old project before switching. Never
+    // replace an active database under outstanding writes or an open picker.
+    if (isTauri && (signals.project() || signals.loading() || openingProject)) {
+      return { project: null, error: "Finish the current operation and close the active project before opening another." };
+    }
+    openingProject = true;
+    let installed = false;
     log.debug(`loadProject called with customPath=${customPath}`);
     try {
       let loadPath = customPath;
@@ -1003,28 +1039,27 @@ export function createProjectIO(
 
       log.debug(`loadProject: Result success=${result.success}, hasProject=${!!result.project}`);
       if (result.success && result.project) {
-        // End any existing session (fire-and-forget — no await needed)
-        endCurrentSession();
-
         // CRITICAL ORDER: Open the project database (.ffxdb) FIRST, before
         // setting project signals. When setProject() fires, reactive effects
         // throughout the app immediately query the DB (collections, menu state,
         // etc.). If the DB isn't open yet, those queries fail and retry with
         // 500ms delays, causing a visible load stall.
+        const t1 = performance.now();
+        const dbMsg = await invoke<string>("project_db_open", {
+          cffxPath: loadPath,
+          expectedProjectId: result.project.project_id,
+          expectedSavedAt: result.project.saved_at,
+          expectedGeneration: result.project.custom_data?.annotation_generation ?? "",
+        });
+        log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
         try {
-          const t1 = performance.now();
-          const dbMsg = await invoke<string>("project_db_open", {
-            cffxPath: loadPath,
-          });
-          log.info(`loadProject: project_db_open took ${(performance.now() - t1).toFixed(1)}ms — ${dbMsg}`);
-
           await restoreSessionClosures(result.project);
           // Finish seeding before new session writes or a second project load
           // can change which database receives the remaining rows.
           await seedDatabaseFromProject(result.project);
         } catch (dbErr) {
-          log.warn("Could not open project database:", dbErr);
-          // Non-fatal: project still loads without the DB
+          await invoke("project_db_close");
+          throw dbErr;
         }
 
         // Now set all project signals in a batch — this ensures reactive effects
@@ -1040,6 +1075,7 @@ export function createProjectIO(
         if (isTauri) {
           invoke("set_project_menu_state", { hasProject: true }).catch(() => {});
         }
+        installed = true;
         log.info(`loadProject: batch signal setters took ${(performance.now() - t0).toFixed(1)}ms`);
 
         // Start a new session for this user
@@ -1083,7 +1119,7 @@ export function createProjectIO(
       const errorMsg = e instanceof Error ? e.message : String(e);
       const currentProject = signals.project();
 
-      if (currentProject) {
+      if (installed && currentProject) {
         log.warn(
           `loadProject: post-load setup reported a non-fatal error - ${errorMsg}`,
         );
@@ -1097,6 +1133,7 @@ export function createProjectIO(
       setters.setError(errorMsg);
       return { project: null, error: errorMsg };
     } finally {
+      openingProject = false;
       setters.setLoading(false);
     }
   };
@@ -1115,21 +1152,29 @@ export function createProjectIO(
       options.onProgress?.({ step, status, detail });
     };
 
+    if (saveInProgress || openingProject) {
+      return { success: false, error: "Wait for the current save or open to finish before closing." };
+    }
     try {
+      autoSave.stopAutoSave();
+      // Leave the live session intact if ordinary writes cannot be drained.
+      const previous = await dbSync.flushPendingWrites();
+      if (previous.timedOut) {
+        autoSave.startAutoSave();
+        const error = "Database writes are still pending. Retry closing when they finish.";
+        emitProgress("flush-db-sync", "failed", error);
+        return { success: false, error, flushTimedOut: true };
+      }
       emitProgress("end-session", "running", "Finalizing the active examiner session.");
       endCurrentSession();
       emitProgress("end-session", "completed", "Session history captured for the project close.");
 
-      autoSave.stopAutoSave();
-
       emitProgress("flush-db-sync", "running", "Waiting for pending .ffxdb writes to finish.");
       const flushResult = await dbSync.flushPendingWrites();
       if (flushResult.timedOut) {
-        emitProgress(
-          "flush-db-sync",
-          "warning",
-          `${flushResult.pendingCount} background write${flushResult.pendingCount === 1 ? "" : "s"} still pending when close continued.`,
-        );
+        const error = "Session writes are still pending. Retry close to finish the checkpoint.";
+        emitProgress("flush-db-sync", "failed", error);
+        return { success: false, error, flushTimedOut: true };
       } else {
         emitProgress("flush-db-sync", "completed", "All pending .ffxdb writes completed.");
       }
@@ -1158,11 +1203,9 @@ export function createProjectIO(
           await invoke("project_db_close");
           emitProgress("close-db", "completed", "Project database closed.");
         } catch (err) {
-          emitProgress(
-            "close-db",
-            "warning",
-            err instanceof Error ? err.message : String(err),
-          );
+          const error = err instanceof Error ? err.message : String(err);
+          emitProgress("close-db", "failed", error);
+          return { success: false, error };
         }
       }
 

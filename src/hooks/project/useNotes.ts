@@ -50,7 +50,7 @@ export function createNoteManager(
       notes: [...proj.notes, newNote],
     } as FFXProject);
     
-    dbSync.upsertNote(newNote);
+    dbSync.upsertNote(newNote, proj);
     logger.logActivity('note', 'add', `Added note: ${note.title}`, note.target_path);
     markModified();
   };
@@ -77,7 +77,7 @@ export function createNoteManager(
       ),
     } as FFXProject);
     
-    dbSync.upsertNote(updatedNote);
+    dbSync.upsertNote(updatedNote, proj);
     logger.logActivity('note', 'update', `Updated note: ${noteId}`);
     markModified();
   };
@@ -101,7 +101,7 @@ export function createNoteManager(
       notes: proj.notes.filter(n => n.id !== noteId),
     } as FFXProject);
 
-    dbSync.deleteNote(noteId);
+    dbSync.deleteNote(noteId, proj);
     logger.logActivity('note', 'delete', `Deleted note: ${noteTitle}`, note?.target_path);
     markModified();
   };

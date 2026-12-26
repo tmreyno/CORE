@@ -9,8 +9,7 @@ import type { Component } from "solid-js";
 export const HashVerificationContent: Component = () => (
   <div class="space-y-4">
     <p class="text-txt-secondary leading-relaxed">
-      Hash verification ensures evidence integrity by computing cryptographic digests and comparing
-      them against stored values. CORE-FFX supports MD5, SHA-1, SHA-256, and SHA-512.
+      Open <strong>Project → Evidence integrity</strong> and select an image. Choose a hash algorithm with a trusted acquisition reference. A saved result describes an earlier check.
     </p>
 
     <div class="space-y-3">
@@ -48,31 +47,19 @@ export const HashVerificationContent: Component = () => (
         </div>
       </div>
 
-      <h4 class="font-semibold text-txt text-sm">Step-by-Step: Verify Evidence on Intake</h4>
-      <div class="text-txt-secondary text-sm space-y-1 ml-1">
-        <p><strong>1.</strong> Select the hash algorithm in the toolbar dropdown (SHA-256 recommended for new cases).</p>
-        <p><strong>2.</strong> Click the hash button → <strong>Verify all evidence</strong> to compute hashes for all evidence.</p>
-        <p><strong>3.</strong> For E01 containers, also right-click → <strong>Verify Container</strong> to check the embedded acquisition hash.</p>
-        <p><strong>4.</strong> Compare computed values against your intake documentation (chain of custody form, acquisition notes).</p>
-        <p><strong>5.</strong> All hash results are automatically stored in the project database (<code class="text-accent">.ffxdb</code>).</p>
-      </div>
-
+      <h4 class="font-semibold text-txt text-sm">Review an image</h4>
+      <ol class="list-decimal pl-5 text-txt-secondary text-sm space-y-2">
+        <li>Use <strong>Refresh segments</strong> to check E01 and AD1 part names, sizes and headers. Restore missing parts from a trusted source before verifying.</li>
+        <li>Record the evidence role. A reconstruction has its own results. Keep the original and any working copies separate.</li>
+        <li>Compare the calculated acquisition digest with the stored value. For AD1, MD5 and SHA-1 check the logical acquisition against the FTK reference. Other AD1 algorithms read physical parts in order.</li>
+        <li>On AD1, select <strong>Verify embedded files</strong> to check whole files with stored digests. Expand read errors to find the first failed block per file and bookmark an issue. A block can span multiple parts.</li>
+        <li>Use <strong>Inspect index failures</strong> to see paths that failed during text extraction. The index can skip damaged content outside the ranges it reads.</li>
+      </ol>
       <div class="p-3 bg-info/10 border border-info/20 rounded-lg text-sm">
-        <p class="text-info font-medium mb-1">Stored Hashes</p>
+        <p class="text-info font-medium mb-1">Stored hashes</p>
         <p class="text-txt-secondary text-xs">
-          When available, CORE-FFX uses hashes stored within the container (E01 embedded MD5/SHA-1)
-          rather than recomputing — providing instant verification without re-reading the entire image.
-          UFED extractions also include their own integrity hashes.
-        </p>
-      </div>
-
-      <div class="p-3 bg-warning/10 border border-warning/20 rounded-lg text-sm">
-        <p class="text-warning font-medium mb-1">Forensic Best Practice</p>
-        <p class="text-txt-secondary text-xs">
-          Always hash evidence <strong>immediately upon intake</strong>, before any analysis begins. 
-          Record the hash values in your case documentation and chain of custody records.
-          Re-verify at the end of your examination to confirm nothing changed during analysis — 
-          since CORE-FFX is read-only, these values should always match.
+          A stored digest is a reference. Verification reads the evidence and compares the result with that reference.
+          A match with a previous local calculation has a different meaning. Missing data can prevent a comparison altogether.
         </p>
       </div>
     </div>

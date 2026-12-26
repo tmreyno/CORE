@@ -104,4 +104,25 @@ describe("RecentProjectsList", () => {
     expect(onOpenProject).toHaveBeenNthCalledWith(2, "/cases/keyboard.cffx");
     dispose();
   });
+
+  it("keeps remove and open as distinct actions for assistive technology", () => {
+    const path = "/cases/reopen.cffx";
+    localStorage.setItem("ffx-recent-projects", JSON.stringify([{
+      path, name: "Reopen", lastOpened: "2026-12-26T10:00:00Z",
+    }]));
+    const onOpenProject = vi.fn();
+    const { container, dispose } = renderComponent(() => <RecentProjectsList onOpenProject={onOpenProject} />);
+    const open = container.querySelector<HTMLElement>(`[title="${path}"]`)!;
+    const remove = container.querySelector<HTMLButtonElement>('[title="Remove from recent"]')!;
+    remove.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(onOpenProject).not.toHaveBeenCalled();
+    expect(open.contains(remove)).toBe(false);
+    open.click();
+    expect(onOpenProject).toHaveBeenCalledExactlyOnceWith(path);
+    expect(JSON.parse(storage["ffx-recent-projects"])).toHaveLength(1);
+    remove.click();
+    expect(onOpenProject).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(storage["ffx-recent-projects"])).toHaveLength(0);
+    dispose();
+  });
 });

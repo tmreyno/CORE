@@ -1,0 +1,21 @@
+.integrity-review {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.integrity-values {
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.integrity-values > span > span {
+  display: block;
+  color: var(--color-txt-muted);
+}
+.integrity-values strong {
+  font-weight: 500;
+}
+@container (min-width: 35rem) {
+  .integrity-values {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

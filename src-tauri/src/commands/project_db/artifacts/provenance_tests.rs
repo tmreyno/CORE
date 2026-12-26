@@ -124,3 +124,25 @@ fn malformed_hive_does_not_create_verified_identity() {
     assert_eq!(a.metadata["system.identityStatus"], "unavailable");
     assert_ne!(a.confidence, "high");
 }
+
+#[test]
+fn artifact_batch_cannot_follow_a_window_to_another_open_instance() {
+    use crate::commands::project_db::PROJECT_DBS;
+    let dir = tempfile::tempdir().unwrap();
+    let label = "isolation-artifact";
+    let path = dir.path().join("first.ffxdb");
+    PROJECT_DBS
+        .lock()
+        .insert(label.into(), ProjectDatabase::open(&path).unwrap());
+    let owner = ProjectOwner::capture(label).unwrap();
+    PROJECT_DBS.lock().remove(label);
+    for destination in [path, dir.path().join("second.ffxdb")] {
+        PROJECT_DBS
+            .lock()
+            .insert(label.into(), ProjectDatabase::open(&destination).unwrap());
+        assert!(persistence::save(&owner, Some(&evidence()), &[record("/late")]).is_err());
+        let db = PROJECT_DBS.lock().remove(label).unwrap();
+        assert!(db.get_artifact("record").unwrap().is_none());
+        assert!(db.get_evidence_files().unwrap().is_empty());
+    }
+}

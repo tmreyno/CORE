@@ -66,6 +66,7 @@ function PageReview(props: ExaminationProps) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [narrow, setNarrow] = createSignal(false);
+  const [readingText, setReadingText] = createSignal(false);
   const cache = () => report()?.cache;
   const job = () => report()?.job;
   const own = () => (job()?.id === doc()?.id ? job() : null);
@@ -249,9 +250,7 @@ function PageReview(props: ExaminationProps) {
         .then((result) => {
           if (!stale)
             setText((previous) =>
-              previous?.text === result?.text &&
-              previous?.status === result?.status &&
-              previous !== undefined
+              previous?.text === result?.text && previous?.status === result?.status && previous !== undefined
                 ? previous
                 : result,
             );
@@ -263,7 +262,7 @@ function PageReview(props: ExaminationProps) {
   );
   createEffect(on(page, () => setText(undefined)));
   createEffect(
-    on(parts, () =>
+    on([parts, narrow, readingText], () =>
       queueMicrotask(() => {
         if (!disposed && excerpt) {
           const mark = excerpt.querySelector("mark");
@@ -280,7 +279,11 @@ function PageReview(props: ExaminationProps) {
           when={doc()}
           fallback={
             <Show when={!error()}>
-              <span role="status">Checking PDF and saved pages…</span>
+              <span role="status">
+                {props.entry.size > 10 * 1024 ** 2
+                  ? "Verifying the full PDF before saving recognized pages…"
+                  : "Checking PDF and saved pages…"}
+              </span>
             </Show>
           }
         >
@@ -406,8 +409,45 @@ function PageReview(props: ExaminationProps) {
           OCR is running on another PDF in this window.
         </div>
       </Show>
-      <div ref={body} class="flex min-h-0 min-w-0 flex-1" classList={{ "flex-col": narrow() }}>
-        <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
+      <Show when={narrow()}>
+        <div
+          role="group"
+          aria-label="Page view"
+          class="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1"
+        >
+          <button
+            class="btn-sm aria-pressed:bg-accent/20 aria-pressed:text-accent"
+            aria-pressed={!readingText()}
+            onClick={() => setReadingText(false)}
+          >
+            PDF · {page()}
+          </button>
+          <button
+            class="btn-sm aria-pressed:bg-accent/20 aria-pressed:text-accent"
+            aria-pressed={readingText()}
+            onClick={() => setReadingText(true)}
+          >
+            Recognized text
+            <Show when={term() ? cache() : undefined}>
+              {(rows) => (
+                <span>
+                  {" "}
+                  · {rows().matches} {rows().matches === 1 ? "hit" : "hits"}
+                </span>
+              )}
+            </Show>
+          </button>
+          <button class="ml-auto text-accent hover:underline" onClick={bookmark}>
+            Bookmark page
+          </button>
+        </div>
+      </Show>
+      <div ref={body} class="relative flex min-h-0 min-w-0 flex-1">
+        {/* Keep the canvas mounted and sized while the text covers it. */}
+        <div
+          class="min-h-0 min-w-0 flex-1 overflow-hidden"
+          classList={{ invisible: narrow() && readingText() }}
+        >
           <PdfViewer
             path={props.entry.entryPath}
             source={source()}
@@ -423,7 +463,8 @@ function PageReview(props: ExaminationProps) {
           class="flex min-h-0 flex-col gap-2 overflow-auto border-border bg-bg-panel p-3"
           classList={{
             "w-[36%] min-w-[255px] max-w-[400px] border-l": !narrow(),
-            "h-[47%] border-t": narrow(),
+            "absolute inset-0": narrow(),
+            invisible: narrow() && !readingText(),
           }}
         >
           <Show when={doc()}>
@@ -506,9 +547,11 @@ function PageReview(props: ExaminationProps) {
           </Show>
           <div class="flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2">
             <strong class="font-medium">Page {page()}</strong>
-            <button class="text-accent hover:underline" onClick={bookmark}>
-              Bookmark page
-            </button>
+            <Show when={!narrow()}>
+              <button class="text-accent hover:underline" onClick={bookmark}>
+                Bookmark page
+              </button>
+            </Show>
           </div>
           <Show
             when={text()?.status === "ocr"}
@@ -524,9 +567,7 @@ function PageReview(props: ExaminationProps) {
               </p>
             }
           >
-            <p class="text-txt-muted">
-              Verify OCR against the original, especially handwriting and symbols.
-            </p>
+            <p class="text-txt-muted">Verify OCR against the original, especially handwriting and symbols.</p>
             <div
               ref={excerpt}
               tabIndex={0}

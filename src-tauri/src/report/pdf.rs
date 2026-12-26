@@ -18,8 +18,8 @@ use super::error::{ReportError, ReportResult};
 use super::format_helpers::{appendix_label, has_text, text_blocks, TextBlock};
 use super::types::*;
 
-/// Leave space for the finding title, severity and the first description
-/// lines. The remainder can flow freely across page boundaries.
+/// Keep a section or finding title with its opening lines. The remainder
+/// can flow freely across page boundaries.
 struct FindingStart(u8);
 
 impl Element for FindingStart {
@@ -750,6 +750,9 @@ impl PdfGenerator {
     }
 
     fn add_section_header(&self, doc: &mut Document, title: &str) {
+        // Reserve the 14 pt title, half-line gap and two lines of body text.
+        // Tables and findings may already have requested more room.
+        doc.push(FindingStart(20));
         doc.push(Paragraph::new(title).styled(style::Style::new().bold().with_font_size(14)));
         doc.push(Break::new(0.5));
     }
@@ -886,6 +889,29 @@ mod tests {
         let data = std::fs::read(&out_path).unwrap();
         assert!(data.len() >= 5);
         assert_eq!(&data[0..5], b"%PDF-", "Expected PDF magic header");
+    }
+
+    #[test]
+    fn section_headers_stay_with_the_first_body_line() {
+        let generator = PdfGenerator::new();
+        let mut doc = Document::new(PdfGenerator::load_fonts().unwrap());
+        for n in 0..60 {
+            doc.push(Break::new((n % 7) as f64));
+            generator.add_section_header(&mut doc, &format!("Section{n:03}"));
+            doc.push(Paragraph::new(format!("Opening{n:03}")));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sections.pdf");
+        doc.render_to_file(&path).unwrap();
+        let pages = pdf_extract::extract_text_by_pages(&path).unwrap();
+        assert!(pages.len() > 1);
+        for n in 0..60 {
+            let page = pages
+                .iter()
+                .find(|s| s.contains(&format!("Section{n:03}")))
+                .unwrap();
+            assert!(page.contains(&format!("Opening{n:03}")));
+        }
     }
 
     #[test]

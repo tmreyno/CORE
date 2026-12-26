@@ -12,9 +12,10 @@
  * Must be called within a component's reactive scope (WizardProvider).
  */
 
+import { reportHistoryRow } from "../../../report/history";
 import { bookmarkFinding } from "./utils/bookmarkFinding";
 import { revisionConfig, restoreRevision } from "./revision";
-import { onMount, untrack } from "solid-js";
+import { createEffect, getOwner, onCleanup, onMount, untrack } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
@@ -38,7 +39,7 @@ import { validateReport } from "./utils/reportValidation";
 import { nativeReport } from "./utils/nativeReport";
 import { buildForensicReport } from "./utils/reportBuilder";
 import { extractReportEvidenceFromProjectDb } from "../../../report/api";
-import { dbSync } from "../../../hooks/project/useProjectDbSync";
+import { dbSync, type ReportProjectScope } from "../../../hooks/project/useProjectDbSync";
 import { persistCocItemsToDb, loadCocItemsFromDb } from "./cocDbSync";
 import { generateId, nowISO } from "../../../types/project";
 import type { ProjectReportRecord } from "../../../types/project";
@@ -57,6 +58,7 @@ const BROWSER_REPORT_PREVIEW_MESSAGE =
 // =============================================================================
 
 export interface WizardActions {
+  requireReportScope: () => ReportProjectScope | undefined;
   goToStep: (step: WizardStep) => void;
   nextStep: () => void;
   prevStep: () => void;
@@ -75,6 +77,25 @@ export function useWizardActions(
   state: WizardState,
   props: ReportWizardProps,
 ): WizardActions {
+  // Bind at wizard creation, before any async project data is read. A matching
+  // case number alone cannot distinguish copies, reopened cases or examiners.
+  const initial = untrack(() => props.projectScope);
+  const reportScope = initial ? { ...initial } : undefined;
+  let disposed = false;
+  if (getOwner()) onCleanup(() => { disposed = true; });
+  const current = () => {
+    const active = props.projectScope;
+    return !disposed && initial !== null && active !== null &&
+      active?.projectId === reportScope?.projectId && active?.projectPath === reportScope?.projectPath &&
+      active?.sessionId === reportScope?.sessionId && active?.user === reportScope?.user;
+  };
+  const requireCurrent = () => {
+    if (!current()) throw new Error("The original project session is unavailable. Save or reopen the project and start a new report.");
+    return reportScope;
+  };
+  if (initial !== undefined) createEffect(() => {
+    if (!disposed && !current() && (initial !== null || props.projectScope !== null)) props.onClose();
+  });
 
   // ==========================================================================
   // NAVIGATION
@@ -117,6 +138,7 @@ export function useWizardActions(
 
   let custodyLoadError: string | undefined = "Custody records are still loading.";
   function exportSnapshot() {
+    requireCurrent();
     if (state.reportType() === "chain_of_custody" && custodyLoadError) throw new Error(custodyLoadError);
     const report = buildReport();
     validateReport(report, state.selectedEvidence());
@@ -137,9 +159,9 @@ export function useWizardActions(
 
       const report = exportSnapshot();
       const html = await invoke<string>("preview_report", { report: nativeReport(report) });
-      if (revision === previewRevision) state.setPreviewHtml(html);
+      if (revision === previewRevision && current()) state.setPreviewHtml(html);
     } catch (e) {
-      if (revision !== previewRevision) return;
+      if (revision !== previewRevision || disposed) return;
       log.error("Preview failed:", e);
       const message = String(e).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       state.setPreviewHtml(`<div style="color: red; padding: 20px;">Preview failed: ${message}</div>`);
@@ -203,35 +225,53 @@ export function useWizardActions(
         filters: [{ name: portable ? "Standard Report Package" : format!.name, extensions: [extension] }],
       });
       if (!path) return;
+      requireCurrent();
       if (!path.toLowerCase().endsWith("." + extension.toLowerCase())) {
         throw new Error(`The selected output requires a .${extension} filename.`);
       }
       if (report.coc_items?.length) {
-        await persistCocItemsToDb(report.coc_items, report.examiner.name);
+        await persistCocItemsToDb(report.coc_items, report.examiner.name, reportScope);
         custodySaved = true;
+        requireCurrent();
         const ids = new Set(report.coc_items.map(item => item.id));
         state.setCocItems(items => items.map(item => ids.has(item.id) ? { ...item, saved: true } : item));
       }
-      const outputPath = reportPackage
-        ? await invoke<string>("write_report_package", { outputPath: path, content: JSON.stringify(reportPackage, null, 2) })
-        : await invoke<string>("generate_report", { outputPath: path, format: selected, report: nativeReport(report) });
-      if (!outputPath || outputPath !== path) throw new Error("The writer did not confirm the chosen output path.");
-      exported = true;
-      const record: ProjectReportRecord = {
-        ...history, output_path: outputPath, generated_at: nowISO(), status: "completed", config,
+      // Keep revision-only content (including disabled sections) out of the
+      // renderer. Attach it separately to the acknowledged database row.
+      const pending: ProjectReportRecord = {
+        ...history, output_path: path, generated_at: nowISO(), status: "pending",
         included_items: report.evidence_items.map(item => item.evidence_id),
       };
-      dbSync.insertReport(record);
+      const destination = {
+        outputPath: path, reportScope,
+        reportIntent: reportScope ? reportHistoryRow(pending) : undefined,
+      };
+      const outputPath = reportPackage
+        ? await invoke<string>("write_report_package", { ...destination, content: JSON.stringify(reportPackage, null, 2) })
+        : await invoke<string>("generate_report", { ...destination, format: selected, report: nativeReport(report) });
+      if (!outputPath || outputPath !== path) throw new Error("The writer did not confirm the chosen output path.");
+      exported = true;
+      requireCurrent();
+      const record: ProjectReportRecord = { ...pending, status: "completed", config };
+      await dbSync.insertReport(record, reportScope);
+      requireCurrent();
       props.onGenerated?.(outputPath, portable ? "json package" : selected, record);
-      if (!portable) props.onClose();
+      if (!portable && current()) props.onClose();
     } catch (e) {
       log.error("Export failed:", e);
       const prefix = exported ? "The file was written, but report tracking failed. "
         : custodySaved ? "Custody records were saved. Report export failed. " : "";
       state.setExportError(prefix + String(e));
-      if (history && !exported) dbSync.insertReport({
-        ...history, generated_at: nowISO(), status: "failed", error: String(e),
-      });
+      if (history && !exported && current()) {
+        try {
+          await dbSync.insertReport({
+            ...history, generated_at: nowISO(), status: "failed", error: String(e),
+          }, reportScope);
+        } catch (trackingError) {
+          log.error("Failed to record report error:", trackingError);
+          if (current()) state.setExportError(prefix + String(e) + " Could not record the failure in project history.");
+        }
+      }
     } finally {
       state.setExporting(false);
     }
@@ -419,8 +459,10 @@ export function useWizardActions(
   // ==========================================================================
 
   onMount(async () => {
+    if (!current()) return;
     try {
-      const projectDbEvidence = await extractReportEvidenceFromProjectDb();
+      const projectDbEvidence = await extractReportEvidenceFromProjectDb(reportScope);
+      if (!current()) return;
       state.setProjectDbEvidence(projectDbEvidence);
       log.info("Loaded project DB engine evidence for report appendices", {
         hashRecords: projectDbEvidence.hashRecords.length,
@@ -428,6 +470,7 @@ export function useWizardActions(
         sourceAnalyses: projectDbEvidence.sourceAnalyses.length,
       });
     } catch (e) {
+      if (!current()) return;
       log.warn("Could not load project DB engine evidence for report appendices:", e);
       state.setProjectDbEvidence(null);
     }
@@ -457,15 +500,18 @@ export function useWizardActions(
   // ==========================================================================
 
   onMount(async () => {
+    if (!current()) return;
     const caseNum = state.caseInfo().case_number || undefined;
     try {
-      const dbCocItems = await loadCocItemsFromDb(caseNum);
+      const dbCocItems = await loadCocItemsFromDb(caseNum, reportScope);
+      if (!current()) return;
       custodyLoadError = undefined;
       if (!props.revision && dbCocItems.length > 0) {
         state.setCocItems(items => [...dbCocItems, ...items]);
         log.info(`Loaded ${dbCocItems.length} COC items from .ffxdb`);
       }
     } catch (e) {
+      if (!current()) return;
       custodyLoadError = `Could not load custody records. Reopen the wizard to retry. ${String(e)}`;
       if (state.reportType() === "chain_of_custody") state.setExportError(custodyLoadError);
       log.warn("Could not load COC items from DB:", e);
@@ -477,6 +523,7 @@ export function useWizardActions(
   // ==========================================================================
 
   return {
+    requireReportScope: requireCurrent,
     goToStep,
     nextStep,
     prevStep,

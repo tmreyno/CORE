@@ -159,49 +159,57 @@ export const RecentProjectsList: Component<RecentProjectsListProps> = (props) =>
                     ? 'px-2 py-1.5 hover:bg-bg-hover'
                     : 'p-3 bg-bg-secondary/50 hover:bg-bg-hover border border-border/30 hover:border-border/60'
                 }`}
-                role="button"
-                tabIndex={0}
-                onClick={() => handleOpenProject(project.path)}
-                onKeyDown={(e) => handleProjectKeyDown(project.path, e)}
                 onMouseEnter={() => setHoveredProject(project.path)}
                 onMouseLeave={() => setHoveredProject(null)}
-                title={project.path}
               >
-                {/* Icon */}
-                <div class={`shrink-0 ${props.compact ? '' : 'p-2 bg-accent/10 rounded-lg'}`}>
-                  <Show when={hoveredProject() === project.path} fallback={
-                    <HiOutlineFolder class={`${props.compact ? 'w-4 h-4' : 'w-5 h-5'} text-accent`} />
-                  }>
-                    <HiOutlineFolderOpen class={`${props.compact ? 'w-4 h-4' : 'w-5 h-5'} text-accent`} />
-                  </Show>
-                </div>
-
-                {/* Project info */}
-                <div class="flex-1 min-w-0">
-                  <div class={`font-medium text-txt truncate ${props.compact ? 'text-xs' : 'text-sm'}`}>
-                    {project.name}
+                {/* Separate activation targets keep removal out of the open
+                    action's keyboard and accessibility event path. */}
+                <div
+                  class="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => handleOpenProject(project.path)}
+                  onKeyDown={(e) => handleProjectKeyDown(project.path, e)}
+                  title={project.path}
+                >
+                  {/* Icon */}
+                  <div class={`shrink-0 ${props.compact ? '' : 'p-2 bg-accent/10 rounded-lg'}`}>
+                    <Show when={hoveredProject() === project.path} fallback={
+                      <HiOutlineFolder class={`${props.compact ? 'w-4 h-4' : 'w-5 h-5'} text-accent`} />
+                    }>
+                      <HiOutlineFolderOpen class={`${props.compact ? 'w-4 h-4' : 'w-5 h-5'} text-accent`} />
+                    </Show>
                   </div>
-                  <Show when={!props.compact}>
-                    <div class="flex items-center gap-2 mt-0.5">
-                      <span class="text-xs text-txt-muted truncate max-w-[180px]">
-                        {getDirectoryName(project.path)}
-                      </span>
-                      <span class="text-xs text-txt-muted/60">•</span>
-                      <span class="text-xs text-txt-muted/60">
-                        {formatRelativeTime(project.lastOpened)}
-                      </span>
+
+                  {/* Project info */}
+                  <div class="flex-1 min-w-0">
+                    <div class={`font-medium text-txt truncate ${props.compact ? 'text-xs' : 'text-sm'}`}>
+                      {project.name}
                     </div>
-                  </Show>
+                    <Show when={!props.compact}>
+                      <div class="flex items-center gap-2 mt-0.5">
+                        <span class="text-xs text-txt-muted truncate max-w-[180px]">
+                          {getDirectoryName(project.path)}
+                        </span>
+                        <span class="text-xs text-txt-muted/60">•</span>
+                        <span class="text-xs text-txt-muted/60">
+                          {formatRelativeTime(project.lastOpened)}
+                        </span>
+                      </div>
+                    </Show>
+                  </div>
                 </div>
 
                 {/* Remove button */}
                 <button
                   class={`shrink-0 p-1 rounded transition-all ${
-                    props.compact 
-                      ? 'opacity-0 group-hover:opacity-60 hover:!opacity-100 hover:bg-bg-active' 
-                      : 'opacity-0 group-hover:opacity-60 hover:!opacity-100 hover:bg-error/10 hover:text-error'
+                    props.compact
+                      ? 'opacity-0 focus-visible:opacity-100 group-hover:opacity-60 hover:!opacity-100 hover:bg-bg-active'
+                      : 'opacity-0 focus-visible:opacity-100 group-hover:opacity-60 hover:!opacity-100 hover:bg-error/10 hover:text-error'
                   }`}
                   onClick={(e) => handleRemove(project.path, e)}
+                  type="button"
+                  aria-label={`Remove ${project.name} from recent projects`}
                   title="Remove from recent"
                 >
                   <HiOutlineXMark class="w-3.5 h-3.5" />

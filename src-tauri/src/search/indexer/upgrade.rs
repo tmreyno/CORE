@@ -1,11 +1,16 @@
-//! Re-extract only newly supported files from a completed v6 E01 inventory.
+//! Re-extract only newly supported files from a completed v6/v7 E01 inventory.
 //! All writes remain invisible until the segment inventory is checked again.
 use super::*;
 use crate::search::{inventory, SearchFields};
 use rayon::prelude::*;
 use tantivy::{schema::Value, TantivyDocument};
 
-const PREVIOUS: &str = "core-image-index-v6";
+const PREVIOUS: &str = if cfg!(all(target_os = "macos", core_macos_ocr)) {
+    "core-image-index-v7-vision"
+} else {
+    "core-image-index-v7"
+};
+const LEGACY: &str = "core-image-index-v6";
 const INVALID: &str = "Inconsistent search records. Rebuild the search index.";
 const CANCELLED: &str = "Indexing cancelled";
 
@@ -26,7 +31,9 @@ pub fn update_or_rebuild(
         .then(|| inventory::inventory(paths, true))
         .flatten()
         .filter(|current| {
-            index.matches_inventory(&current.replacen(inventory::INVENTORY_VERSION, PREVIOUS, 1))
+            [PREVIOUS, LEGACY].iter().any(|v| {
+                index.matches_inventory(&current.replacen(inventory::INVENTORY_VERSION, v, 1))
+            })
         });
     let Some(stamp) = stamp else {
         return rebuild_index(index, paths, content, state);
@@ -50,6 +57,7 @@ fn candidate(
     doc: &TantivyDocument,
     fields: &SearchFields,
     paths: &[String],
+    legacy: bool,
 ) -> Result<Option<CrawledEntry>, &'static str> {
     let read = |f| doc.get_first(f).and_then(|v| v.as_str()).ok_or(INVALID);
     let path = read(fields.container_path)?;
@@ -73,9 +81,22 @@ fn candidate(
     {
         return Err(INVALID);
     }
+    let size = doc
+        .get_first(fields.size)
+        .and_then(|v| v.as_u64())
+        .ok_or(INVALID)?;
+    // Existing Vision results and unrelated shortcuts have not changed.
+    let changed = if legacy {
+        expanded_format(name, ext)
+    } else {
+        (super::super::forensic::streamable(ext) && super::super::forensic::supports(name, ext))
+            || super::super::documents::streamable(ext, size)
+            || matches!(ext, "pst" | "ost" | "msg" | "eml" | "mbox")
+            || (coverage == "unsupported" && super::super::extract::legacy_format(ext))
+    };
     if is_dir == 1
         || matches!(coverage, "directory" | "empty")
-        || (coverage != "unreadable" && !expanded_format(name, ext))
+        || (coverage != "unreadable" && !changed)
     {
         return Ok(None);
     }
@@ -96,10 +117,7 @@ fn candidate(
         entry_path: inner.into(),
         filename: name.into(),
         extension: ext.into(),
-        size: doc
-            .get_first(fields.size)
-            .and_then(|v| v.as_u64())
-            .ok_or(INVALID)?,
+        size,
         modified: doc
             .get_first(fields.modified)
             .and_then(|v| v.as_i64())
@@ -119,6 +137,7 @@ fn upgrade(
     state: &IndexingState,
     extract: impl Fn(&CrawledEntry) -> IndexedText + Sync,
 ) -> Result<u64, String> {
+    let legacy = index.matches_inventory(&stamp.replacen(inventory::INVENTORY_VERSION, LEGACY, 1));
     let session = checkpoint::Session::start(index, state, Some(&stamp));
     let searcher = index.searcher();
     let total = searcher.num_docs();
@@ -186,7 +205,7 @@ fn upgrade(
                 let doc = store
                     .get::<TantivyDocument>(id)
                     .map_err(|e| e.to_string())?;
-                if let Some(entry) = candidate(&doc, &index.fields, paths)? {
+                if let Some(entry) = candidate(&doc, &index.fields, paths, legacy)? {
                     batch.push(entry);
                     if batch.len() == 32 {
                         flush(&mut batch)?;

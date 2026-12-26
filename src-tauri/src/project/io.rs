@@ -14,6 +14,24 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
+// Old manifests predate project_id. Resolve their identity consistently across
+// independent reads until their next save persists the generated ID.
+pub(crate) fn parse_manifest(json: &str) -> serde_json::Result<FFXProject> {
+    use sha2::{Digest, Sha256};
+    let mut project: FFXProject = serde_json::from_str(json)?;
+    if project.project_id.trim().is_empty() {
+        project.project_id = format!("legacy-{:x}", Sha256::digest(json.as_bytes()));
+    }
+    Ok(project)
+}
+
+#[cfg(test)]
+fn crash_boundary(stage: &str) {
+    if std::env::var("CORE_TEST_CRASH_SAVE").as_deref() == Ok(stage) {
+        std::process::exit(77);
+    }
+}
+
 pub(crate) const PROJECT_FILE_READ_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn read_project_json_with_limit(path: &Path, label: &str) -> Result<String, String> {
@@ -102,14 +120,21 @@ pub(super) fn replace_project_file(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(".core-project-")
+        .suffix(".partial")
+        .tempfile_in(dir)?;
     write(staged.as_file_mut())?;
     staged.flush()?;
     if let Some(permissions) = permissions {
         staged.as_file().set_permissions(permissions)?;
     }
     staged.as_file().sync_all()?;
+    #[cfg(test)]
+    crash_boundary("prepared");
     staged.persist(path).map_err(|err| err.error)?;
+    #[cfg(test)]
+    crash_boundary("published");
 
     // The replacement is already visible. A directory sync failure cannot
     // restore the previous file, so don't report an uncommitted save.
@@ -123,6 +148,20 @@ pub(super) fn replace_project_file(
 /// Save a project to the specified path
 /// Paths are converted to relative for portability across computers.
 pub fn save_project(project: &FFXProject, path: Option<&str>) -> ProjectSaveResult {
+    save_snapshot(project, path, &mut None)
+}
+
+pub(crate) fn snapshot_digest(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
+
+/// Remember only bytes that were actually published, never a failed candidate.
+pub(crate) fn save_snapshot(
+    project: &FFXProject,
+    path: Option<&str>,
+    digest: &mut Option<[u8; 32]>,
+) -> ProjectSaveResult {
     let save_path = match path {
         Some(p) => PathBuf::from(p),
         None => project.default_save_path(),
@@ -171,6 +210,7 @@ pub fn save_project(project: &FFXProject, path: Option<&str>) -> ProjectSaveResu
         "Project saved successfully with portable paths: {} bytes",
         json.len()
     );
+    *digest = Some(snapshot_digest(&json));
     ProjectSaveResult {
         success: true,
         path: Some(save_path.to_string_lossy().to_string()),
@@ -199,7 +239,7 @@ pub fn load_project(path: &str) -> ProjectLoadResult {
         Ok(json) => {
             let file_size_kb = json.len() / 1024;
             info!("Project file read: {} KB", file_size_kb);
-            match serde_json::from_str::<FFXProject>(&json) {
+            match parse_manifest(&json) {
                 Ok(mut project) => {
                     let mut warnings: Vec<String> = Vec::new();
 

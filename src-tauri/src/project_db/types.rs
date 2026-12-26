@@ -242,6 +242,22 @@ pub struct DbSourceAnalysisCategorySummary {
     pub latest_analyzed_at: Option<String>,
 }
 
+/// Committed edits against one JSON snapshot, including explicit last-row deletions.
+#[derive(Debug, Default, Serialize)]
+pub struct DbAnnotationRecovery {
+    pub bookmarks: Vec<crate::project::ProjectBookmark>,
+    pub notes: Vec<crate::project::ProjectNote>,
+    pub tags: Vec<crate::project::ProjectTag>,
+    pub deleted: DbDeletedAnnotations,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct DbDeletedAnnotations {
+    pub bookmarks: Vec<String>,
+    pub notes: Vec<String>,
+    pub tags: Vec<String>,
+}
+
 /// Bookmark (examiner-placed marker)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

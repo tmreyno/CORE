@@ -54,4 +54,4 @@ pub use vfs::Ad1Vfs;
 // Re-export companion log helper types
 pub use utils::parsing::{parse_companion_log_with_finder, SharedCompanionInfo, SharedStoredHash};
 
-pub use parser::{verify_embedded, EmbeddedCheck};
+pub use parser::{verify_embedded, EmbeddedCheck, EmbeddedFailure};

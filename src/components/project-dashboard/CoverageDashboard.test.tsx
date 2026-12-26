@@ -57,6 +57,9 @@ it("counts review decisions per image and opens a source-scoped read failure sea
   const dispose = render(() => <CoverageDashboard {...props} />, root);
   try {
     const rows = root.querySelectorAll("article");
+    expect(root.textContent).toContain("Index read failures");
+    expect(rows[0].textContent).toContain("Check embedded file hashes");
+    expect(rows[1].textContent).not.toContain("Check embedded file hashes");
     expect(rows[0].textContent).toContain("7 awaiting review");
     expect(rows[1].textContent).toContain("5 awaiting review");
     rows[0]

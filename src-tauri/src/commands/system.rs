@@ -626,8 +626,8 @@ pub async fn read_audit_log(max_lines: Option<usize>) -> Result<Vec<String>, Str
 
 /// Get the path to the project-scoped audit log directory, if active.
 #[tauri::command]
-pub fn get_project_audit_log_path() -> Result<Option<String>, String> {
-    Ok(crate::logging::project_log_dir().map(|p| p.to_string_lossy().into_owned()))
+pub fn get_project_audit_log_path(window: tauri::Window) -> Result<Option<String>, String> {
+    Ok(crate::logging::project_log_dir(window.label()).map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// Read recent project-scoped audit log entries.
@@ -636,10 +636,16 @@ pub fn get_project_audit_log_path() -> Result<Option<String>, String> {
 /// Returns up to `max_lines` recent log entries (newest first).
 #[tauri::command]
 pub async fn read_project_audit_log(
+    window: tauri::Window,
     project_dir: String,
     max_lines: Option<usize>,
 ) -> Result<Vec<String>, String> {
-    let dir = std::path::PathBuf::from(project_dir);
+    let dir = crate::logging::project_log_dir(window.label())
+        .ok_or("No project audit log for this window")?;
+    let requested = std::path::Path::new(&project_dir);
+    if requested != dir && dir.parent().and_then(|logs| logs.parent()) != Some(requested) {
+        return Err("Project audit log does not belong to the current case".into());
+    }
     let limit = max_lines.unwrap_or(500);
 
     tauri::async_runtime::spawn_blocking(move || {

@@ -1,48 +1,150 @@
 //! Save As must move the window to an independent copy of the case database.
 
-use super::{ProjectDatabase, PROJECT_DBS};
+use super::{ownership::lock_case, ProjectDatabase, PROJECT_DBS};
 use crate::project::{self, FFXProject, ProjectSaveResult};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use tracing::warn;
 
-pub(crate) fn save_project_as(
-    label: &str,
-    project: &mut FFXProject,
-    source: &str,
-    destination: &str,
-) -> Result<ProjectSaveResult, String> {
-    let manifest = Path::new(destination);
-    let parent = manifest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if !manifest
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("cffx"))
-    {
-        return Err("Save As requires a .cffx project filename".into());
+/// Capture before dispatch, since a queued save can otherwise overwrite a
+/// project that was closed and opened again in the same window.
+pub(crate) struct WindowSave {
+    label: String,
+    instance: Option<Arc<()>>,
+}
+
+impl WindowSave {
+    pub(crate) fn capture(label: &str) -> Self {
+        let instance = PROJECT_DBS.lock().get(label).map(|db| db.instance.clone());
+        Self {
+            label: label.into(),
+            instance,
+        }
     }
-    let target = ProjectDatabase::db_path_for_project(manifest);
-    let expected = ProjectDatabase::db_path_for_project(Path::new(source));
 
-    // Use the same lock as all DB writes so none can land in the old case
-    // between the snapshot and switching the calling window's connection.
-    let mut databases = PROJECT_DBS.lock();
-    let active = databases
-        .get_mut(label)
-        .filter(|db| db.path() == expected)
-        .ok_or("The original case database is not open. Reopen the project before Save As.")?;
+    /// The merge wizard has a distinct "merge into open project" flow that
+    /// pins the calling window's current case as the first input. Only that
+    /// exact, still-open instance may be used as an in-place destination.
+    pub(crate) fn with_merge_destination<T>(
+        &self,
+        sources: &[String],
+        destination: &str,
+        merge: impl FnOnce() -> T,
+    ) -> Result<T, String> {
+        let manifest = Path::new(destination);
+        if sources
+            .first()
+            .is_some_and(|source| Path::new(source) == manifest)
+        {
+            let databases = PROJECT_DBS.lock();
+            let owned = databases.get(&self.label).is_some_and(|db| {
+                self.instance
+                    .as_ref()
+                    .is_some_and(|id| Arc::ptr_eq(id, &db.instance))
+                    && db
+                        .window_lock
+                        .as_ref()
+                        .is_some_and(|(path, _)| path == manifest)
+            });
+            if !owned || sources.len() < 2 {
+                return Err(
+                    "In-place merge requires the original project to be open in this window."
+                        .into(),
+                );
+            }
+            return Ok(merge());
+        }
+        let _lock = claim_new_destination(manifest)?;
+        Ok(merge())
+    }
 
-    // Never attach a different case's WAL or reuse its search index.
-    for extension in [
-        "ffxdb",
-        "ffxdb-wal",
-        "ffxdb-shm",
-        "ffxdb-journal",
-        "ffxdb-index",
-    ] {
-        let path = manifest.with_extension(extension);
+    pub(crate) fn save(
+        &self,
+        project: &mut FFXProject,
+        path: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<ProjectSaveResult, String> {
+        let destination = path
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| project.default_save_path());
+        let manifest = destination.as_path();
+        if !manifest
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cffx"))
+        {
+            return Err("Saving requires a .cffx project filename".into());
+        }
+
+        // Hold the same registry lock as DB writes until publication and,
+        // for Save As, the window's connection and audit log have switched.
+        let mut databases = PROJECT_DBS.lock();
+        match (self.instance.as_ref(), databases.get_mut(&self.label)) {
+            (Some(instance), Some(active)) if Arc::ptr_eq(instance, &active.instance) => {
+                let original = source.map(Path::new).unwrap_or(manifest);
+                if active.path() != ProjectDatabase::db_path_for_project(original)
+                    || active
+                        .window_lock
+                        .as_ref()
+                        .is_some_and(|(path, _)| path != original)
+                {
+                    return Err("The original project is not open in this window.".into());
+                }
+                let id: String = active
+                    .conn
+                    .lock()
+                    .query_row(
+                        "SELECT value FROM schema_meta WHERE key='project_id'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| format!("Cannot confirm the open project identity: {e}"))?;
+                if id != project.project_id {
+                    return Err("Cannot save another project's data into the open case.".into());
+                }
+                // The lease excludes other CORE writers. Also refuse a file
+                // replaced by a restore or an external editor while open.
+                if let Some(expected) = active.manifest_digest {
+                    let disk =
+                        project::read_project_json_with_limit(original, "original manifest")?;
+                    if project::snapshot_digest(disk.as_bytes()) != expected {
+                        return Err(
+                            "The project file changed on disk. Reopen it before saving.".into()
+                        );
+                    }
+                }
+                if original != manifest {
+                    return copy_project(&self.label, active, project, manifest);
+                }
+                Ok(project::save_snapshot(
+                    project,
+                    path,
+                    &mut active.manifest_digest,
+                ))
+            }
+            (None, None) if source.is_none() => {
+                let _lock = claim_new_destination(manifest)?;
+                Ok(project::save_project(project, path))
+            }
+            _ => Err("Project changed while saving. Reopen the project and retry.".into()),
+        }
+    }
+}
+
+/// Hold through publication to exclude competing opens and sibling writers.
+pub(crate) fn claim_new_destination(manifest: &Path) -> Result<fs::File, String> {
+    let lock = lock_case(manifest)?;
+    // Never overwrite a different manifest or attach a different case's WAL/index.
+    for path in std::iter::once(manifest.to_path_buf()).chain(
+        [
+            "ffxdb",
+            "ffxdb-wal",
+            "ffxdb-shm",
+            "ffxdb-journal",
+            "ffxdb-index",
+        ]
+        .map(|extension| manifest.with_extension(extension)),
+    ) {
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("Cannot check {}: {e}", path.display())),
@@ -54,40 +156,39 @@ pub(crate) fn save_project_as(
             }
         }
     }
+    Ok(lock)
+}
 
-    // SQLite's online backup includes committed data still in the source WAL.
-    // Stage alongside the destination and publish without overwriting a race.
-    let staging = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|e| format!("Cannot stage case database: {e}"))?
-        .into_temp_path();
-    active
-        .conn
-        .lock()
-        .backup(rusqlite::DatabaseName::Main, &staging, None)
-        .map_err(|e| format!("Cannot copy case database: {e}"))?;
-    staging
-        .persist_noclobber(&target)
-        .map_err(|e| format!("Cannot create {}: {e}", target.display()))?;
+fn copy_project(
+    label: &str,
+    active: &mut ProjectDatabase,
+    project: &mut FFXProject,
+    manifest: &Path,
+) -> Result<ProjectSaveResult, String> {
+    let destination = manifest.to_str().ok_or("Invalid project path")?;
+    let lock = claim_new_destination(manifest)?;
+    let target = ProjectDatabase::db_path_for_project(manifest);
+    active.backup_to(target.to_str().ok_or("Invalid case database path")?)?;
 
     let result = (|| {
-        let copy = ProjectDatabase::open(&target)
+        let mut copy = ProjectDatabase::open(&target)
             .map_err(|e| format!("Cannot open copied case database: {e}"))?;
         project.db_path = target
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
-        let saved = project::save_project(project, Some(destination));
+        let saved = project::save_snapshot(project, Some(destination), &mut copy.manifest_digest);
         if !saved.success {
             return Err(saved
                 .error
                 .unwrap_or_else(|| "Cannot save project file".into()));
         }
+        copy.window_lock = Some((manifest.to_path_buf(), Arc::new(lock)));
+        crate::commands::hash_queue::close_project(label);
         *active = copy;
         Ok(saved)
     })();
-    drop(databases);
-
     if result.is_ok() {
-        crate::logging::set_project_log_dir(parent);
+        crate::logging::set_project_log_dir(label, manifest);
     } else if let Err(error) = fs::remove_file(&target) {
         warn!(
             "Could not remove failed Save As database {}: {error}",
@@ -121,7 +222,10 @@ mod tests {
         let mut case = FFXProject::new(dir.path().to_str().unwrap());
         case.db_path = Some("original.ffxdb".into());
         assert!(project::save_project(&case, source.to_str()).success);
-        let db = ProjectDatabase::open(&source.with_extension("ffxdb")).unwrap();
+        let db =
+            ProjectDatabase::open_for_project(&source.with_extension("ffxdb"), &case.project_id)
+                .unwrap();
+        db.migrate_from_project(&case).unwrap();
         db.conn.lock().execute_batch(
             "PRAGMA wal_autocheckpoint=0;
              INSERT INTO coc_items (id, coc_number, case_number, evidence_id, description, item_type,
@@ -140,13 +244,9 @@ mod tests {
         let label = "save-as-custody";
         PROJECT_DBS.lock().insert(label.into(), db);
 
-        let saved = save_project_as(
-            label,
-            &mut case,
-            source.to_str().unwrap(),
-            dest.to_str().unwrap(),
-        )
-        .unwrap();
+        let saved = WindowSave::capture(label)
+            .save(&mut case, dest.to_str(), source.to_str())
+            .unwrap();
         assert!(saved.success);
         assert_eq!(
             project::load_project(dest.to_str().unwrap())
@@ -162,7 +262,7 @@ mod tests {
         })
         .unwrap();
         PROJECT_DBS.lock().remove(label);
-        crate::logging::clear_project_log();
+        crate::logging::clear_project_log(label);
 
         for (file, expected) in [(&source, vec!["before"]), (&dest, vec!["after", "before"])] {
             let reopened = ProjectDatabase::open(&file.with_extension("ffxdb")).unwrap();
@@ -189,7 +289,9 @@ mod tests {
 
         let target = dir.path().join("copy.cffx");
         let dest = target.to_str().unwrap();
-        assert!(save_project_as(label, &mut case, "different.cffx", dest).is_err());
+        assert!(WindowSave::capture(label)
+            .save(&mut case, Some(dest), Some("different.cffx"))
+            .is_err());
         assert!(!target.exists());
         assert!(!target.with_extension("ffxdb").exists());
 
@@ -202,7 +304,9 @@ mod tests {
         ] {
             let occupied = target.with_extension(extension);
             fs::write(&occupied, "existing").unwrap();
-            assert!(save_project_as(label, &mut case, source, dest).is_err());
+            assert!(WindowSave::capture(label)
+                .save(&mut case, Some(dest), Some(source))
+                .is_err());
             assert_eq!(fs::read_to_string(&occupied).unwrap(), "existing");
             assert!(!target.exists());
             fs::remove_file(occupied).unwrap();
@@ -211,7 +315,9 @@ mod tests {
         // A directory cannot be replaced with a manifest. The newly copied
         // database must be closed and removed before the user retries.
         fs::create_dir(&target).unwrap();
-        assert!(save_project_as(label, &mut case, source, dest).is_err());
+        assert!(WindowSave::capture(label)
+            .save(&mut case, Some(dest), Some(source))
+            .is_err());
         assert!(target.is_dir());
         for extension in ["ffxdb", "ffxdb-wal", "ffxdb-shm"] {
             assert!(!target.with_extension(extension).exists());
