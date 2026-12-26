@@ -8,7 +8,7 @@ import { batch } from "solid-js";
 import type { DiscoveredFile } from "@/types";
 import { getBasename } from "@/utils/pathUtils";
 import { getContainerType } from "@/constants/ui";
-import type { AcquisitionSessionWriter } from "@/hooks/acquire/useAcquisitionRunner";
+import type { AcquisitionSessionWriter } from "@/features/acquisition/hooks/useAcquisitionRunner";
 import type { AcquisitionState } from "@/app/useAcquisitionState";
 import type { ReviewTabs } from "@/app/navigation/useReviewTabs";
 import type { Workspace } from "@/app/layout/useWorkspace";
@@ -29,7 +29,7 @@ export function useExportNavigation({ services, workspace, acquisition, tabs }: 
   const { fileManager, toast } = services;
 
   /** Handler: drives panel requests sources be added to the export panel */
-  const handleExportSources = (paths: string[], mode?: import("@/hooks/export/types").ExportMode, destination?: string) => {
+  const handleExportSources = (paths: string[], mode?: import("@/features/export/hooks/types").ExportMode, destination?: string) => {
     batch(() => {
       if (paths.length > 0) {
         setPendingDriveSources(prev => [...prev, ...paths]);
@@ -98,7 +98,7 @@ export function useExportNavigation({ services, workspace, acquisition, tabs }: 
   } : undefined;
 
   /** Create a new acquisition session from StartSessionDialog opts */
-  const handleCreateSession = async (opts: import("@/hooks/acquire/useAcquisitionSession").CreateSessionOpts) => {
+  const handleCreateSession = async (opts: import("@/features/acquisition/hooks/useAcquisitionSession").CreateSessionOpts) => {
     if (!sessionManager) return;
     try {
       await sessionManager.create(opts);

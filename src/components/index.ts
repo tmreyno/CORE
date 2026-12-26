@@ -61,7 +61,7 @@ export { CenterPane, type CenterPaneProps, type CenterTab, type CenterTabType, t
 export { CaseDocumentsPanel, type CaseDocumentsPanelProps } from "../features/documents/components/CaseDocumentsPanel";
 
 // Project Dashboard
-export { ProjectDashboard, type ProjectDashboardProps } from "./ProjectDashboard";
+export { ProjectDashboard, type ProjectDashboardProps } from "../features/projects/components/ProjectDashboard";
 
 // Hash display components
 export { 
@@ -76,14 +76,14 @@ export {
   formatChunks,
   type HashState,
   type HashBadgeProps,
-} from "./HashBadge";
+} from "../features/hashing/components/HashBadge";
 
 // Report components (ReportWizard is lazy-loaded in App.tsx)
 export type { ForensicReport as ReportData, OutputFormat as ReportFormat } from "../features/reporting/components/report";
 
 // Project Setup
-export { ProjectSetupWizard } from "./ProjectSetupWizard";
-export type { ProjectLocations } from "./ProjectSetupWizard";
+export { ProjectSetupWizard } from "../features/projects/components/ProjectSetupWizard";
+export type { ProjectLocations } from "../features/projects/components/ProjectSetupWizard";
 
 // UI Enhancement Components
 export { ToastProvider, useToast } from "./Toast";
@@ -120,12 +120,12 @@ export {
 export type { EmptyStateVariant } from "./EmptyState";
 
 // Recent Projects
-export { RecentProjectsList } from "./RecentProjectsList";
-export type { RecentProjectsListProps } from "./RecentProjectsList";
+export { RecentProjectsList } from "../features/projects/components/RecentProjectsList";
+export type { RecentProjectsListProps } from "../features/projects/components/RecentProjectsList";
 
 // Project Templates
-export { ProjectTemplateSelector } from "./ProjectTemplateSelector";
-export type { ProjectTemplateSelectorProps, TemplateSummary, TemplateCategory } from "./ProjectTemplateSelector";
+export { ProjectTemplateSelector } from "../features/projects/components/ProjectTemplateSelector";
+export type { ProjectTemplateSelectorProps, TemplateSummary, TemplateCategory } from "../features/projects/components/ProjectTemplateSelector";
 
 // Drag & Drop
 export { DropZone, useDragDrop } from "./DragDrop";
@@ -207,14 +207,14 @@ export {
 } from "../features/workspace/components/layout";
 
 // Project Management Components
-export { ProfileSelector } from "./project/ProfileSelector";
-export { TemplateGallery } from "./project/TemplateGallery";
-export { ActivityHeatmap } from "./project/ActivityHeatmap";
-export { ComparisonView } from "./project/ComparisonView";
+export { ProfileSelector } from "../features/projects/components/project/ProfileSelector";
+export { TemplateGallery } from "../features/projects/components/project/TemplateGallery";
+export { ActivityHeatmap } from "../features/projects/components/project/ActivityHeatmap";
+export { ComparisonView } from "../features/projects/components/project/ComparisonView";
 
 // Export Panel
-export { ExportPanel } from "./ExportPanel";
-export type { ExportPanelProps, ExportMode } from "./ExportPanel";
+export { ExportPanel } from "../features/export/components/ExportPanel";
+export type { ExportPanelProps, ExportMode } from "../features/export/components/ExportPanel";
 export { HelpPanel } from "../features/onboarding/components/HelpPanel";
 export { SimpleActivityPanel } from "../features/activity/components/SimpleActivityPanel";
 

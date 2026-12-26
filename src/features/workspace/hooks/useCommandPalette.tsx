@@ -37,7 +37,7 @@ import {
 import type { Accessor, Setter } from "solid-js";
 import type { CommandAction } from "@/components";
 import type { useFileManager } from "@/features/evidence/hooks/useFileManager";
-import type { useHashManager } from "@/hooks/useHashManager";
+import type { useHashManager } from "@/features/hashing/hooks/useHashManager";
 import { isFullEdition } from "@/utils/edition";
 
 /** View modes supported by command palette - subset of TabViewMode */

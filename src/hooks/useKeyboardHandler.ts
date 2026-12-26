@@ -30,8 +30,8 @@ import { logError } from "../utils/telemetry";
 import { logger } from "../utils/logger";
 
 const log = logger.scope("KeyboardHandler");
-import type { BuildProjectOptions } from "./project/types";
-import type { AcquireView } from "../components/acquire/AcquireLayout";
+import type { BuildProjectOptions } from "../features/projects/state/types";
+import type { AcquireView } from "../features/acquisition/components/AcquireLayout";
 
 // =============================================================================
 // Types

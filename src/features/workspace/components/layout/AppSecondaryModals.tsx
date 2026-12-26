@@ -23,8 +23,8 @@ import { createMemo, Show, lazy, Suspense, type Component, type Accessor, type S
 import type { UserProfile, AppPreferences } from "@/features/settings/components/preferences";
 import type { ReportType } from "@/features/reporting/components/report/types";
 import type { useFileManager } from "@/features/evidence/hooks/useFileManager";
-import type { useHashManager } from "@/hooks/useHashManager";
-import type { useProject } from "@/hooks/useProject";
+import type { useHashManager } from "@/features/hashing/hooks/useHashManager";
+import type { useProject } from "@/features/projects/hooks/useProject";
 import { getBasename } from "@/utils/pathUtils";
 import { logger } from "@/utils/logger";
 import { isFullEdition } from "@/utils/edition";
@@ -34,7 +34,7 @@ const log = logger.scope("AppSecondaryModals");
 // Lazy-loaded heavy components (code-split)
 const ReportWizard = lazy(() => import("@/features/reporting/components/report/wizard/ReportWizard").then(m => ({ default: m.ReportWizard })));
 const UpdateModal = lazy(() => import("@/components/UpdateModal"));
-const UserConfirmModal = lazy(() => import("@/components/project/UserConfirmModal").then(m => ({ default: m.UserConfirmModal })));
+const UserConfirmModal = lazy(() => import("@/features/projects/components/project/UserConfirmModal").then(m => ({ default: m.UserConfirmModal })));
 
 // ---------------------------------------------------------------------------
 // Props
@@ -170,7 +170,7 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
       <Show when={isFullEdition() && props.showMergeWizard()}>
         <Suspense>
           {(() => {
-            const MergeProjectsWizard = lazy(() => import("@/components/MergeProjectsWizard"));
+            const MergeProjectsWizard = lazy(() => import("@/features/projects/components/MergeProjectsWizard"));
             return (
               <MergeProjectsWizard
                 currentProjectPath={props.projectManager.projectPath() || undefined}
@@ -189,7 +189,7 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
       <Show when={props.showImportWizard()}>
         <Suspense>
           {(() => {
-            const ImportAcquisitionsWizard = lazy(() => import("@/components/import/ImportAcquisitionsWizard"));
+            const ImportAcquisitionsWizard = lazy(() => import("@/features/acquisition/components/import/ImportAcquisitionsWizard"));
             return (
               <ImportAcquisitionsWizard
                 onClose={() => props.setShowImportWizard(false)}
@@ -206,7 +206,7 @@ export const AppSecondaryModals: Component<AppSecondaryModalsProps> = (props) =>
       <Show when={props.showRecoveryModal()}>
         <Suspense>
           {(() => {
-            const RecoveryModal = lazy(() => import("@/components/project/RecoveryModal").then(m => ({ default: m.RecoveryModal })));
+            const RecoveryModal = lazy(() => import("@/features/projects/components/project/RecoveryModal").then(m => ({ default: m.RecoveryModal })));
             return (
               <RecoveryModal
                 isOpen={props.showRecoveryModal()}

@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { createSignal, createEffect, on, batch } from "solid-js";
-import { type ReviewWorkspace } from "@/hooks/project/reviewWorkspace";
+import { type ReviewWorkspace } from "@/features/projects/state/reviewWorkspace";
 import { resolveEvidenceSources } from "@/features/evidence/hooks/evidenceSources";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useProjectActions } from "@/hooks";

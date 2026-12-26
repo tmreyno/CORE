@@ -6,7 +6,7 @@ import type { SelectedEntry } from "../../components/EvidenceTree";
 import type { DiscoveredFile } from "@/types";
 
 vi.mock("@/utils/platform", () => ({ isTauri: true }));
-vi.mock("@/hooks/project/projectHelpers", () => ({ createDocumentEntry: vi.fn() }));
+vi.mock("@/features/projects/state/projectHelpers", () => ({ createDocumentEntry: vi.fn() }));
 
 const path = "/case/image.E01";
 const file = { path, filename: "image.E01", container_type: "E01" } as DiscoveredFile;

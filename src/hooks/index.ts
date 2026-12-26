@@ -49,8 +49,8 @@ export type { ByteReadResult, TextReadResult } from "../features/evidence/hooks/
  * Hook for computing and managing file hashes (MD5, SHA1, SHA256).
  * @see {@link useHashManager}
  */
-export { useHashManager } from "./useHashManager";
-export type { HashManager, FileHashInfo } from "./useHashManager";
+export { useHashManager } from "../features/hashing/hooks/useHashManager";
+export type { HashManager, FileHashInfo } from "../features/hashing/hooks/useHashManager";
 
 /**
  * Hook for managing activity lifecycle (cancel, pause, resume, clear).
@@ -82,8 +82,8 @@ export type { UseActivityLoggingDeps } from "../features/activity/hooks/useActiv
  * Bundles getSaveOptions, save, saveAs, load, openDirectory, and projectSetupComplete.
  * @see {@link useProjectActions}
  */
-export { useProjectActions } from "./useProjectActions";
-export type { ProjectActions, UseProjectActionsDeps } from "./useProjectActions";
+export { useProjectActions } from "../features/projects/hooks/useProjectActions";
+export type { ProjectActions, UseProjectActionsDeps } from "../features/projects/hooks/useProjectActions";
 
 /**
  * Reactive loading state for wrapping async operations with progress indicators.
@@ -126,13 +126,13 @@ export type {
  * Hook for SQLite database operations on processed evidence.
  * @see {@link useDatabase}
  */
-export * from "./useDatabase";
+export * from "../features/projects/hooks/useDatabase";
 
 /**
  * Hook for managing forensic project lifecycle (create, open, save, close).
  * @see {@link useProject}
  */
-export { useProject } from "./useProject";
+export { useProject } from "../features/projects/hooks/useProject";
 export { 
   buildSaveOptions, 
   handleLoadProject, 
@@ -145,7 +145,7 @@ export {
   type HandleProjectSetupCompleteParams,
   type BuildProjectOptions,
   type CenterTabForSave,
-} from "./project";
+} from "../features/projects/state";
 
 /**
  * Hook for managing processed databases from forensic tools.
@@ -339,8 +339,8 @@ export type { CommandPaletteConfig, CommandPaletteViewMode } from "../features/w
  * Hook for database synchronization effects.
  * @see {@link useDatabaseEffects}
  */
-export { useDatabaseEffects } from "./useDatabaseEffects";
-export type { UseDatabaseEffectsOptions } from "./useDatabaseEffects";
+export { useDatabaseEffects } from "../features/projects/hooks/useDatabaseEffects";
+export type { UseDatabaseEffectsOptions } from "../features/projects/hooks/useDatabaseEffects";
 
 // ============================================================================
 // Store-based State Management
@@ -374,7 +374,7 @@ export type { UseDatabaseEffectsOptions } from "./useDatabaseEffects";
  * Hook for project recovery, backups, and health monitoring
  * @see {@link useProjectRecovery}
  */
-export { useProjectRecovery } from "./useProjectRecovery";
+export { useProjectRecovery } from "../features/projects/hooks/useProjectRecovery";
 export type {
   BackupFile,
   BackupMetadata,
@@ -385,7 +385,7 @@ export type {
   IssueSeverity,
   IssueCategory,
   RecoveryInfo
-} from "./useProjectRecovery";
+} from "../features/projects/hooks/useProjectRecovery";
 
 /**
  * Hook for workspace profiles management
@@ -408,7 +408,7 @@ export type {
  * Hook for project templates
  * @see {@link useProjectTemplates}
  */
-export { useProjectTemplates } from "./useProjectTemplates";
+export { useProjectTemplates } from "../features/projects/hooks/useProjectTemplates";
 export type {
   ProjectTemplate,
   TemplateSummary,
@@ -418,7 +418,7 @@ export type {
   TabTemplate,
   ChecklistItem,
   MetadataField
-} from "./useProjectTemplates";
+} from "../features/projects/hooks/useProjectTemplates";
 
 /**
  * Hook for activity timeline visualization
@@ -443,7 +443,7 @@ export type {
  * Hook for project comparison and merging
  * @see {@link useProjectComparison}
  */
-export { useProjectComparison } from "./useProjectComparison";
+export { useProjectComparison } from "../features/projects/hooks/useProjectComparison";
 export type {
   ProjectComparison,
   ComparisonSummary,
@@ -455,7 +455,7 @@ export type {
   ConflictType,
   MergeResult,
   MergeStrategy
-} from "./useProjectComparison";
+} from "../features/projects/hooks/useProjectComparison";
 
 export { useMenuActions } from "./useMenuActions";
 export type { UseMenuActionsDeps } from "./useMenuActions";

@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { EmptyStateNoProject } from "./EmptyStateNoProject";
 
 vi.mock("@/utils/platform", () => ({ isTauri: true, isMac: true }));
-vi.mock("@/components/RecentProjectsList", () => ({ RecentProjectsList: () => null }));
+vi.mock("@/features/projects/components/RecentProjectsList", () => ({ RecentProjectsList: () => null }));
 
 it("opens only an absolute project path through the normal project handler", () => {
   const load = vi.fn();

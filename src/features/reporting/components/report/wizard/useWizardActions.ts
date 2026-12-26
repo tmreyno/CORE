@@ -35,7 +35,7 @@ import type { WizardState } from "./useWizardState";
 import { nativeReport } from "./utils/nativeReport";
 import { buildForensicReport } from "./utils/reportBuilder";
 import { extractReportEvidenceFromProjectDb } from "../../../report/api";
-import { dbSync } from "@/hooks/project/useProjectDbSync";
+import { dbSync } from "@/features/projects/state/useProjectDbSync";
 import { persistCocItemsToDb, loadCocItemsFromDb } from "./cocDbSync";
 import { generateId, nowISO } from "@/types/project";
 import type { ProjectReportRecord } from "@/types/project";

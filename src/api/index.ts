@@ -37,7 +37,7 @@ export {
   type CopyProgress,
   type CopyResult,
   type ExportMetadata,
-} from './fileExport';
+} from '../features/export/api/fileExport';
 
 // Search engine API (Tantivy full-text search)
 export {
@@ -66,4 +66,4 @@ export {
   compressToLzma2,
   decompressLzma2,
   LZMA_COMPRESSION_LEVELS,
-} from './lzmaApi';
+} from '../features/export/api/lzmaApi';

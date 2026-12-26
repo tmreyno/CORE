@@ -13,7 +13,7 @@ vi.mock("../../utils/platform", () => ({
   isTauri: false,
 }));
 
-vi.mock("../project/useProjectDbSync", () => ({
+vi.mock("@/features/projects/state/useProjectDbSync", () => ({
   dbSync: {
     upsertProcessedDatabase: vi.fn(),
   },

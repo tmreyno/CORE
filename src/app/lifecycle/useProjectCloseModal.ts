@@ -7,7 +7,7 @@
 import { createSignal } from "solid-js";
 import {
   type ProjectCloseModalStep, type ProjectCloseModalStepStatus,
-} from "@/components/project/ProjectCloseModal";
+} from "@/features/projects/components/project/ProjectCloseModal";
 
 export type CloseWorkflowReason = "close-project" | "switch-project" | "new-project" | "window-close";
 type ProjectCloseUiStepId =

@@ -6,7 +6,7 @@
 
 import type { Accessor } from "solid-js";
 import type { EwfInfo } from "@/types/containerInfo";
-import type { EwfImageInfo } from "@/api/ewfExport";
+import type { EwfImageInfo } from "@/features/export/api/ewfExport";
 
 /** Shared style constants passed through from MetadataPanel */
 export interface RowStyles {

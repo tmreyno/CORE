@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { isAcquireEdition } from "@/utils/edition";
-import AcquireLayout from "@/components/acquire/AcquireLayout";
+import AcquireLayout from "@/features/acquisition/components/AcquireLayout";
 import type { AppShellState } from "../useAppShell";
 
 export function AcquisitionHome(props: { shell: AppShellState }) {

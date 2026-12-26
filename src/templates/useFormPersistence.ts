@@ -13,7 +13,7 @@
  */
 
 import { createEffect, on, onCleanup, type Accessor } from "solid-js";
-import { dbSync } from "../hooks/project/useProjectDbSync";
+import { dbSync } from "../features/projects/state/useProjectDbSync";
 import type { DbFormSubmission } from "../types/projectDb";
 import type { FormData } from "./types";
 

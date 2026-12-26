@@ -11,7 +11,7 @@ import {
   HiOutlineFolderOpen,
 } from "@/components/icons";
 import { Shortcut, CommonShortcuts } from "@/components/ui/Kbd";
-import { RecentProjectsList } from "@/components/RecentProjectsList";
+import { RecentProjectsList } from "@/features/projects/components/RecentProjectsList";
 import { isTauri } from "@/utils/platform";
 
 interface EmptyStateNoProjectProps {

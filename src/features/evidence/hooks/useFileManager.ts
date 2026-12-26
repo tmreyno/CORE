@@ -13,7 +13,7 @@ import { normalizeError, formatBytes } from "@/utils";
 import { logAuditAction } from "@/utils/telemetry";
 import { logger } from "@/utils/logger";
 import { getPreference, getLastPath, setLastPath } from "@/features/settings/components/preferences";
-import { dbSync } from "@/hooks/project/useProjectDbSync";
+import { dbSync } from "@/features/projects/state/useProjectDbSync";
 import { isTauri } from "@/utils/platform";
 
 const log = logger.scope("FileManager");

@@ -54,7 +54,7 @@ import {
   type MatchingResult,
 } from "./evidenceMatching";
 import { EvidenceConflictResolver } from "./EvidenceConflictResolver";
-import { dbSync } from "@/hooks/project/useProjectDbSync";
+import { dbSync } from "@/features/projects/state/useProjectDbSync";
 import type { DbCollectedItem, DbEvidenceDataAlternative } from "@/types/projectDb";
 
 const log = logger.scope("EvidenceCollectionPanel");

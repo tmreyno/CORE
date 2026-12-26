@@ -6,9 +6,9 @@
 
 import { For, Show } from "solid-js";
 import { RunningJobs } from "@/features/activity/components/activity/RunningJobs";
-import { SourceReview } from "@/components/project-dashboard/SourceReview";
-import { sourceKey } from "@/hooks/project/reviewWorkspace";
-import { ProjectHealth } from "@/components/project-dashboard/ProjectHealth";
+import { SourceReview } from "@/features/projects/components/project-dashboard/SourceReview";
+import { sourceKey } from "@/features/projects/state/reviewWorkspace";
+import { ProjectHealth } from "@/features/projects/components/project-dashboard/ProjectHealth";
 import { IndexControls } from "@/features/search/components/IndexControls";
 import { LeftPanelContent } from "@/components";
 import { FileReview, Resume, Timeline } from "@/features/workspace/components/investigation/Workspace";

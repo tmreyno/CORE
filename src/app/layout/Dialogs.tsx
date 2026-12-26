@@ -11,7 +11,7 @@ import { AppSecondaryModals } from "@/features/workspace/components/layout/AppSe
 import { entryTarget } from "@/features/bookmarks/components/bookmarks/entryTarget";
 import { BookmarkEditDialog } from "@/features/bookmarks/components/bookmarks/BookmarkEditDialog";
 import { isAcquireEdition } from "@/utils/edition";
-import StartSessionDialog from "@/components/acquire/StartSessionDialog";
+import StartSessionDialog from "@/features/acquisition/components/StartSessionDialog";
 import type { AppShellState } from "../useAppShell";
 
 export function Dialogs(props: { shell: AppShellState }) {

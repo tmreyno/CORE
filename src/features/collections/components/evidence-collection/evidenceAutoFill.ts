@@ -436,7 +436,7 @@ export function extractFieldsFromSystemStats(
  * the Identify phase drive survey.
  */
 export function extractFieldsFromDriveInfo(
-  drive: import("@/api/drives").DriveInfo,
+  drive: import("@/features/acquisition/api/drives").DriveInfo,
 ): Record<string, string> {
   const fields: Record<string, string> = {};
 

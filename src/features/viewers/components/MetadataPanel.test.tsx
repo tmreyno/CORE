@@ -11,7 +11,7 @@ import { MetadataPanel } from "./metadata/MetadataPanel";
 
 const mockReadEwfImageInfo = vi.fn();
 
-vi.mock("@/api/ewfExport", () => ({
+vi.mock("@/features/export/api/ewfExport", () => ({
   readEwfImageInfo: (...args: any[]) => mockReadEwfImageInfo(...args),
 }));
 

@@ -7,7 +7,7 @@ import type {
   ProjectNote,
 } from "@/types/project";
 import { entryTarget, resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
-import { sourceKey } from "@/hooks/project/reviewWorkspace";
+import { sourceKey } from "@/features/projects/state/reviewWorkspace";
 import { getSourceKey } from "@/features/evidence/hooks/useEntrySource";
 import { getBasename } from "@/utils/pathUtils";
 

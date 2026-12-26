@@ -19,7 +19,7 @@ import { createSignal, createMemo, batch, type Accessor, type Setter } from "sol
 import type { CenterTab, CenterTabType, CenterPaneViewMode } from "../components/layout/CenterPane";
 import type { DiscoveredFile, CaseDocument, ProcessedDatabase } from "@/types";
 import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree";
-import { createDocumentEntry } from "@/hooks/project/projectHelpers";
+import { createDocumentEntry } from "@/features/projects/state/projectHelpers";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@/utils/platform";
 import { getBasename } from "@/utils/pathUtils";

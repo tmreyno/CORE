@@ -16,11 +16,11 @@ import { EvidenceTree, CaseDocumentsPanel, CollapsiblePanelContent } from "@/com
 import { ActivityPanel } from "@/features/activity/components/ActivityPanel";
 import { BookmarksPanel } from "@/features/bookmarks/components/BookmarksPanel";
 import { NotesPanel } from "@/features/notes/components/notes";
-import { ProjectDashboard } from "@/components/ProjectDashboard";
+import { ProjectDashboard } from "@/features/projects/components/ProjectDashboard";
 import { logger } from "@/utils/logger";
 import type { LeftPanelTab, LeftPanelMode } from "./Sidebar";
 
-const DriveSourcePanel = lazy(() => import("@/components/drives/DriveSourcePanel"));
+const DriveSourcePanel = lazy(() => import("@/features/acquisition/components/drives/DriveSourcePanel"));
 import { Findings } from "@/features/bookmarks/components/bookmarks/Findings";
 import { resolveEntry } from "@/features/bookmarks/components/bookmarks/entryTarget";
 import type { SelectedEntry, TreeExpansionState } from "@/components/index";

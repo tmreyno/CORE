@@ -72,7 +72,7 @@ export function useAppStatus({ services, workspace, acquisition }: {
         indeterminate: activity.status === "pending",
         onClick: () => {
           // Map activity type to export mode tab
-          const targetMode: import("@/hooks/export/types").ExportMode =
+          const targetMode: import("@/features/export/hooks/types").ExportMode =
             activity.type === "triage" ? "triage" :
             activity.type === "memory" ? "memory" : "native";
 

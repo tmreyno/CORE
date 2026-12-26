@@ -87,7 +87,7 @@ export interface CollapsiblePanelContentProps {
   onDocumentSelect: (doc: CaseDocument) => void;
   
   // Activity props
-  project: Accessor<import("@/hooks/project/types").FFXProject | null>;
+  project: Accessor<import("@/features/projects/state/types").FFXProject | null>;
   
   // Toast for notifications
   toast: {

@@ -16,7 +16,7 @@
 import { createEffect, on, type Accessor } from "solid-js";
 import { getBasename } from "@/utils/pathUtils";
 import type { FileManager } from "@/features/evidence/hooks/useFileManager";
-import type { HashManager } from "@/hooks/useHashManager";
+import type { HashManager } from "@/features/hashing/hooks/useHashManager";
 import type { ActivityCategory } from "@/types/project";
 import type { Activity } from "../../../types/activity";
 import type { CenterTab } from "@/features/workspace/components/layout/CenterPane";

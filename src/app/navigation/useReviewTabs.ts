@@ -5,7 +5,7 @@
 // =============================================================================
 
 import { createSignal, createEffect, createMemo, on, batch } from "solid-js";
-import { TextPositions } from "@/hooks/project/reviewWorkspace";
+import { TextPositions } from "@/features/projects/state/reviewWorkspace";
 import { useCenterPaneTabs } from "@/hooks";
 import type { ViewerMetadata } from "@/types/viewerMetadata";
 import type { Workspace } from "@/app/layout/useWorkspace";

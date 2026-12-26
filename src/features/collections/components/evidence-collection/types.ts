@@ -6,7 +6,7 @@
 
 import type { LinkedDataNode } from "../LinkedDataTree";
 import type { DiscoveredFile, ContainerInfo } from "@/types";
-import type { DriveInfo } from "@/api/drives";
+import type { DriveInfo } from "@/features/acquisition/api/drives";
 import type { SystemStats } from "@/hooks";
 
 export type { CollectionStatus } from "@core-suite/types/evidence-collection-contract";

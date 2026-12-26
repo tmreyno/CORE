@@ -6,7 +6,7 @@
 
 import { StatusBar, ProgressModal } from "@/components";
 import { LoadingOverlay } from "@/components/ui";
-import { ProjectCloseModal } from "@/components/project/ProjectCloseModal";
+import { ProjectCloseModal } from "@/features/projects/components/project/ProjectCloseModal";
 import type { AppShellState } from "../useAppShell";
 
 export function Status(props: { shell: AppShellState }) {

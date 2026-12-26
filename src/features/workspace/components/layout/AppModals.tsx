@@ -95,8 +95,8 @@ export interface AppModalsProps {
   
   // Project Setup Wizard
   projectKey?: string;
-  resumeSearch?: import("@/hooks/project/reviewWorkspace").SearchResume;
-  registerSearch?: (get: () => import("@/hooks/project/reviewWorkspace").SearchResume) => void;
+  resumeSearch?: import("@/features/projects/state/reviewWorkspace").SearchResume;
+  registerSearch?: (get: () => import("@/features/projects/state/reviewWorkspace").SearchResume) => void;
   onSearchChange?: () => void;
   onCancelSetup?: () => void;
   pendingPaths?: string[];

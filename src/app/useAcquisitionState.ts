@@ -7,9 +7,9 @@
 import { createSignal, createEffect, createMemo, on } from "solid-js";
 import { useActivityManager } from "@/hooks";
 import { isAcquireEdition } from "@/utils/edition";
-import type { AcquireView } from "@/components/acquire/AcquireLayout";
+import type { AcquireView } from "@/features/acquisition/components/AcquireLayout";
 import { usePortableMode } from "@/hooks/usePortableMode";
-import { useAcquisitionSession } from "@/hooks/acquire/useAcquisitionSession";
+import { useAcquisitionSession } from "@/features/acquisition/hooks/useAcquisitionSession";
 import type { AppServices } from "@/app/useAppServices";
 import { log } from "@/app/appLog";
 import type { Workspace } from "@/app/layout/useWorkspace";
@@ -23,7 +23,7 @@ export function useAcquisitionState({ services, workspace }: {
 
   // Acquire edition state
   const [acquireView, setAcquireView] = createSignal<AcquireView>("dashboard");
-  const [acquireExportMode, setAcquireExportMode] = createSignal<import("@/hooks/export/types").ExportMode>("physical");
+  const [acquireExportMode, setAcquireExportMode] = createSignal<import("@/features/export/hooks/types").ExportMode>("physical");
   const portableMode = usePortableMode();
 
   // Acquire session — lightweight .acquisition.json file (replaces .cffx + .ffxdb in Acquire edition)
@@ -52,7 +52,7 @@ export function useAcquisitionState({ services, workspace }: {
 
   // Pending drive sources — set by DriveSourcePanel, consumed by ExportPanel
   const [pendingDriveSources, setPendingDriveSources] = createSignal<string[]>([]);
-  const [pendingExportMode, setPendingExportMode] = createSignal<import("@/hooks/export/types").ExportMode | null>(null);
+  const [pendingExportMode, setPendingExportMode] = createSignal<import("@/features/export/hooks/types").ExportMode | null>(null);
   const [pendingDestination, setPendingDestination] = createSignal<string>("");
   const [pendingRemoveSources, setPendingRemoveSources] = createSignal<string[]>([]);
 

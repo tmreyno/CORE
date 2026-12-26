@@ -8,7 +8,7 @@ import { additionalAd1References } from "@/utils/ad1References";
 import type { ContainerInfo, HashHistoryEntry } from "@/types";
 import type { FileStatus, FileHashInfo } from "@/hooks";
 import { formatBytes } from "@/utils";
-import { compareHashes } from "@/hooks/hashUtils";
+import { compareHashes } from "@/features/hashing/hooks/hashUtils";
 import type { HashState } from "./types";
 
 /** Check if container is incomplete (missing segments) */

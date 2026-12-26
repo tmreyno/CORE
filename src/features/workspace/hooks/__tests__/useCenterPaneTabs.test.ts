@@ -21,7 +21,7 @@ import type { SelectedEntry } from "@/features/evidence/components/EvidenceTree"
 // Mock createDocumentEntry since it's imported from projectHelpers
 // ---------------------------------------------------------------------------
 
-vi.mock("@/hooks/project/projectHelpers", () => ({
+vi.mock("@/features/projects/state/projectHelpers", () => ({
   createDocumentEntry: vi.fn((doc: CaseDocument) => ({
     containerPath: doc.path,
     entryPath: doc.path,

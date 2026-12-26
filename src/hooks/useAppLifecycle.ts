@@ -27,8 +27,8 @@ import { logger } from "../utils/logger";
 import { isFullEdition } from "../utils/edition";
 import { isTauri } from "../utils/platform";
 import type { FileManager } from "../features/evidence/hooks/useFileManager";
-import type { useProject } from "./project";
-import type { buildSaveOptions } from "./project/projectHelpers";
+import type { useProject } from "../features/projects/state";
+import type { buildSaveOptions } from "../features/projects/state/projectHelpers";
 
 const log = logger.scope("AppLifecycle");
 const ACTIVE_SESSION_WAL_CHECKPOINT_MS = 60_000;

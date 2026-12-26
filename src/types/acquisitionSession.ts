@@ -55,7 +55,7 @@ export interface SessionAcquisitionRecord {
   status: "in_progress" | "completed" | "failed" | "cancelled";
   verified?: boolean;
   verifiedAtAcquisition?: boolean;
-  manifest?: import("../api/acquisitionManifest").AcquisitionManifest;
+  manifest?: import("../features/acquisition/api/acquisitionManifest").AcquisitionManifest;
   integrityCheckedAt?: string;
   integrityError?: string;
   outputPath: string;

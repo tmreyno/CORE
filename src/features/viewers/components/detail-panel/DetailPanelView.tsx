@@ -14,7 +14,7 @@ import { DetailPanelContent } from "./DetailPanelContent";
 import { useDetailPanelTabs } from "./useDetailPanelTabs";
 import { HexViewer } from "../HexViewer";
 import { TextViewer } from "../TextViewer";
-import { ExportPanel } from "@/components/ExportPanel";
+import { ExportPanel } from "@/features/export/components/ExportPanel";
 import { TabBar } from "@/features/workspace/components/TabBar";
 import type { TabViewMode, OpenTab } from "@/features/workspace/components/TabBar";
 import { Breadcrumb } from "@/features/evidence/components/Breadcrumb";

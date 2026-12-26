@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it } from "vitest";
-import { HashBadge } from "@/components/hash-badge/HashBadgeComponent";
+import { HashBadge } from "@/features/hashing/components/hash-badge/HashBadgeComponent";
 import { HashDisplay } from "./HashDisplay";
 import type { FileHashInfo } from "@/types/hash";
 
